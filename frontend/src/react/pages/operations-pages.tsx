@@ -210,7 +210,7 @@ export function ActorsPage() {
     </div></details>}
 
     <section className="react-page-panel"><PageHeading title="演员列表" description={`共 ${actorData?.total ?? 0} 位`} action={<button className="react-icon-button" type="button" title="刷新演员" aria-label="刷新演员" disabled={actorsRead.loading} onClick={() => void actorsRead.load()}><RefreshCw size={15} /></button>} />
-      <form className="react-page-toolbar" onSubmit={event => { event.preventDefault(); setTerm(search.trim()); setOffset(0) }}>
+      <form className="react-page-toolbar react-actor-toolbar" onSubmit={event => { event.preventDefault(); setTerm(search.trim()); setOffset(0) }}>
         <label className="react-page-field react-actor-search">搜索演员<input type="search" value={search} maxLength={120} onChange={event => setSearch(event.currentTarget.value)} placeholder="输入演员姓名" /></label>
         <label className="react-page-field">头像状态<select value={status} onChange={event => setStatus(event.currentTarget.value as ActorStatus)}><option value="all">全部</option><option value="missing">缺少头像</option><option value="ready">已有头像</option></select></label>
         <label className="react-page-check"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.currentTarget.checked)} />仅收藏</label>

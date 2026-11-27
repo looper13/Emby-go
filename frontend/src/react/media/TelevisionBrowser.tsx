@@ -142,10 +142,12 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
           label={seasons.find((entry) => entry.Id === season)?.Name} />
       </div>}
 
-      {error && <p className="react-tv-error" role="alert">{error}<button type="button" className="react-wall-more" onClick={retry}><RefreshCw size={13} />重试</button></p>}
+      {error && <p className="react-tv-error" role="alert">{error}<button type="button" onClick={retry}><RefreshCw size={13} />重试</button></p>}
 
       <div className={`react-tv-grid${selected ? ' is-episodes' : ''}`} aria-busy={loading}>
-        {loading && !items.length && Array.from({ length: 8 }, (_, index) => <div className="react-tv-skeleton" key={index} />)}
+        {loading && !items.length && Array.from({ length: 8 }, (_, index) => <div className="react-tv-skeleton" key={index}>
+          <div className="react-tv-skeleton-cover" /><div className="react-tv-skeleton-line" /><div className="react-tv-skeleton-line is-short" />
+        </div>)}
         {items.map((item) => {
           const imageTag = item.ImageTags.Primary || (item.Type === 'Episode' ? item.ImageTags.Thumb : '')
           const imageType = item.ImageTags.Primary ? 'Primary' : 'Thumb'

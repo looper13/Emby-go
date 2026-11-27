@@ -36,7 +36,7 @@ export function WallFilters({
   query, libraries, search, canManage = false, cardSize, onFilter, onSearch,
   onCardSize, onClearEntity, onClearAll, onShuffle, entityAction,
 }: Props) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const value = (key: string) => query.get(key) || ''
   const activeEntity = entityParams
     .map(([key, label]) => ({ key, label, value: value(key) }))

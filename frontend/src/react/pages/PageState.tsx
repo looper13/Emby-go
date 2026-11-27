@@ -8,9 +8,9 @@ export function PageState({ loading, error, empty, retry, label = '数据' }: {
   retry: () => void
   label?: string
 }) {
-  if (loading) return <p className="react-page-state" role="status"><LoaderCircle size={17} aria-hidden="true" />正在读取{label}…</p>
+  if (loading) return <p className="react-page-state" role="status"><LoaderCircle size={17} aria-hidden="true" />正在读取 {label}…</p>
   if (error) return <div className="react-page-state react-page-error" role="alert"><AlertCircle size={17} aria-hidden="true" /><span>{error}</span><button className="react-icon-button" type="button" title="重试" aria-label="重试" onClick={retry}><RefreshCw size={16} aria-hidden="true" /></button></div>
-  if (empty) return <p className="react-page-state" role="status">暂无{label}</p>
+  if (empty) return <p className="react-page-state" role="status">暂无 {label}</p>
   return null
 }
 

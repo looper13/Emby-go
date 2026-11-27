@@ -43,7 +43,7 @@ describe('React favorites page', () => {
     const user = userEvent.setup()
 
     render(<Harness entry="/favorites" />)
-    await screen.findByText('暂无收藏。')
+    await screen.findByText('暂无收藏')
 
     await user.click(screen.getByRole('tab', { name: '演员' }))
     await waitFor(() => expect(screen.getByTestId('favorites-location')).toHaveTextContent('/favorites?type=Person'))

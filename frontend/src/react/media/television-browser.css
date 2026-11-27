@@ -3,10 +3,10 @@
 .react-tv-heading h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text); font: 600 14px/1.35 var(--font-sans, sans-serif); }
 .react-tv-heading .favorite-button { width: 30px; height: 30px; flex-basis: 30px; }
 .react-tv-count { margin-left: auto; color: var(--dim); font-size: 10px; white-space: nowrap; }
-.react-tv-seasons { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; width: fit-content; max-width: 100%; margin: 8px 0 12px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
-.react-tv-seasons button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 999px; color: var(--muted); background: transparent; font: 500 11.5px var(--font-sans); cursor: pointer; transition: all 0.15s ease; }
+.react-tv-seasons { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; width: fit-content; max-width: 100%; margin: 8px 0 12px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
+.react-tv-seasons button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); color: var(--muted); background: transparent; font: 500 11.5px var(--font-sans); cursor: pointer; transition: all 0.15s ease; }
 .react-tv-seasons button:hover { color: var(--text); }
-.react-tv-seasons button.is-active { color: var(--text); background: var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); font-weight: 600; }
+.react-tv-seasons button.is-active { color: var(--text); background: var(--panel); box-shadow: none; font-weight: 600; }
 .react-tv-season-favorite { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .react-tv-season-favorite strong { color: var(--text); font-size: 11px; }
 .react-tv-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--danger); font-size: 11px; }
@@ -15,10 +15,10 @@
 .react-tv-grid.is-episodes { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(210px, calc(var(--wall-card-min-width, 176px) * 1.25))), 1fr)); }
 .react-tv-entry { position: relative; min-width: 0; }
 .react-tv-card { width: 100%; min-width: 0; display: grid; align-content: start; gap: 6px; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1); }
-.react-tv-card:hover { transform: translateY(-4px); }
-.react-tv-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
-.react-tv-cover { position: relative; width: 100%; aspect-ratio: 2 / 3; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: var(--panel-2); text-align: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); transition: border-color 0.2s ease, box-shadow 0.2s ease; }
-.react-tv-card:hover .react-tv-cover { border-color: var(--accent); box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 25%, transparent); }
+.react-tv-card:hover { transform: none; }
+.react-tv-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+.react-tv-cover { position: relative; width: 100%; aspect-ratio: 2 / 3; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); background: var(--panel-2); text-align: center; box-shadow: none; transition: border-color 0.18s ease; }
+.react-tv-card:hover .react-tv-cover { border-color: var(--accent); box-shadow: none; }
 .react-tv-grid.is-episodes .react-tv-cover { aspect-ratio: 16 / 9; }
 .react-tv-cover img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.28s cubic-bezier(0.2, 0, 0, 1); }
 .react-tv-card:hover .react-tv-cover img { transform: scale(1.04); }
@@ -27,10 +27,13 @@
 .react-tv-card:hover strong { color: var(--accent); }
 .react-tv-card small { overflow: hidden; color: var(--dim); font-size: 10px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .react-tv-entry .television-favorite-button { position: absolute; z-index: 2; top: 6px; right: 6px; }
-.react-tv-skeleton { aspect-ratio: 2 / 3; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
-.react-tv-grid.is-episodes .react-tv-skeleton { aspect-ratio: 16 / 9; }
+.react-tv-skeleton { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.react-tv-skeleton-cover { aspect-ratio: 2 / 3; border: 1px solid var(--line); border-radius: var(--radius-sm); background: linear-gradient(110deg, var(--panel) 8%, var(--panel-2) 18%, var(--panel) 33%); background-size: 200% 100%; animation: react-wall-shimmer 1.35s linear infinite; }
+.react-tv-grid.is-episodes .react-tv-skeleton-cover { aspect-ratio: 16 / 9; }
+.react-tv-skeleton-line { height: 12px; border-radius: 3px; background: var(--panel-2); }
+.react-tv-skeleton-line.is-short { width: 55%; height: 10px; }
 .react-tv-state { margin: 9px 0; color: var(--dim); font-size: 11px; }
-.react-tv-load-more { min-height: 32px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--panel); font: 500 11.5px var(--font-sans); cursor: pointer; transition: all 0.15s ease; }
+.react-tv-load-more { min-height: 32px; padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); background: var(--panel); font: 500 11.5px var(--font-sans); cursor: pointer; transition: all 0.15s ease; }
 .react-tv-load-more:hover { color: var(--text); border-color: var(--accent); background: var(--panel-2); }
 .react-tv-load-more:disabled { opacity: .55; cursor: wait; }
 

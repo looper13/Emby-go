@@ -40,8 +40,8 @@
 }
 
 .television-favorite-button svg { width: 15px; height: 15px; }
-.television-entry:hover .television-favorite-button,
-.television-entry:focus-within .television-favorite-button,
+.react-tv-entry:hover .television-favorite-button,
+.react-tv-entry:focus-within .television-favorite-button,
 .television-favorite-button.selected { opacity: 1; transform: scale(1); }
 .television-favorite-button:hover,
 .television-favorite-button.selected { color: #ff5c7c; border-color: rgba(255, 92, 124, .45); background: rgba(15, 23, 42, .88); }

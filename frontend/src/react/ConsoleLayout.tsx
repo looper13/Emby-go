@@ -1,9 +1,10 @@
 import {
   Activity, CirclePlus, Clock3, Film, Folder, Heart, Image, ImageOff, KeyRound, LayoutGrid,
-  LogOut, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings, Sparkles, Sun, UserRound, Users, Radar,
+  LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, Sun, UserRound, Users, Radar, X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { AppLoading } from './AppLoading'
 import { useReactAuthStore } from './auth-store'
 import { useAppRuntimeStore } from './app-store'
 import { useReactPreferencesStore } from './preferences-store'
@@ -53,7 +54,19 @@ export function ConsoleLayout() {
   const mutationBusy = useReactTasksStore((state) => state.mutationBusy)
   const taskBusy = useReactTasksStore((state) => state.busy)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const visibleLinks = links.filter((entry) => administrator || !('adminOnly' in entry && entry.adminOnly))
+
+  useEffect(() => {
+    setMobileNavOpen(false)
+  }, [location.pathname, location.search])
+
+  useEffect(() => {
+    if (!mobileNavOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileNavOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [mobileNavOpen])
 
   useEffect(() => {
     function handleGlobalKey(event: KeyboardEvent) {
@@ -75,40 +88,44 @@ export function ConsoleLayout() {
     }
   }
 
+  function navigationMenu() {
+    return <nav className="react-console-nav">
+      {visibleLinks.map((entry, index) => {
+        const Previous = visibleLinks[index - 1]
+        const Icon = entry.icon
+        return (
+          <div key={entry.page}>
+            {index === 0 || entry.group !== Previous?.group
+              ? <div className="react-nav-group">{entry.group}</div>
+              : null}
+            <NavLink
+              className={({ isActive }) => `react-nav-link${isActive ? ' is-active' : ''}`}
+              to={`/${entry.page}`}
+              title={entry.label}
+              aria-label={entry.label}
+              aria-current={location.pathname === `/${entry.page}` ? 'page' : undefined}
+            >
+              <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              <span>{entry.label}</span>
+            </NavLink>
+          </div>
+        )
+      })}
+    </nav>
+  }
+
   return (
     <div className="react-console" data-sidebar-collapsed={collapsed}>
       <aside className="react-console-sidebar" aria-label="主导航">
         <div className="react-console-brand">
-          <span className="react-console-mark" aria-hidden="true"><Film size={19} /></span>
+          <span className="react-console-mark" aria-hidden="true"><Play size={16} fill="currentColor" /></span>
           <span className="react-console-brand-copy"><strong>Emby-go</strong><small>MEDIA ARCHIVE</small></span>
           <button className="react-icon-button react-sidebar-collapse" type="button" aria-label="收起侧栏" title="收起侧栏" onClick={toggleSidebar}>
             <PanelLeftClose size={16} />
           </button>
         </div>
 
-        <nav className="react-console-nav">
-          {visibleLinks.map((entry, index) => {
-            const Previous = visibleLinks[index - 1]
-            const Icon = entry.icon
-            return (
-              <div key={entry.page}>
-                {index === 0 || entry.group !== Previous?.group
-                  ? <div className="react-nav-group">{entry.group}</div>
-                  : null}
-                <NavLink
-                  className={({ isActive }) => `react-nav-link${isActive ? ' is-active' : ''}`}
-                  to={`/${entry.page}`}
-                  title={collapsed ? entry.label : undefined}
-                  aria-label={entry.label}
-                  aria-current={location.pathname === `/${entry.page}` ? 'page' : undefined}
-                >
-                  <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-                  <span>{entry.label}</span>
-                </NavLink>
-              </div>
-            )
-          })}
-        </nav>
+        {navigationMenu()}
 
         <footer className="react-console-user">
           <span className="react-user-avatar" aria-hidden="true">{user?.Name?.slice(0, 1).toUpperCase() || 'U'}</span>
@@ -122,6 +139,9 @@ export function ConsoleLayout() {
       <div className="react-console-body">
         <header className="react-console-topbar">
           <div className="react-console-heading">
+            <button className="react-icon-button react-mobile-menu" type="button" title="打开导航" aria-label="打开导航" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>
+              <Menu size={18} />
+            </button>
             <button className={`react-icon-button react-sidebar-expand${collapsed ? ' is-visible' : ''}`} type="button" title="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}>
               <PanelLeftOpen size={17} />
             </button>
@@ -147,8 +167,31 @@ export function ConsoleLayout() {
             </button>
           </div>
         </header>
-        <main className="react-console-content" id="content" aria-live="polite"><Outlet /></main>
+        <main className="react-console-content" id="content">
+          <Suspense fallback={<AppLoading />}><Outlet /></Suspense>
+        </main>
       </div>
+
+      {mobileNavOpen && <div className="react-mobile-drawer">
+        <button className="react-mobile-drawer-scrim" type="button" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />
+        <aside className="react-mobile-drawer-panel" role="dialog" aria-modal="true" aria-label="站点导航">
+          <div className="react-console-brand">
+            <span className="react-console-mark" aria-hidden="true"><Play size={16} fill="currentColor" /></span>
+            <span className="react-console-brand-copy"><strong>Emby-go</strong><small>MEDIA ARCHIVE</small></span>
+            <button className="react-icon-button" type="button" title="关闭导航" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)}>
+              <X size={17} />
+            </button>
+          </div>
+          {navigationMenu()}
+          <footer className="react-console-user">
+            <span className="react-user-avatar" aria-hidden="true">{user?.Name?.slice(0, 1).toUpperCase() || 'U'}</span>
+            <span className="react-user-copy"><strong>{user?.Name || '用户'}</strong><small>{administrator ? 'ADMIN' : 'MEMBER'}</small></span>
+            <button className="react-icon-button" type="button" title="退出登录" aria-label="退出登录" disabled={submitting} onClick={() => void signOut()}>
+              <LogOut size={16} />
+            </button>
+          </footer>
+        </aside>
+      </div>}
 
       <nav className="react-mobile-nav" aria-label="移动端导航">
         {(['items', 'favorites', 'account'] as const).map((page) => {

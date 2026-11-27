@@ -97,7 +97,7 @@ export function OverviewPage() {
       <div className="react-page-stat"><span>待补录</span><strong>{data.status.pending}</strong><small>缺少 NFO 元数据</small></div>
       <div className="react-page-stat"><span>不兼容源</span><strong>{data.status.incompatible}</strong><small>扫描后重新归类</small></div>
     </div>}
-    <PageState loading={loading && !data} error="" empty={false} retry={() => void load()} label="档案状态" />
+    <PageState loading={loading && !data} error={error} empty={false} retry={() => void load()} label="档案状态" />
     {data?.resume.length ? <Shelf title="继续观看" count={data.resume.length} movies={data.resume.map((entry) => entry.movie)}
       tags={Object.fromEntries(data.resume.map((entry) => [entry.movie.id, entry.tags ?? {}]))}
       userdata={data.resume.map((entry) => entry.userdata)} /> : null}
@@ -109,7 +109,6 @@ export function OverviewPage() {
         <button className="react-icon-button" type="button" title="刷新" aria-label="刷新" disabled={loading} onClick={() => void load()}><RefreshCw size={16} /></button>
         <button className="react-primary-button" id="reindex" type="button" disabled={busy} onClick={() => void run('reindex')}><RefreshCw size={14} /><span>全量重建索引</span></button>
       </div>} />
-      {error && <p className="react-page-banner danger" role="alert">{error}</p>}
       {data && (rows.length ? <div className="react-page-table-wrap"><table><thead><tr><th>状态</th><th>数量</th></tr></thead><tbody>{rows.map(([label, count, status]) =>
         <tr key={status}><td><span className={`react-page-status ${status}`}>{label}</span></td><td>{count}</td></tr>)}</tbody></table></div>
         : <div className="react-overview-empty" role="status"><Archive size={32} aria-hidden="true" /><strong>档案为空</strong><small>添加媒体库并开始扫描。</small></div>)}
@@ -322,7 +321,11 @@ export function FavoritesPage() {
           disabled={busy === `item:${item.Id}`} onClick={() => void removeItem(item, `item:${item.Id}`, item.Name)}><Heart size={15} fill="currentColor" /></button>
       </article>
     })}</div>}
-    {!loading && !error && !(isList ? listItems.length : items.length) && <p className="react-page-state">{search ? '没有匹配的收藏。' : '暂无收藏。'}</p>}
+    {!loading && !error && !(isList ? listItems.length : items.length) && <div className="react-empty-panel">
+      <Heart size={26} aria-hidden="true" />
+      <strong>{search ? '没有匹配的收藏' : '暂无收藏'}</strong>
+      <p>{search ? '换个关键词试试，或清空搜索查看全部收藏。' : '在影片或演员上点击心形按钮，就会出现在这里。'}</p>
+    </div>}
     {(total > limit || offset > 0) && <nav className="react-page-pager" aria-label="收藏分页">
       <button className="react-icon-button" type="button" title="上一页" aria-label="上一页" disabled={loading || offset === 0} onClick={() => updateQuery({ offset: offset > limit ? String(offset - limit) : undefined })}>‹</button>
       <span>{Math.floor(offset / limit) + 1} / {Math.max(1, Math.ceil(total / limit))}</span>

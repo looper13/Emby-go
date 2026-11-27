@@ -38,6 +38,7 @@ export function MediaWallPage() {
   const [entityFavorite, setEntityFavorite] = useState<FavoriteItem | null>(null)
   const [pageReady, setPageReady] = useState(false)
   const [pageError, setPageError] = useState('')
+  const [retryToken, setRetryToken] = useState(0)
   const [search, setSearch] = useState(query.get('search') || '')
   const [randomPlaying, setRandomPlaying] = useState(false)
   const [busy, setBusy] = useState<Set<string>>(() => new Set())
@@ -196,7 +197,7 @@ export function MediaWallPage() {
       scope.cancel()
       wallCancel()
     }
-  }, [history.target, libraryID, location.search, navigate, queryKey, revision, scope, wallCancel, wallLoadMore, wallPrepare, wallRefresh])
+  }, [history.target, libraryID, location.search, navigate, queryKey, revision, retryToken, scope, wallCancel, wallLoadMore, wallPrepare, wallRefresh])
 
   const loadMore = useCallback(async (retry = false) => {
     const request = requestRef.current
@@ -372,7 +373,7 @@ export function MediaWallPage() {
         </div>
       </div>
 
-      {pageError && <div className="react-wall-error" role="alert"><p>{pageError}</p><button className="react-wall-more" type="button" onClick={() => navigate(`/items${location.search}`, { replace: true })}>重试</button></div>}
+      {pageError && <div className="react-wall-error" role="alert"><p>{pageError}</p><button type="button" onClick={() => setRetryToken((token) => token + 1)}>重试</button></div>}
 
       {administrator && tasks.probe.visible && tasks.probe.progress && <div className="react-wall-task" role="status">
         <span>{tasks.probe.progress.running ? `探测中 · ${tasks.probe.progress.done}/${tasks.probe.progress.total} · ${tasks.probe.progress.current}`
@@ -422,7 +423,9 @@ export function MediaWallPage() {
       </div>}
 
       {showWall && loading && items.length === 0 && <div className="react-wall-grid" aria-label="正在加载影片" aria-busy="true">
-        {Array.from({ length: 12 }, (_, index) => <div className="react-wall-skeleton" key={index} />)}
+        {Array.from({ length: 12 }, (_, index) => <div className="react-wall-skeleton" key={index}>
+          <div className="react-wall-skeleton-poster" /><div className="react-wall-skeleton-line" /><div className="react-wall-skeleton-line is-short" />
+        </div>)}
       </div>}
 
       {showWall && pageReady && !pageError && !wallError && total === 0 && <div className="react-wall-empty">

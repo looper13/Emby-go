@@ -68,7 +68,7 @@ function techBadges(detail: DetailDto) {
 }
 
 function MetadataRow({ label, children }: { label: string; children?: ReactNode }) {
-  if (children == null || children === '') return null
+  if (children == null || children === '' || (Array.isArray(children) && children.length === 0)) return null
   return <div className="react-detail-meta-row"><dt>{label}</dt><dd>{children}</dd></div>
 }
 
@@ -336,7 +336,6 @@ export function ItemDetailPage() {
           </div>
           {techBadges(detail).length > 0 && <div className="react-item-tech-badges">{techBadges(detail).map((badge) => <span key={badge}>{badge}</span>)}</div>}
           {metadataTags.length > 0 && <div className="react-item-tags">{metadataTags.map((tag) => <button key={tag} type="button" onClick={() => browseEntity('tag', tag)}>#{tag}</button>)}</div>}
-          <p className="react-item-plot-short">{movie.Plot}</p>
           <div className="react-item-actions">
             {detail.playable && <button className="react-detail-play-button" id="detail-play" type="button" onClick={play}><Play size={15} fill="currentColor" />播放</button>}
             {!detail.playable && <span className="react-item-unplayable">该媒体不可播放（待补录 / 协议不兼容）</span>}

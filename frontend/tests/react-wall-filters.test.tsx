@@ -22,9 +22,12 @@ function renderFilters(query = new URLSearchParams(), canManage = true) {
 }
 
 describe('React media wall filters', () => {
-  it('starts expanded, exposes selected states and clears individual conditions', async () => {
+  it('starts compact, expands on demand and clears individual conditions', async () => {
     const user = userEvent.setup()
     const handlers = renderFilters(new URLSearchParams('library_id=2&status=pending&scrape=failed&favorite=true&genre=剧情'))
+
+    expect(screen.queryByRole('button', { name: '待补录' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^筛选/ }))
 
     expect(screen.getByRole('button', { name: '待补录' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '电影库' })).toHaveAttribute('aria-pressed', 'true')

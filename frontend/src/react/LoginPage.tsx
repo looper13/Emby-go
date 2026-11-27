@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Moon, RefreshCw, Sun } from 'lucide-react'
+import { Moon, Play, RefreshCw, Sun } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { resolveLoginTarget } from '../router/legacy-url'
 import { useReactAuthStore } from './auth-store'
@@ -108,7 +108,10 @@ export function LoginPage() {
         </button>
       </div>
       <section className="auth-card">
-        <p className="eyebrow">Emby-go · Media Console</p>
+        <div className="auth-brand" aria-hidden="true">
+          <span className="auth-brand-mark"><Play size={16} fill="currentColor" /></span>
+          <span>Emby-go</span>
+        </div>
         <h1>{initializing ? '建立管理员账户' : '欢迎回来'}</h1>
         <form id="auth-form" className="auth-form" onSubmit={submit}>
           <div className="field">
@@ -158,7 +161,7 @@ export function LoginPage() {
               />
             </div>
           )}
-          <p className="auth-error" role="alert">{message}</p>
+          {message ? <p className="auth-error" role="alert">{message}</p> : null}
           <button className="btn btn-accent" type="submit" disabled={busy || needsRetry}>
             {busy ? '请稍候…' : initializing ? '完成初始化' : '登录'}
           </button>
