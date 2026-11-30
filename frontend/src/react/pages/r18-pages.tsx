@@ -287,9 +287,7 @@ export function R18CatalogPage() {
           : '最新影片默认按发行日期从新到旧。'
 
   return <div className="react-r18-catalog">
-    <section className="react-r18-header"><div><p className="react-r18-eyebrow"><Database size={13} /> AVDB-ONLY API / ONLINE CATALOG</p><h2>{currentLibrary?.Name || 'AVdb 在线资料库'}</h2><p>通过 AVdb-Only API 浏览在线影片。匹配到本地 STRM 时会显示可播放标记并优先使用本地来源。</p></div>
-      <button className="react-detail-action" type="button" disabled={loading} onClick={() => { setRefreshing(true); void load(true) }}><RefreshCw size={14} />刷新</button>
-    </section>
+    <PageHeading eyebrow={<><Database size={13} aria-hidden="true" /> AVDB-ONLY API / ONLINE CATALOG</>} title={currentLibrary?.Name || 'AVdb 在线资料库'} description="通过 AVdb-Only API 浏览在线影片。匹配到本地 STRM 时会显示可播放标记并优先使用本地来源。" action={<button className="react-detail-action" type="button" disabled={loading} onClick={() => { setRefreshing(true); void load(true) }}><RefreshCw size={14} />刷新</button>} />
     {libraries.length > 0 && <nav className="react-r18-modes" aria-label="AVdb 浏览模式">{r18Modes.map(choice => <button key={choice.value} type="button" aria-pressed={draft.mode === choice.value} className={draft.mode === choice.value ? 'selected' : ''} onClick={() => changeMode(choice.value)}>{choice.label}</button>)}</nav>}
     {libraries.length > 0 && <section className="react-page-panel react-r18-filter-panel">
       <form className="react-r18-filters" onSubmit={event => submit(event)}>
@@ -472,7 +470,7 @@ export function R18DetailPage() {
     {video && <>
       <section className="react-r18-detail-hero">
         <R18Cover src={video.cover_url} alt={`${video.number || video.content_id} 封面`} hideImages={hideImages} />
-        <div className="react-r18-detail-copy"><p className="react-r18-eyebrow"><Database size={13} />{libraryName} · AVdb-Only API</p><code>{video.number || video.content_id}</code>
+        <div className="react-r18-detail-copy"><p className="react-r18-eyebrow"><Database size={13} aria-hidden="true" />{libraryName} · AVdb-Only API</p><code>{video.number || video.content_id}</code>
           <h2>{video.title}</h2>{video.original_title && video.original_title !== video.title && <p>{video.original_title}</p>}
           <dl><div><dt>发行日期</dt><dd>{video.release_date || '未知'}</dd></div><div><dt>时长</dt><dd>{video.duration ? `${video.duration} 分钟` : '未知'}</dd></div><div><dt>评分</dt><dd>{video.score ? video.score.toFixed(1) : '暂无评分'}</dd></div><div><dt>上游磁力</dt><dd>{video.magnets_count} 条</dd></div></dl>
           {localSources.length > 0 && !magnetMode && <section className="react-r18-local-playback">

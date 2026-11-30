@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { resolveLoginTarget } from '../router/legacy-url'
 import { useReactAuthStore } from './auth-store'
 import { useThemeStore } from './theme-store'
+import './login-page.css'
 
 export function LoginPage() {
   const location = useLocation()
@@ -95,7 +96,7 @@ export function LoginPage() {
   }
 
   return (
-    <main id="auth-root" className="auth-root" aria-live="polite">
+    <main id="auth-root" className="auth-root react-auth-page" aria-live="polite">
       <div className="auth-theme-switch">
         <button
           className="icon-btn theme-toggle"

@@ -289,7 +289,13 @@ export function LibrariesPage() {
       <button className={`react-icon-button${view === 'table' ? ' is-selected' : ''}`} type="button" title="列表视图" aria-label="列表视图" aria-pressed={view === 'table'} onClick={() => setViewMode('table')}><List size={16} /></button>
       <button className="react-primary-button" type="button" onClick={() => { setEditing('new'); setR18Editing(null) }}><Plus size={14} /><span>添加媒体库</span></button>
     </div>} />
-      <PageState loading={loading} error={error} empty={Boolean(data && !libraries.length)} retry={() => void load()} label="媒体库" />
+      <PageState loading={loading} error={error} empty={false} retry={() => void load()} label="媒体库" />
+      {data && !libraries.length && <div className="react-empty-panel">
+        <Film size={26} aria-hidden="true" />
+        <strong>还没有媒体库</strong>
+        <p>媒体库决定扫描与浏览的范围，先添加一个包含影片目录的媒体库。</p>
+        <button className="react-primary-button" type="button" onClick={() => { setEditing('new'); setR18Editing(null) }}><Plus size={14} /><span>添加媒体库</span></button>
+      </div>}
       {libraries.length > 0 && view === 'grid' && <div className="react-library-grid">{libraries.map(library => {
         const online = library.SourceType === 'avdb_javdb'
         const Icon = library.Type === 'tvshows' ? Tv : library.Type === 'mixed' ? Layers : online ? Database : Film
@@ -532,6 +538,7 @@ export function SettingsPage() {
     ]
   }, [runtime.data])
   return <div>
+    <PageHeading title="设置" description="系统配置、运行状态与网盘连接。" />
     <section className="react-page-panel"><PageHeading title="系统配置" description={config?.writable ? `配置文件：${config.config_path}` : '正在读取配置'} />
       <PageState loading={configRead.loading && !config} error={configRead.error} empty={false} retry={() => void configRead.load()} label="配置" />
       {config && <ConfigEditor state={config} onSaved={next => setConfig(next)} onReload={async () => {

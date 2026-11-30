@@ -15,6 +15,7 @@ import {
   type DuplicateStrmContents,
 } from '../../api/duplicates'
 import { usePageRequest } from '../hooks/use-page-request'
+import { PageHeading } from './PageState'
 
 const GROUP_LIMIT = 20
 const MEMBER_LIMIT = 20
@@ -432,7 +433,7 @@ export function DuplicateBrowser({ libraries }: { libraries: LibraryDto[] }) {
   }, [directories, groupScope, libraryId])
 
   return <section className="react-page-panel" id="duplicate-movies" aria-busy={loading}>
-    <header className="react-page-heading"><div><h2>影片查重</h2><p className="react-page-muted">按番号统计当前媒体索引中的重复影片；先增量扫描以纳入最近的磁盘变化。</p></div></header>
+    <PageHeading title="影片查重" description="按番号统计当前媒体索引中的重复影片；先增量扫描以纳入最近的磁盘变化。" />
     <div className="react-page-toolbar"><label className="react-page-field">查重范围<select value={libraryId} disabled={bulkOpen} onChange={event => {
       const next = Number(event.currentTarget.value)
       setLibraryId(next)

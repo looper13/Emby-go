@@ -87,6 +87,7 @@ export function AccountPage() {
 
   const busy = savingPolicy || savingCredentials
   return <div className="react-page-auth-sections">
+    <PageHeading title="我的账号" description="媒体库访问权限与登录凭据。" />
     <PageState loading={loading && !data} error={error} empty={false} retry={() => void load()} label="账号" />
     {data && <>
       {formError && <p className="react-page-banner danger" role="alert">{formError}</p>}
@@ -234,6 +235,7 @@ export function UsersPage() {
   const allowLeave = useConfirmLeave(credentialDirty || policyDirty, '放弃未保存的用户设置？', busy)
 
   return <div>
+    <PageHeading title="用户管理" description="管理 Emby-go 本地账号、登录凭据与媒体库授权。" />
     <div className="react-page-toolbar"><span className="react-page-muted">{data?.users.length ?? 0} 个用户</span><div className="react-page-actions">
       <button className="react-icon-button" type="button" title="刷新用户" aria-label="刷新用户" disabled={busy || loading} onClick={() => void refreshUsers()}><RotateCcw size={15} /></button>
       <button className="react-primary-button" type="button" disabled={busy || !data} onClick={() => selectUser('', true)}><Plus size={14} /><span>新增用户</span></button>

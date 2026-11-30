@@ -1,5 +1,5 @@
 import { Activity, Film, Play, RefreshCw, Star, Trash2 } from 'lucide-react'
-import { useState, type KeyboardEvent, type MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent } from 'react'
 import type { MovieDto, WallUserData } from '../../api/contracts'
 import { imageURL } from '../../lib/image-url'
 import { numberUnlessInTitle, statusText } from '../../lib/media'
@@ -38,6 +38,9 @@ export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage =
   const progress = userdata && movie.RuntimeSeconds > 0 && userdata.position_ticks > 0
     ? Math.min(100, Math.round(userdata.position_ticks / (movie.RuntimeSeconds * 10_000_000) * 100)) : 0
   const number = numberUnlessInTitle(movie.Title, movie.Number)
+  const playable = ['success', 'manual'].includes(movie.Status)
+  const rating = movie.Rating > 0 ? movie.Rating.toFixed(1).replace(/\.0$/u, '') : ''
+  const hasBadges = (canManage && movie.Status !== 'success') || userdata?.played || userdata?.favorite || Boolean(movie.AdditionalParts?.length)
 
   function activate(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -53,14 +56,21 @@ export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage =
     <article className="wall-card react-wall-card" data-play={movie.id} data-status={movie.Status} tabIndex={0} role="button"
       aria-label={`查看 ${title} 详情`} onClick={() => onOpen(movie.id)} onKeyDown={activate}>
       <div className="wall-poster react-wall-poster">
-        <MediaPoster movie={movie} tags={tags} title={title} />
-        <div className="wall-badges">
+        <div className="wall-art">
+          <MediaPoster movie={movie} tags={tags} title={title} />
+          <span className="wall-shade" aria-hidden="true" />
+          {hideEmptyNote(movie) && <span className="wall-noart" aria-hidden="true">暂无海报</span>}
+        </div>
+
+        {hasBadges && <div className="wall-badges">
           {canManage && movie.Status !== 'success' && <span className={`wall-badge ${movie.Status}`}>{statusText[movie.Status] || movie.Status}</span>}
           {userdata?.played && <span className="wall-badge played">已看</span>}
           {userdata?.favorite && <span className="wall-badge fav" aria-label="已收藏">♥</span>}
           {movie.AdditionalParts?.length ? <span className="wall-badge multi">CD×{movie.AdditionalParts.length + 1}</span> : null}
-        </div>
-        {progress > 0 && <div className="wall-progress" aria-label={`已播放 ${progress}%`}><i style={{ width: `${progress}%` }} /></div>}
+        </div>}
+
+        {playable && <button className="wall-play" type="button" data-quickplay={movie.id}
+          title="直接播放" aria-label={`播放 ${title}`} onClick={stopAnd(() => onQuickPlay(movie.id))}><Play size={22} fill="currentColor" /></button>}
 
         {canManage && <div className="wall-actions" aria-label="影片管理操作">
           <button className="icon-btn" type="button" data-probe={movie.id} title="探测媒体信息" aria-label={`探测 ${title}`}
@@ -71,19 +81,27 @@ export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage =
             disabled={busy.has(`remove:${movie.id}`)} onClick={stopAnd(() => onAction('remove', movie.id))}><Trash2 size={14} /></button>
         </div>}
 
-        {['success', 'manual'].includes(movie.Status) && <button className="wall-play" type="button" data-quickplay={movie.id}
-          title="直接播放" aria-label={`播放 ${title}`} onClick={stopAnd(() => onQuickPlay(movie.id))}><Play size={19} fill="currentColor" /></button>}
+        {progress > 0 && progress < 100 && <div className="wall-progress" aria-label={`已播放 ${progress}%`}><i style={{ width: `${progress}%` }} /></div>}
+
+        <div className="wall-card-overlay" aria-hidden="true">
+          <strong>{title}</strong>
+          {rating && <span className="wall-card-rating"><Star size={11} fill="currentColor" />{rating}</span>}
+        </div>
       </div>
       <div className="wall-meta react-wall-meta">
         <strong title={title}>{title}</strong>
         <small>
           {movie.television ? <span className="meta-tag">{movie.television.title} · S{movie.television.season}E{movie.television.episode}</span>
-            : number ? <span className="meta-tag mono">{number}</span> : null}
+            : number ? <span className="meta-tag mono">{number}</span> : movie.Year > 0 ? null : <span className="meta-protocol">{movie.source_protocol}</span>}
           {movie.Year > 0 && <span className="meta-year">{movie.Year}</span>}
-          {movie.Rating > 0 && <span className="meta-rating"><Star size={11} fill="currentColor" aria-hidden="true" />{movie.Rating}</span>}
-          {!movie.television && !movie.Year && !movie.Rating && <span className="meta-protocol">{movie.source_protocol}</span>}
+          {rating && <span className="meta-rating"><Star size={11} fill="currentColor" aria-hidden="true" />{rating}</span>}
         </small>
       </div>
     </article>
   )
+}
+
+// 缺图时（没有海报路径）给截图一个可读提示；有真实图片但加载失败时由占位层自行说明。
+function hideEmptyNote(movie: MovieDto) {
+  return !movie.PosterPath && !movie.cover_url
 }

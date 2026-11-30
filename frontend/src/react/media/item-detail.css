@@ -1,231 +1,586 @@
-.react-item-detail { display: grid; gap: 14px; min-width: 0; }
-.react-detail-loading { min-height: 260px; display: grid; align-content: center; justify-items: center; gap: 10px; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--muted); background: var(--panel); text-align: center; }
-.react-detail-loading p { margin: 0; }
-.react-item-hero { position: relative; isolation: isolate; min-width: 0; overflow: visible; border: 1px solid var(--line); border-radius: var(--radius); background: #0b0b0b; box-shadow: none; }
-.react-item-hero-image,
-.react-item-hero-scrim { position: absolute; z-index: -2; inset: 0; overflow: hidden; border-radius: var(--radius); }
-.react-item-hero-image img { width: 100%; height: 100%; object-fit: cover; object-position: center 32%; filter: saturate(.85) brightness(.58); transform: none; }
-.react-item-hero-scrim { z-index: -1; background: linear-gradient(90deg, rgba(8, 8, 8, .98) 0%, rgba(8, 8, 8, .9) 38%, rgba(8, 8, 8, .6) 72%, rgba(8, 8, 8, .38) 100%), linear-gradient(0deg, rgba(8, 8, 8, .94) 0%, rgba(8, 8, 8, .45) 42%, transparent 82%); }
-.react-item-hero[data-has-backdrop="false"] { background: radial-gradient(120% 90% at 78% 8%, rgba(82, 181, 75, .14), transparent 56%), #101010; }
-.react-item-hero[data-has-backdrop="false"] .react-item-hero-scrim { display: none; }
-[data-theme="light"] .react-item-hero[data-has-backdrop="false"] { background: radial-gradient(120% 90% at 78% 8%, rgba(46, 125, 50, .07), transparent 56%), var(--panel); }
+/* ==========================================================================
+   Emby-go · 影片详情页（对齐 Emby Web 详情页官方范式）
+   --------------------------------------------------------------------------
+   依据 docs/EMBY-VISUAL-SPEC.md §6.3：
+   1. hero 是全宽 backdrop 舞台，高度随视口（52–62vh，最小 420px），
+      遮罩 = 整块 rgba(0,0,0,.82)（--overlay-item）+ 180deg 渐隐到页面底色，
+      横向暗化只作补充，保证海报与信息列始终可读。
+   2. 海报卡在左（4px 圆角 + 极轻投影），信息列起点与海报底部对齐。
+   3. 标题 clamp(28–36px)/600，字距 0；元信息是纯文本点分隔行（14px，
+      分隔符 margin 0 .35em，颜色 --text-secondary），不做 mono 徽章堆叠。
+   4. 操作区 = Emby .detailButton：纵向图标(22px)在上、文字(12px)在下，
+      约 76–84px 宽、padding 10px、圆角 --radius-sm、半透明底；首个「播放」为实心绿。
+   5. 分区块无边框卡片，只留标题 + 一条极淡分割线；简介桌面 clamp 6 行。
+   6. 字重只有 400/600，字距 0，无 transition: all，hover 零位移。
+   7. 浅色主题单独降饱和 + 面板底色承接 backdrop。
+   ========================================================================== */
 
-[data-theme="light"] .react-item-hero { background: var(--panel); box-shadow: var(--shadow); }
-[data-theme="light"] .react-item-hero-image img { filter: saturate(0.8) opacity(0.28); }
-[data-theme="light"] .react-item-hero-scrim { background: linear-gradient(90deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.94) 40%, rgba(255, 255, 255, 0.7) 74%, rgba(255, 255, 255, 0.45) 100%), linear-gradient(0deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.55) 46%, transparent 86%); }
-[data-theme="light"] .react-item-hero-copy { color: var(--text); }
-[data-theme="light"] .react-item-eyebrow { color: var(--accent); }
-[data-theme="light"] .react-item-title-row h1 { color: var(--text); }
-[data-theme="light"] .react-item-title-row .favorite-button { color: var(--muted); border-color: var(--line); background: var(--panel-2); }
-[data-theme="light"] .react-item-title-row .favorite-button:hover,
-[data-theme="light"] .react-item-title-row .favorite-button.selected { color: #c62828; border-color: rgba(198, 40, 40, 0.35); background: var(--danger-soft); }
-[data-theme="light"] .react-item-original { color: var(--muted); }
-[data-theme="light"] .react-item-poster-wrap { border-color: var(--line); background: var(--panel-2); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08); }
-[data-theme="light"] .react-item-meta-pills > span { color: var(--muted); }
-[data-theme="light"] .react-item-meta-pills .react-item-rating { color: var(--warn-text); }
-[data-theme="light"] .react-item-meta-pills .react-item-status { color: #fff; }
-[data-theme="light"] .react-item-tech-badges > span { border-color: var(--line); color: var(--muted); background: var(--panel-2); }
-[data-theme="light"] .react-item-tags button { border-color: var(--line); color: var(--muted); background: var(--panel-2); }
-[data-theme="light"] .react-item-tags button:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-[data-theme="light"] .react-item-hero .react-detail-action { color: var(--text); border-color: var(--line); background: var(--panel); }
-[data-theme="light"] .react-item-hero .react-detail-action:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-[data-theme="light"] .react-item-unplayable { color: var(--warn-text); }
-[data-theme="light"] .react-detail-version { color: var(--muted); }
-[data-theme="light"] .react-detail-version select { border-color: var(--line); color: var(--text); background: var(--panel-2); }
-.react-item-hero-topbar { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px 0; }
-.react-item-navigation { display: inline-flex; gap: 6px; }
-.react-item-hero .react-detail-action { min-height: 32px; border-radius: var(--radius-sm); color: rgba(255,255,255,.9); border-color: rgba(255,255,255,.16); background: rgba(0,0,0,.45); transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease; }
-.react-item-hero .react-detail-action:hover:not(:disabled) { color: #fff; border-color: rgba(255,255,255,.38); background: rgba(0,0,0,.72); }
-.react-item-hero-body { display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 1fr); align-items: end; gap: 28px; min-height: 420px; padding: 12px 26px 26px; }
-.react-item-poster-wrap { width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid rgba(255,255,255,.18); border-radius: var(--radius-sm); background: rgba(255,255,255,.05); box-shadow: 0 10px 26px rgba(0,0,0,.45); }
-.react-item-poster { display: grid; width: 100%; height: 100%; object-fit: cover; }
-.react-item-poster.react-detail-image-placeholder { min-height: 0; place-items: center; }
-.react-item-hero-copy { display: grid; align-content: end; justify-items: start; gap: 10px; min-width: 0; color: #f4f4f6; }
-.react-item-eyebrow { margin: 0; color: var(--accent); font-size: 12px; font-weight: 600; }
-.react-item-title-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; }
-.react-item-title-row h1 { min-width: 0; margin: 0; color: #fff; font-size: 32px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.react-item-title-row .favorite-button { flex: 0 0 36px; border-radius: var(--radius-sm); color: #fff; border-color: rgba(255,255,255,.2); background: rgba(0,0,0,.4); }
-.react-item-title-row .favorite-button:hover,
-.react-item-title-row .favorite-button.selected { color: #ff8ba0; border-color: rgba(255,139,160,.55); }
-.react-item-original { margin: -3px 0 0; color: rgba(255,255,255,.62); font-size: 13px; overflow-wrap: anywhere; }
-.react-item-meta-pills,
-.react-item-tech-badges,
-.react-item-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.react-item-meta-pills { gap: 0; color: rgba(255,255,255,.78); font-size: 12.5px; }
-.react-item-meta-pills > span { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; border-radius: 0; color: inherit; background: none; font-size: inherit; font-weight: 400; }
-.react-item-meta-pills > span + span::before { content: '·'; margin: 0 8px; color: rgba(255,255,255,.42); }
-[data-theme="light"] .react-item-meta-pills > span + span::before { color: var(--dim); }
-.react-item-meta-pills .react-item-rating { color: var(--warn); font-weight: 600; }
-.react-item-meta-pills .react-item-status { min-height: 22px; margin-left: 8px; padding: 1px 8px; border-radius: 3px; color: #fff; font-size: 11px; font-weight: 600; }
-.react-item-meta-pills .react-item-status::before { display: none; }
-.react-item-meta-pills .react-item-status.status-success { background: var(--accent-fill); }
-.react-item-meta-pills .react-item-status.status-pending { background: #a16207; }
-.react-item-meta-pills .react-item-status.status-incompatible,
-.react-item-meta-pills .react-item-status.status-failed { background: #b42318; }
-.react-item-tech-badges > span { min-height: 22px; display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid rgba(255,255,255,.16); border-radius: 3px; color: rgba(255,255,255,.8); background: rgba(0,0,0,.4); font: 500 10.5px/1.25 var(--font-mono, monospace); }
-.react-item-tags button { max-width: 100%; min-height: 24px; padding: 2px 10px; overflow: hidden; border: 1px solid rgba(255,255,255,.16); border-radius: 3px; color: rgba(255,255,255,.82); background: rgba(0,0,0,.35); font: 11px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: all 0.15s ease; }
-.react-item-tags button:hover { color: #fff; border-color: var(--accent); background: rgba(0,0,0,.6); }
-.react-item-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.react-item-actions .react-detail-play-button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 22px; border: 1px solid var(--accent-fill); border-radius: var(--radius-sm); color: #fff; background: var(--accent-fill); font: 600 13px var(--font-sans); cursor: pointer; box-shadow: none; transition: background-color 0.15s ease, border-color 0.15s ease; }
-.react-item-actions .react-detail-play-button:hover { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); box-shadow: none; transform: none; }
-.react-item-actions .react-detail-action { min-height: 36px; padding: 0 12px; border-radius: var(--radius-sm); }
-.react-item-unplayable { color: var(--warn-text); font-size: 11px; }
-.react-detail-version { display: grid; gap: 4px; width: min(360px, 100%); color: rgba(255,255,255,.72); font-size: 10.5px; }
-.react-detail-version select { width: 100%; min-width: 0; height: 35px; padding: 0 9px; border: 1px solid rgba(255,255,255,.16); border-radius: var(--radius-sm); color: #fff; background: rgba(0,0,0,.55); font: 11.5px var(--font-sans); }
-.react-item-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
-.react-item-sections .detail-section { min-width: 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: none; }
-.react-item-sections .detail-section h3,
-.react-avdb-community h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--text); font-size: 15px; line-height: 1.35; letter-spacing: 0; text-transform: none; }
-.react-item-sections .detail-section h3 small { color: var(--dim); font-size: 11.5px; font-weight: 400; }
-.react-item-sections .detail-section h3 small { color: var(--dim); font-size: 11px; font-weight: 400; }
-.react-detail-plot { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
-.react-detail-plot.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
-.react-detail-text-button,
-.react-avdb-text-button { min-height: 28px; margin-top: 6px; padding: 0; border: 0; color: var(--accent); background: transparent; font: 600 11.5px var(--font-sans); cursor: pointer; }
-.react-detail-trailer { position: relative; display: block; width: min(460px, 100%); aspect-ratio: 16 / 9; overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); cursor: pointer; transition: border-color 0.18s ease; }
-.react-detail-trailer:hover { border-color: var(--accent); }
-.react-detail-trailer img { width: 100%; height: 100%; object-fit: cover; }
-.react-detail-trailer > span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.25); transition: background-color 0.18s ease; }
-.react-detail-trailer:hover > span { background: rgba(0,0,0,.15); }
-.react-detail-trailer > span svg { filter: drop-shadow(0 2px 8px #000); transition: transform 0.18s ease; }
-.react-detail-trailer:hover > span svg { transform: scale(1.1); }
-.react-detail-artwork-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 10px; }
-.react-detail-artwork-thumb { display: block; min-width: 0; overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); cursor: zoom-in; transition: transform 0.18s ease, border-color 0.18s ease; }
-.react-detail-artwork-thumb:hover { transform: scale(1.02); border-color: var(--accent); }
-.react-detail-artwork-thumb img,
-.react-detail-artwork-thumb > .react-detail-image-placeholder { display: grid; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-.react-detail-artwork-thumb:focus-visible { border-color: var(--accent); outline: 0; }
-.react-detail-actors { display: flex; gap: 14px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: thin; }
-.react-detail-actor { display: grid; flex: 0 0 76px; justify-items: center; gap: 7px; min-width: 0; }
-.react-detail-actor > button:first-child { display: grid; justify-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: pointer; }
-.react-detail-actor img,
-.react-detail-avatar-fallback { display: grid; width: 60px; height: 60px; place-items: center; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; color: var(--dim); background: var(--panel-2); font-size: 20px; transition: transform 0.2s ease, border-color 0.2s ease; }
-.react-detail-actor > button:first-child:hover img,
-.react-detail-actor > button:first-child:hover .react-detail-avatar-fallback { border-color: var(--accent); transform: scale(1.08); }
-.react-detail-actor small { width: 100%; overflow: hidden; color: var(--muted); font-size: 10.5px; text-align: center; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s ease; }
-.react-detail-actor > button:first-child:hover small { color: var(--accent); }
-.react-detail-actor .favorite-button { width: 26px; height: 26px; flex-basis: 26px; border-radius: 50%; }
-.react-detail-actor .favorite-button svg { width: 13px; height: 13px; }
-.react-detail-muted { margin: 0; color: var(--dim); font-size: 11px; }
-.react-detail-similar-heading { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.react-detail-similar-heading h3 { margin: 0 !important; }
-.react-detail-similar-nav { display: flex; flex: 0 0 auto; gap: 5px; }
-.react-detail-similar-nav .react-icon-button { width: 30px; height: 30px; border-radius: var(--radius-sm); }
-.react-detail-similar-row { display: grid; grid-auto-columns: minmax(108px, 142px); grid-auto-flow: column; gap: 12px; overflow-x: auto; padding: 2px 0 8px; scroll-snap-type: x proximity; }
-.react-detail-similar { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 0; border: 0; color: var(--text); background: transparent; text-align: left; cursor: pointer; scroll-snap-align: start; transition: transform 0.2s ease; }
-.react-detail-similar:hover { transform: translateY(-3px); }
-.react-detail-similar-poster { display: grid; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; place-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--dim); background: var(--panel-2); transition: border-color 0.18s ease, box-shadow 0.18s ease; }
-.react-detail-similar:hover .react-detail-similar-poster { border-color: var(--accent); box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 22%, transparent); }
-.react-detail-similar-poster img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.25s ease; }
-.react-detail-similar:hover .react-detail-similar-poster img { transform: scale(1.04); }
-.react-detail-similar strong,
-.react-detail-similar small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.react-detail-similar strong { font-size: 11px; font-weight: 600; transition: color 0.15s ease; }
-.react-detail-similar:hover strong { color: var(--accent); }
-.react-detail-similar small { color: var(--dim); font-size: 9.5px; }
-.react-detail-metadata { display: grid; gap: 0; margin: 0; }
-.react-detail-meta-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.react-detail-meta-row:last-child { border-bottom: 0; }
-.react-detail-meta-row dt { color: var(--dim); font-size: 11px; }
-.react-detail-meta-row dd { display: flex; flex-wrap: wrap; gap: 5px 8px; min-width: 0; margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.react-detail-meta-row dd button { padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text); background: var(--panel-2); font: 500 11px var(--font-sans); cursor: pointer; transition: all 0.15s ease; }
-.react-detail-meta-row dd button:hover { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); text-decoration: none; }
-.react-detail-file { min-width: 0; margin: 0 0 9px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.react-detail-file:last-child { margin-bottom: 0; }
-.react-detail-file-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; margin-bottom: 8px; }
-.react-detail-file-head strong { font-size: 11px; }
-.react-detail-file-head .mono { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
-.react-detail-file-head small { color: var(--dim); font-size: 10px; }
-.react-detail-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 5px; }
-.react-detail-table-wrap table { width: 100%; border-collapse: collapse; font-size: 10px; }
-.react-detail-table-wrap th,
-.react-detail-table-wrap td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.react-detail-table-wrap th { color: var(--dim); background: var(--panel); font-weight: 500; white-space: nowrap; }
-.react-detail-table-wrap tr:last-child td { border-bottom: 0; }
-.react-detail-path-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; }
-.react-detail-path-row p { flex: 1; min-width: 0; margin: 0; color: var(--dim); font-size: 10px; overflow-wrap: anywhere; }
-.react-detail-file-timeline summary { min-height: 20px; color: var(--muted); font-size: 11px; cursor: pointer; }
-.react-detail-file-timeline[open] summary { margin-bottom: 10px; }
-.react-detail-image-placeholder { display: grid; place-items: center; color: var(--dim); background: var(--panel-2); }
-.react-detail-image-placeholder svg { opacity: .65; }
-.react-artwork-overlay { position: fixed; z-index: 85; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(2,4,9,.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
-.react-artwork-shell { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(1180px, 100%); height: min(860px, 100%); min-height: 0; overflow: hidden; border: 1px solid rgba(255,255,255,.14); border-radius: var(--radius); background: #07090f; box-shadow: 0 24px 64px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.08); }
-.react-artwork-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 14px 0 18px; border-bottom: 1px solid rgba(255,255,255,.1); color: #fff; font-size: 12px; font-weight: 500; background: rgba(14, 17, 24, 0.7); }
-.react-artwork-head .react-icon-button { color: rgba(255,255,255,.75); border-radius: var(--radius-sm); width: 32px; height: 32px; display: grid; place-items: center; transition: all 0.15s ease; }
-.react-artwork-head .react-icon-button:hover { color: #fff; background: rgba(255,255,255,.12); }
-.react-artwork-stage { position: relative; display: grid; min-height: 0; place-items: center; }
-.react-artwork-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-.react-artwork-nav { position: absolute; z-index: 2; top: 50%; width: 44px; height: 44px; display: grid; place-items: center; transform: translateY(-50%); border: 1px solid rgba(255,255,255,.18); border-radius: 50%; color: #fff; background: rgba(12,15,22,.65); backdrop-filter: blur(8px); cursor: pointer; transition: all 0.18s ease; }
-.react-artwork-nav:hover { background: rgba(12,15,22,.92); border-color: var(--accent); transform: translateY(-50%) scale(1.08); }
-.react-artwork-nav.is-prev { left: 16px; }
-.react-artwork-nav.is-next { right: 16px; }
-.react-artwork-preload { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+/* ------------------------------------------------------------------ 加载/错误态 */
+.react-detail-loading { min-height: 280px; display: grid; align-content: center; justify-items: center; gap: var(--sp-3, 12px); padding: var(--sp-6, 24px); border: 1px solid var(--line); border-radius: var(--radius); color: var(--muted); background: var(--panel); text-align: center; }
+.react-detail-loading p { margin: 0; font-size: var(--fs-sm, 13px); }
 
-@media (max-width: 1080px) {
-  .react-item-hero-body { grid-template-columns: minmax(150px, 190px) minmax(0, 1fr); align-items: center; gap: 20px; min-height: 340px; padding: 10px 18px 20px; }
-  .react-item-hero-copy { gap: 8px; }
-  .react-item-title-row h1 { font-size: 26px; }
-  .react-item-original { font-size: 12px; }
-  .react-item-meta-pills { font-size: 12px; }
-  .react-item-actions .react-detail-play-button { min-height: 36px; padding-inline: 16px; }
-  .react-item-actions .react-detail-action { min-height: 32px; padding-inline: 10px; }
-  .react-detail-version select { height: 32px; }
+/* ------------------------------------------------------------------ 详情页根容器 */
+.react-item-detail { display: grid; gap: var(--sp-5, 20px); min-width: 0; }
+
+/* ------------------------------------------------------------------ Hero 舞台 */
+.react-item-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 420px;
+  height: clamp(420px, 56vh, 620px);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: none;
 }
 
+.react-item-hero-image,
+.react-item-hero-scrim { position: absolute; z-index: -2; inset: 0; overflow: hidden; border-radius: inherit; }
+
+.react-item-hero-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+  filter: brightness(.45) saturate(.9);
+  transform: none;
+}
+
+/* 遮罩：整块 --overlay-item + 180deg 渐隐到页面底色；横向只补充左侧暗化。
+   theme.css 末尾有 :where(...) 兜底会补 backdrop-filter，这里显式关掉以符合官方「无模糊」。 */
+.react-item-hero-scrim {
+  z-index: -1;
+  background:
+    linear-gradient(180deg, rgba(16, 16, 16, .35) 0%, rgba(16, 16, 16, 0) 40%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(16, 16, 16, .92) 18%, rgba(16, 16, 16, .4) 52%, rgba(16, 16, 16, 0) 78%),
+    linear-gradient(90deg, var(--overlay-item) 0%, rgba(0, 0, 0, .62) 42%, rgba(0, 0, 0, .3) 100%);
+}
+
+.react-item-hero[data-has-backdrop="false"] {
+  background:
+    radial-gradient(120% 100% at 82% 0%, var(--accent-soft), transparent 58%),
+    linear-gradient(0deg, var(--bg) 0%, var(--panel) 45%, var(--panel-2) 100%);
+}
+.react-item-hero[data-has-backdrop="false"] .react-item-hero-scrim { display: none; }
+
+/* ------------------------------------------------------------------ Hero 顶栏 */
+.react-item-hero-topbar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2, 8px); padding: var(--sp-3, 12px) var(--sp-5, 20px) 0; }
+.react-item-navigation { display: inline-flex; gap: var(--sp-2, 8px); }
+
+.react-item-hero .react-detail-action {
+  min-height: 32px;
+  padding: 0 var(--sp-3, 12px);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  border-color: var(--line-overlay);
+  background: var(--hover-fill);
+  font-size: var(--fs-xs, 12px);
+  font-weight: 400;
+  transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-item-hero .react-detail-action:hover:not(:disabled) { color: var(--text); border-color: var(--line-overlay); background: var(--hover-strong); }
+.react-item-hero .react-detail-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.react-item-hero .react-detail-action:disabled { opacity: .45; }
+
+/* ------------------------------------------------------------------ Hero 主体：海报 + 信息列 */
+.react-item-hero-body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: end;
+  gap: var(--sp-7, 32px);
+  min-width: 0;
+  padding: var(--sp-5, 20px) var(--sp-6, 24px) var(--sp-6, 24px);
+}
+
+.react-item-poster-wrap {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .55);
+}
+.react-item-poster { display: grid; width: 100%; height: 100%; object-fit: cover; }
+.react-item-poster.react-detail-image-placeholder { min-height: 0; place-items: center; }
+
+.react-item-hero-copy { display: grid; align-content: end; justify-items: start; gap: var(--sp-3, 12px); min-width: 0; color: var(--text); }
+.react-item-hero-titles { display: grid; justify-items: start; gap: var(--sp-2, 8px); width: 100%; min-width: 0; }
+.react-item-hero-controls { display: grid; justify-items: start; gap: var(--sp-3, 12px); width: 100%; min-width: 0; }
+.react-item-hero-controls .react-detail-playback,
+.react-item-hero-controls .react-detail-version { width: min(100%, 520px); }
+.react-item-hero-controls .react-detail-playback { margin-top: 0; }
+
+.react-item-eyebrow { margin: 0; color: var(--accent); font-size: var(--fs-xs, 12px); font-weight: 600; }
+
+/* 标题：clamp 28–36px / 600，字距 0 */
+.react-item-title-row { display: flex; align-items: flex-start; gap: var(--sp-3, 12px); width: 100%; min-width: 0; }
+.react-item-title-row h1 {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(28px, 2.4vw, 36px);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, .3);
+}
+
+.react-item-original { margin: 0; color: var(--text-secondary); font-size: var(--fs-sm, 13px); line-height: 1.45; overflow-wrap: anywhere; }
+
+/* 元信息：纯文本点分隔行 */
+.react-item-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-base, 14px);
+  line-height: 1.5;
+}
+.react-item-meta-pills > span { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; border-radius: 0; color: inherit; background: none; font-size: inherit; font-weight: 400; }
+.react-item-meta-pills > span + span::before { content: '·'; margin: 0 .35em; color: var(--dim); }
+.react-item-meta-pills .react-item-rating { color: var(--star); font-weight: 600; }
+.react-item-meta-pills .react-item-status { min-height: 20px; margin-left: .7em; padding: 0 6px; border-radius: var(--radius-xs, 3px); color: var(--accent-ink); font-size: var(--fs-2xs, 11px); font-weight: 600; }
+.react-item-meta-pills .react-item-status::before { display: none; }
+.react-item-meta-pills .react-item-status.status-success { background: var(--accent-fill); }
+.react-item-meta-pills .react-item-status.status-pending { background: #8a5a06; }
+.react-item-meta-pills .react-item-status.status-incompatible,
+.react-item-meta-pills .react-item-status.status-failed { background: #a5342a; }
+
+/* 技术规格：极淡描边小徽章（不参与元信息行） */
+.react-item-tech-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.react-item-tech-badges > span { min-height: 21px; display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--line-overlay); border-radius: var(--radius-xs, 3px); color: var(--text-secondary); background: var(--hover-fill); font: 400 var(--fs-2xs, 11px)/1.35 var(--font-sans, sans-serif); }
+
+.react-item-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.react-item-tags button {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px var(--sp-2, 8px);
+  overflow: hidden;
+  border: 1px solid var(--line-overlay);
+  border-radius: var(--radius-pill, 999px);
+  color: var(--text-secondary);
+  background: var(--hover-fill);
+  font: 400 var(--fs-xs, 12px)/1.4 var(--font-sans, sans-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-item-tags button:hover,
+.react-item-tags button:focus-visible { color: var(--text); border-color: var(--accent-line); background: var(--hover-strong); }
+
+/* ------------------------------------------------------------------ 操作区：Emby .detailButton 纵向按钮 */
+.react-item-actions { display: flex; align-items: stretch; flex-wrap: wrap; gap: var(--sp-2, 8px); margin-top: var(--sp-1, 4px); }
+
+.react-item-actions .react-detail-play-button,
+.react-item-actions .react-detail-action,
+.react-item-actions .favorite-button {
+  flex: 0 0 auto;
+  width: 84px;
+  min-width: 76px;
+  min-height: 72px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px var(--sp-2, 8px);
+  border: 1px solid var(--line-overlay);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--hover-fill);
+  font: 400 var(--fs-xs, 12px)/1.2 var(--font-sans, sans-serif);
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-item-actions .react-detail-action:hover:not(:disabled),
+.react-item-actions .favorite-button:hover { color: var(--text); border-color: var(--line-overlay); background: var(--hover-strong); }
+.react-item-actions .react-detail-action:focus-visible,
+.react-item-actions .favorite-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 首个「播放」按钮：实心绿 */
+.react-item-actions .react-detail-play-button {
+  border-color: transparent;
+  color: var(--accent-ink);
+  background: var(--accent-fill);
+  font-weight: 600;
+}
+.react-item-actions .react-detail-play-button:hover { color: var(--accent-ink); border-color: transparent; background: var(--accent-fill-hover); }
+.react-item-actions .react-detail-play-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 收藏按钮在按钮组里沿用纵向形态，选中态只换颜色 */
+.react-item-actions .favorite-button { flex-basis: auto; height: auto; }
+.react-item-actions .favorite-button.selected { color: var(--favorite); border-color: var(--line-overlay); background: var(--favorite-soft); }
+
+.react-item-unplayable { color: var(--warn-text); font-size: var(--fs-xs, 12px); }
+
+.react-detail-version { display: grid; gap: 5px; width: min(380px, 100%); color: var(--text-secondary); font-size: var(--fs-2xs, 11px); }
+.react-detail-version select {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h, 34px);
+  padding: 0 10px;
+  border: 1px solid var(--line-overlay);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--hover-fill);
+  font: 400 var(--fs-xs, 12px) var(--font-sans, sans-serif);
+}
+.react-detail-version select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ------------------------------------------------------------------ 浅色主题 */
+[data-theme="light"] .react-item-hero { background: var(--bg); }
+[data-theme="light"] .react-item-hero-image img { filter: brightness(1.04) saturate(.5) opacity(.3); }
+[data-theme="light"] .react-item-hero-scrim {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .3) 0%, rgba(255, 255, 255, 0) 40%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(255, 255, 255, .94) 20%, rgba(255, 255, 255, .55) 55%, rgba(255, 255, 255, 0) 80%),
+    linear-gradient(90deg, rgba(255, 255, 255, .9) 0%, rgba(255, 255, 255, .62) 45%, rgba(255, 255, 255, .2) 100%);
+}
+[data-theme="light"] .react-item-hero[data-has-backdrop="false"] {
+  background: radial-gradient(120% 100% at 82% 0%, var(--accent-soft), transparent 58%), var(--panel);
+}
+[data-theme="light"] .react-item-hero-copy { color: var(--text); }
+[data-theme="light"] .react-item-title-row h1 { color: var(--text); text-shadow: none; }
+[data-theme="light"] .react-item-original { color: var(--text-secondary); }
+[data-theme="light"] .react-item-poster-wrap { box-shadow: 0 2px 8px rgba(0, 0, 0, .16); }
+[data-theme="light"] .react-item-meta-pills { color: var(--text-secondary); }
+[data-theme="light"] .react-item-meta-pills > span + span::before { color: var(--dim); }
+[data-theme="light"] .react-item-meta-pills .react-item-rating { color: var(--warn-text); }
+[data-theme="light"] .react-item-meta-pills .react-item-status { color: var(--accent-ink); }
+[data-theme="light"] .react-item-tech-badges > span { color: var(--muted); }
+[data-theme="light"] .react-item-tags button { color: var(--muted); }
+[data-theme="light"] .react-item-tags button:hover,
+[data-theme="light"] .react-item-tags button:focus-visible { color: var(--accent); border-color: var(--accent-line); background: var(--hover-fill); }
+[data-theme="light"] .react-item-actions .react-detail-action,
+[data-theme="light"] .react-item-actions .favorite-button { color: var(--text); background: var(--hover-fill); }
+[data-theme="light"] .react-item-actions .react-detail-play-button { color: var(--accent-ink); background: var(--accent-fill); }
+[data-theme="light"] .react-detail-version { color: var(--text-secondary); }
+[data-theme="light"] .react-detail-version select { color: var(--text); }
+[data-theme="light"] .react-item-unplayable { color: var(--warn-text); }
+
+/* ------------------------------------------------------------------ 分区块：无边框、轻标题、一条极淡分割线 */
+.react-item-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-6, 24px); min-width: 0; }
+
+.react-item-sections .detail-section {
+  min-width: 0;
+  padding: 0 0 var(--sp-5, 20px);
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin: 0;
+}
+.react-item-sections .detail-section:last-child { padding-bottom: 0; border-bottom: 0; }
+
+.react-item-sections .detail-section h3,
+.react-avdb-community h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2, 8px);
+  margin: 0 0 var(--sp-3, 12px);
+  color: var(--text);
+  font-size: var(--fs-md, 16px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.react-item-sections .detail-section h3 small { color: var(--dim); font-size: var(--fs-xs, 12px); font-weight: 400; }
+
+.react-detail-plot { margin: 0; color: var(--text-secondary); font-size: var(--fs-base, 14px); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.react-detail-plot.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+
+.react-detail-text-button,
+.react-avdb-text-button {
+  min-height: 28px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs, 3px);
+  color: var(--accent);
+  background: transparent;
+  font: 600 var(--fs-xs, 12px) var(--font-sans, sans-serif);
+  cursor: pointer;
+}
+.react-detail-text-button:hover { text-decoration: underline; }
+.react-detail-text-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 预告片 */
+.react-detail-trailer {
+  position: relative;
+  display: block;
+  width: min(460px, 100%);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: box-shadow var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-detail-trailer:hover { box-shadow: 0 0 0 1px var(--accent-line); }
+.react-detail-trailer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.react-detail-trailer img { width: 100%; height: 100%; object-fit: cover; }
+.react-detail-trailer > span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0, 0, 0, .3); transition: background-color var(--dur-fast, .14s) var(--ease, ease); }
+.react-detail-trailer:hover > span { background: rgba(0, 0, 0, .18); }
+.react-detail-trailer > span svg { filter: drop-shadow(0 2px 8px #000); }
+
+/* 剧照缩略图 */
+.react-detail-artwork-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-2, 8px); }
+.react-detail-artwork-thumb {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  cursor: zoom-in;
+  transition: box-shadow var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-detail-artwork-thumb:hover { box-shadow: 0 0 0 1px var(--accent-line); }
+.react-detail-artwork-thumb img,
+.react-detail-artwork-thumb > .react-detail-image-placeholder { display: grid; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.react-detail-artwork-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 演职人员：圆形头像 + 名字，hover 轻描边（零位移） */
+.react-detail-actors { display: flex; gap: var(--sp-4, 16px); overflow-x: auto; padding: 2px 2px var(--sp-2, 8px); scrollbar-width: thin; }
+.react-detail-actor { display: grid; flex: 0 0 84px; justify-items: center; gap: 6px; min-width: 0; }
+.react-detail-actor > button:first-child { display: grid; justify-items: center; gap: 7px; width: 100%; min-width: 0; padding: 0; border: 0; color: var(--muted); background: transparent; cursor: pointer; }
+.react-detail-actor > button:first-child:focus-visible { outline: 0; }
+.react-detail-actor img,
+.react-detail-avatar-fallback {
+  display: grid;
+  width: 68px;
+  height: 68px;
+  place-items: center;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  object-fit: cover;
+  color: var(--dim);
+  background: var(--panel-2);
+  font-size: var(--fs-lg, 20px);
+  font-weight: 400;
+  transition: border-color var(--dur, .2s) var(--ease, ease);
+}
+.react-detail-actor > button:first-child:hover img,
+.react-detail-actor > button:first-child:hover .react-detail-avatar-fallback,
+.react-detail-actor > button:first-child:focus-visible img,
+.react-detail-actor > button:first-child:focus-visible .react-detail-avatar-fallback { border-color: var(--accent); }
+.react-detail-actor small { width: 100%; overflow: hidden; color: var(--muted); font-size: var(--fs-xs, 12px); line-height: 1.4; text-align: center; text-overflow: ellipsis; white-space: nowrap; transition: color var(--dur-fast, .14s) var(--ease, ease); }
+.react-detail-actor > button:first-child:hover small,
+.react-detail-actor > button:first-child:focus-visible small { color: var(--accent); }
+.react-detail-actor .favorite-button { width: 26px; height: 26px; flex-basis: 26px; border-radius: 50%; }
+.react-detail-actor .favorite-button svg { width: 13px; height: 13px; }
+
+.react-detail-muted { margin: 0; color: var(--dim); font-size: var(--fs-xs, 12px); }
+
+/* 相似影片 */
+.react-detail-similar-heading { min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3, 12px); margin-bottom: var(--sp-3, 12px); }
+.react-detail-similar-heading h3 { margin: 0 !important; }
+.react-detail-similar-nav { display: flex; flex: 0 0 auto; gap: var(--sp-1, 4px); }
+.react-detail-similar-nav .react-icon-button { width: 30px; height: 30px; border-radius: var(--radius-sm); }
+.react-detail-similar-row { display: grid; grid-auto-columns: minmax(112px, 146px); grid-auto-flow: column; gap: var(--sp-3, 12px); overflow-x: auto; padding: 2px 0 var(--sp-2, 8px); scroll-snap-type: x proximity; }
+.react-detail-similar { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 0; border: 0; color: var(--text); background: transparent; text-align: left; cursor: pointer; scroll-snap-align: start; }
+.react-detail-similar:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+.react-detail-similar-poster { display: grid; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; place-items: center; border: 0; border-radius: var(--radius-sm); color: var(--dim); background: var(--panel-2); box-shadow: var(--shadow-card); transition: box-shadow var(--dur, .2s) var(--ease, ease); }
+.react-detail-similar:hover .react-detail-similar-poster { box-shadow: 0 0 0 1px var(--accent-line); }
+.react-detail-similar-poster img { width: 100%; height: 100%; object-fit: cover; }
+.react-detail-similar strong,
+.react-detail-similar small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.react-detail-similar strong { font-size: var(--fs-sm, 13px); font-weight: 400; transition: color var(--dur-fast, .14s) var(--ease, ease); }
+.react-detail-similar:hover strong { color: var(--accent); }
+.react-detail-similar small { color: var(--dim); font-size: var(--fs-2xs, 11px); }
+
+/* 元数据表 */
+.react-detail-metadata { display: grid; gap: 0; margin: 0; }
+.react-detail-meta-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--sp-3, 12px); padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+.react-detail-meta-row:last-child { border-bottom: 0; }
+.react-detail-meta-row dt { color: var(--dim); font-size: var(--fs-xs, 12px); }
+.react-detail-meta-row dd { display: flex; flex-wrap: wrap; gap: 6px var(--sp-2, 8px); min-width: 0; margin: 0; color: var(--text-secondary); font-size: var(--fs-sm, 13px); line-height: 1.6; overflow-wrap: anywhere; }
+.react-detail-meta-row dd button {
+  padding: 1px var(--sp-2, 8px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill, 999px);
+  color: var(--text);
+  background: var(--panel-2);
+  font: 400 var(--fs-xs, 12px) var(--font-sans, sans-serif);
+  cursor: pointer;
+  transition: color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-detail-meta-row dd button:hover,
+.react-detail-meta-row dd button:focus-visible { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); text-decoration: none; }
+
+/* 媒体信息（管理员） */
+.react-detail-file { min-width: 0; margin: 0 0 10px; padding: var(--sp-3, 12px); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--panel); }
+.react-detail-file:last-child { margin-bottom: 0; }
+.react-detail-file-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2, 8px); min-width: 0; margin-bottom: var(--sp-2, 8px); }
+.react-detail-file-head strong { font-size: var(--fs-sm, 13px); font-weight: 600; }
+.react-detail-file-head .mono { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: var(--fs-2xs, 11px); overflow-wrap: anywhere; }
+.react-detail-file-head small { color: var(--dim); font-size: var(--fs-2xs, 11px); }
+.react-detail-table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
+.react-detail-table-wrap table { width: 100%; border-collapse: collapse; font-size: var(--fs-2xs, 11px); }
+.react-detail-table-wrap th,
+.react-detail-table-wrap td { padding: 7px 9px; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: top; }
+.react-detail-table-wrap th { color: var(--dim); background: var(--panel-2); font-weight: 600; white-space: nowrap; }
+.react-detail-table-wrap tr:last-child td { border-bottom: 0; }
+.react-detail-path-row { display: flex; align-items: flex-start; gap: var(--sp-2, 8px); margin-top: var(--sp-2, 8px); }
+.react-detail-path-row p { flex: 1; min-width: 0; margin: 0; color: var(--dim); font-size: var(--fs-2xs, 11px); overflow-wrap: anywhere; }
+.react-detail-file-timeline summary { min-height: 20px; color: var(--muted); font-size: var(--fs-sm, 13px); font-weight: 600; cursor: pointer; }
+.react-detail-file-timeline[open] summary { margin-bottom: var(--sp-2, 8px); }
+.react-detail-image-placeholder { display: grid; place-items: center; color: var(--dim); background: var(--panel-2); }
+.react-detail-image-placeholder svg { opacity: .6; }
+
+/* ------------------------------------------------------------------ 剧照灯箱（React 挂载点；.artwork-* 的 legacy 版本在 styles/artwork.css） */
+.react-artwork-overlay { position: fixed; z-index: var(--z-lightbox, 90); inset: 0; display: grid; place-items: center; padding: var(--sp-5, 20px); background: var(--scrim-strong); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.react-artwork-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(1280px, 100%);
+  height: min(880px, 100%);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-overlay);
+  border-radius: var(--radius-dialog, 4px);
+  background: #0d0d0d;
+  box-shadow: var(--shadow-dialog);
+}
+.react-artwork-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3, 12px); min-height: 48px; padding: 0 var(--sp-2, 8px) 0 var(--sp-5, 20px); border-bottom: 1px solid var(--line-overlay); color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 400; background: rgba(20, 20, 20, .92); }
+.react-artwork-head .react-icon-button { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line-overlay); border-radius: var(--radius-pill, 999px); color: var(--text); background: rgba(255, 255, 255, .08); transition: background-color var(--dur-fast, .14s) var(--ease, ease); }
+.react-artwork-head .react-icon-button:hover { color: #fff; background: rgba(255, 255, 255, .2); }
+.react-artwork-head .react-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.react-artwork-stage { position: relative; display: grid; min-height: 0; place-items: center; background: #000; }
+.react-artwork-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.react-artwork-nav {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 1px solid var(--line-overlay);
+  border-radius: var(--radius-pill, 999px);
+  color: #fff;
+  background: rgba(0, 0, 0, .62);
+  cursor: pointer;
+  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-artwork-nav:hover { background: rgba(0, 0, 0, .88); }
+.react-artwork-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.react-artwork-nav.is-prev { left: var(--sp-4, 16px); }
+.react-artwork-nav.is-next { right: var(--sp-4, 16px); }
+.react-artwork-preload { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+
+/* ------------------------------------------------------------------ 平板 */
+@media (max-width: 1080px) {
+  .react-item-hero { height: clamp(400px, 52vh, 540px); min-height: 400px; }
+  .react-item-hero-body { grid-template-columns: 164px minmax(0, 1fr); gap: var(--sp-5, 20px); padding: var(--sp-4, 16px) var(--sp-5, 20px) var(--sp-5, 20px); }
+  .react-item-hero-copy { gap: var(--sp-2, 8px); }
+  .react-item-title-row h1 { font-size: 27px; }
+  .react-item-original { font-size: var(--fs-xs, 12px); }
+  .react-item-meta-pills { font-size: var(--fs-sm, 13px); }
+  .react-item-actions .react-detail-play-button,
+  .react-item-actions .react-detail-action,
+  .react-item-actions .favorite-button { width: 76px; min-width: 68px; min-height: 66px; }
+}
+
+/* ------------------------------------------------------------------ 移动端：海报在上、信息在下 */
 @media (max-width: 760px) {
-  .react-item-detail { gap: 10px; }
-  .react-item-hero { border-radius: var(--radius-sm); }
-  .react-item-hero-topbar { min-height: 40px; padding: 7px 8px 0; }
-  .react-item-hero .react-detail-action { min-height: 28px; padding-inline: 7px; font-size: 10px; border-radius: 3px; }
-  .react-item-hero-body { grid-template-columns: 94px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 210px; padding: 8px 9px 11px; }
-  .react-item-poster-wrap { align-self: center; border-radius: 3px; }
-  .react-item-hero-copy { gap: 6px; }
-  .react-item-title-row { align-items: flex-start; gap: 5px; }
-  .react-item-title-row h1 { font-size: 17px; line-height: 1.23; }
-  .react-item-title-row .favorite-button { width: 30px; height: 30px; flex-basis: 30px; }
-  .react-item-original { margin: 0; font-size: 10px; }
-  .react-item-meta-pills { gap: 0; font-size: 10px; }
-  .react-item-meta-pills > span { min-height: 0; padding: 0; font-size: inherit; }
-  .react-item-meta-pills > span + span::before { margin: 0 4px; }
-  .react-item-meta-pills .react-item-status { min-height: 18px; padding: 0 6px; font-size: 9px; }
-  .react-item-tech-badges { gap: 3px; }
-  .react-item-tech-badges > span { min-height: 18px; padding: 1px 6px; font-size: 8px; }
-  .react-item-tags { display: none; }
-  .react-item-actions { gap: 5px; margin-top: 0; }
-  .react-item-actions .react-detail-play-button { min-height: 34px; gap: 5px; padding-inline: 14px; font-size: 11px; border-radius: var(--radius-sm); }
-  .react-item-actions .react-detail-action { width: 30px; min-height: 30px; justify-content: center; padding: 0; }
-  .react-item-actions .react-detail-action span { display: none; }
-  .react-item-unplayable { font-size: 9px; }
+  .react-item-detail { gap: var(--sp-4, 16px); }
+  .react-item-hero { height: auto; min-height: 0; border-radius: var(--radius-sm); }
+  .react-item-hero-scrim {
+    background:
+      linear-gradient(180deg, rgba(16, 16, 16, .45) 0%, rgba(16, 16, 16, .15) 32%, rgba(16, 16, 16, .82) 72%, var(--bg) 100%),
+      linear-gradient(90deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, .3));
+  }
+  [data-theme="light"] .react-item-hero-scrim {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .45) 0%, rgba(255, 255, 255, .18) 32%, rgba(255, 255, 255, .88) 72%, var(--bg) 100%),
+      linear-gradient(90deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .3));
+  }
+  .react-item-hero-topbar { min-height: 40px; padding: var(--sp-2, 8px) var(--sp-3, 12px) 0; }
+  .react-item-hero .react-detail-action { min-height: 30px; padding-inline: var(--sp-2, 8px); }
+  .react-item-hero-body {
+    grid-template-columns: 104px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--sp-3, 12px);
+    min-height: 0;
+    padding: var(--sp-3, 12px);
+  }
+  .react-item-poster-wrap { align-self: start; margin-top: 2px; border-radius: var(--radius-sm); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+  .react-item-hero-copy { gap: var(--sp-2, 8px); }
+  .react-item-hero-titles { gap: 6px; }
+  .react-item-title-row { align-items: flex-start; gap: var(--sp-2, 8px); }
+  .react-item-title-row h1 { font-size: var(--fs-lg, 20px); line-height: 1.25; }
+  .react-item-original { font-size: var(--fs-2xs, 11px); }
+  .react-item-meta-pills { font-size: var(--fs-xs, 12px); }
+  .react-item-meta-pills > span + span::before { margin: 0 .35em; }
+  .react-item-meta-pills .react-item-status { min-height: 18px; margin-left: .5em; padding: 0 5px; font-size: 10px; }
+  .react-item-tech-badges { gap: 4px; }
+  .react-item-tech-badges > span { min-height: 19px; padding: 1px 6px; font-size: 10px; }
+  .react-item-tags button { min-height: 22px; padding: 1px 7px; font-size: var(--fs-2xs, 11px); }
+  .react-item-actions { grid-column: 1 / -1; gap: 6px; margin-top: 0; }
+  .react-item-actions .react-detail-play-button,
+  .react-item-actions .react-detail-action,
+  .react-item-actions .favorite-button { width: calc((100% - 18px) / 4); min-width: 0; min-height: 60px; padding: 8px 2px; gap: 4px; font-size: var(--fs-2xs, 11px); }
+  .react-item-actions .react-detail-action svg,
+  .react-item-actions .react-detail-play-button svg { width: 19px; height: 19px; }
+  .react-item-unplayable { font-size: var(--fs-xs, 12px); }
   .react-detail-version { grid-column: 1 / -1; width: 100%; }
   .react-detail-playback { grid-column: 1 / -1; margin: 0; }
-  .react-detail-track-fields { align-items: stretch; gap: 5px; }
-  .react-detail-track-fields label { flex-basis: calc(50% - 4px); font-size: 9px; }
-  .react-detail-track-fields select { height: 30px; font-size: 10px; }
+  .react-detail-track-fields { align-items: stretch; gap: 6px; }
+  .react-detail-track-fields label { flex-basis: calc(50% - 3px); }
   .react-detail-track-fields .react-external-player { width: 100%; }
-  .react-detail-track-fields .react-external-player > button { width: 100%; min-height: 30px; justify-content: center; }
-  .react-item-sections { gap: 9px; }
-  .react-item-sections .detail-section { padding: 12px; border-radius: var(--radius-sm); }
+  .react-detail-track-fields .react-external-player > button { width: 100%; min-height: 34px; justify-content: center; }
+  .react-item-sections { gap: var(--sp-5, 20px); }
+  .react-item-sections .detail-section { padding-bottom: var(--sp-4, 16px); }
   .react-item-sections .detail-section h3,
-  .react-avdb-community h2 { margin-bottom: 9px; font-size: 13px; }
+  .react-avdb-community h2 { margin-bottom: var(--sp-2, 8px); font-size: var(--fs-base, 14px); }
+  .react-detail-plot { font-size: var(--fs-sm, 13px); }
+  .react-detail-plot.is-clamped { -webkit-line-clamp: 12; }
   .react-detail-artwork-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .react-detail-actors { gap: 11px; }
-  .react-detail-similar-row { grid-auto-columns: minmax(98px, 29vw); gap: 7px; }
-  .react-detail-meta-row { grid-template-columns: 62px minmax(0, 1fr); gap: 6px; padding: 7px 0; }
-  .react-detail-table-wrap { max-width: calc(100vw - 54px); }
+  .react-detail-actors { gap: var(--sp-3, 12px); }
+  .react-detail-actor { flex-basis: 72px; }
+  .react-detail-actor img,
+  .react-detail-avatar-fallback { width: 58px; height: 58px; font-size: var(--fs-md, 16px); }
+  .react-detail-similar-row { grid-auto-columns: minmax(100px, 29vw); gap: var(--sp-2, 8px); }
+  .react-detail-meta-row { grid-template-columns: 66px minmax(0, 1fr); gap: var(--sp-2, 8px); padding: var(--sp-2, 8px) 0; }
+  .react-detail-table-wrap { max-width: calc(100vw - 48px); }
   .react-detail-file-head { align-items: flex-start; }
-  .react-artwork-overlay { padding: 8px; }
-  .react-artwork-shell { width: 100%; height: min(78dvh, 800px); }
-  .react-artwork-nav { width: 34px; height: 40px; }
+  .react-artwork-overlay { padding: var(--sp-2, 8px); }
+  .react-artwork-shell { width: 100%; height: min(80dvh, 820px); border-radius: var(--radius-sm); }
+  .react-artwork-nav { width: 38px; height: 38px; }
+  .react-artwork-nav.is-prev { left: var(--sp-2, 8px); }
+  .react-artwork-nav.is-next { right: var(--sp-2, 8px); }
 }
 
 @media (max-width: 380px) {
-  .react-item-hero-body { grid-template-columns: 82px minmax(0, 1fr); gap: 8px; min-height: 195px; padding-inline: 7px; }
-  .react-item-title-row h1 { font-size: 15px; }
-  .react-item-meta-pills > span { font-size: 8px; }
-  .react-item-actions .react-detail-play-button { min-height: 29px; padding-inline: 6px; }
+  .react-item-hero-body { grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-2, 8px); padding-inline: 10px; }
+  .react-item-title-row h1 { font-size: var(--fs-md, 16px); }
+  .react-item-meta-pills { font-size: var(--fs-2xs, 11px); }
+  .react-item-actions .react-detail-play-button,
+  .react-item-actions .react-detail-action,
+  .react-item-actions .favorite-button { min-height: 56px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .react-item-hero-image img { transform: none; }
-  .react-detail-similar-row { scroll-behavior: auto; }
+  .react-item-detail *,
+  .react-detail-similar-row { transition: none !important; animation: none !important; scroll-behavior: auto; }
 }

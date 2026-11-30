@@ -1,46 +1,158 @@
-.react-actor-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 13px 0; }
-.react-actor-controls .react-page-field { flex: 1 1 220px; max-width: 360px; }
-.react-actor-stats { margin: 15px 0 0; }
-.react-actor-config { margin: 0 0 16px; }
-.react-actor-config > summary { min-height: 42px; display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--console-line); border-radius: var(--radius-sm); color: var(--console-text); background: var(--console-panel); cursor: pointer; font-size: 12px; font-weight: 600; list-style: none; }
-.react-actor-config > summary::-webkit-details-marker { display: none; }
-.react-actor-config > summary::after { content: "▾"; margin-left: auto; color: var(--console-dim); font-size: 11px; transition: transform .15s ease; }
-.react-actor-config[open] > summary::after { transform: rotate(180deg); }
-.react-actor-config[open] > summary { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
-.react-actor-config-body { padding: 10px; border: 1px solid var(--console-line); border-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
-.react-actor-config-body .react-page-panel { padding: 12px; box-shadow: none; }
-.react-actor-search { flex: 1 1 230px; max-width: 380px; }
-.react-actor-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,145px),1fr)); gap: 18px 12px; }
-.react-actor-card { position: relative; min-width: 0; }
-.react-actor-card > a { display: flex; flex-direction: column; gap: 5px; color: inherit; text-decoration: none; }
-.react-actor-art { position: relative; display: grid; place-items: center; aspect-ratio: 3 / 4; overflow: hidden; border: 1px solid var(--console-line); border-radius: var(--radius-sm); background: var(--console-panel-raised); color: var(--console-dim); }
-.react-actor-art img { width: 100%; height: 100%; object-fit: cover; }
-.react-actor-art > span { display: grid; place-items: center; width: 100%; height: 100%; }
-.react-actor-art small { position: absolute; z-index: 1; bottom: 7px; left: 7px; padding: 3px 7px; border: 1px solid rgba(255,255,255,.12); border-radius: 3px; color: #75d4b2; background: rgba(0,0,0,.72); font-size: 9px; }
-.react-actor-art small.missing { color: #f2c76d; }
-.react-actor-art small.count { inset: 7px 7px auto auto; color: #e8e9ee; }
-.react-actor-card strong { font-size: 12px; overflow-wrap: anywhere; }
-.react-actor-card > a > span { color: var(--console-muted); font-size: 10px; }
-.react-actor-card > button { position: absolute; top: 6px; right: 6px; width: 31px; height: 31px; }
-.react-background-progress { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--console-line); border-left: 3px solid var(--console-accent); border-radius: var(--radius-sm); background: var(--console-panel-raised); }
-.react-background-progress header { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-.react-background-progress header span { color: var(--console-muted); font-family: var(--font-mono,monospace); }
-.react-background-progress progress { width: 100%; height: 7px; accent-color: var(--console-accent); }
-.react-background-progress p { margin: 0; color: var(--console-muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
-.react-background-progress ul { margin: 0; padding-left: 20px; color: var(--console-muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
-.react-scheduled-row { display: grid; grid-template-columns: minmax(190px,1fr) auto auto; align-items: center; gap: 10px 15px; padding: 12px 0; border-top: 1px solid var(--console-line); }
-.react-scheduled-row > div:first-child { display: grid; min-width: 0; gap: 3px; }
-.react-scheduled-row strong { font-size: 12px; }
-.react-scheduled-row span,.react-scheduled-row small { color: var(--console-muted); font-size: 10px; overflow-wrap: anywhere; }
-.react-scheduled-row code { font-family: var(--font-mono,monospace); }
-@media(max-width:640px) {
-  .react-actor-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px 10px; }
-  .react-actor-controls .react-page-field { max-width: none; }
-  .react-scheduled-row { grid-template-columns: minmax(0,1fr) auto; }
-  .react-scheduled-row .react-page-actions { grid-column: 1 / -1; justify-content: flex-end; }
-}
+/* ==========================================================================
+   Emby-go · 演员 / 刮削 / 计划任务页面
+   卡片与媒体墙同语言：--radius-sm、hover 只淡入遮罩不位移；
+   调度行是扁平行分隔（--line-soft），不做卡片套卡片。
+   ========================================================================== */
 
-.react-actor-toolbar { justify-content: flex-start; align-items: end; }
+.react-actor-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-3, 12px); margin: var(--sp-3, 12px) 0; }
+.react-actor-controls .react-page-field { flex: 1 1 220px; max-width: 360px; }
+.react-actor-stats { margin: var(--sp-3, 12px) 0 0; }
+
+/* ------------------------------------------------------------------ 折叠的「头像来源与存储」 */
+.react-actor-config { margin: 0 0 var(--sp-4, 16px); }
+.react-actor-config > summary {
+  min-height: var(--row-h, 44px);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-4, 16px);
+  border: 1px solid var(--console-line);
+  border-radius: var(--radius, 6px);
+  color: var(--console-text);
+  background: var(--console-panel);
+  font-size: var(--fs-base, 14px);
+  font-weight: 600;
+  letter-spacing: 0;
+  list-style: none;
+  cursor: pointer;
+  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-actor-config > summary:hover { background: var(--hover-fill, var(--console-hover)); }
+.react-actor-config > summary::-webkit-details-marker { display: none; }
+.react-actor-config > summary::after {
+  content: "▾";
+  margin-left: auto;
+  color: var(--console-muted);
+  font-size: var(--fs-xs, 12px);
+  transition: transform var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-actor-config[open] > summary::after { transform: rotate(180deg); }
+.react-actor-config[open] > summary { border-radius: var(--radius, 6px) var(--radius, 6px) 0 0; border-bottom-color: transparent; }
+.react-actor-config-body {
+  padding: var(--sp-3, 12px);
+  border: 1px solid var(--console-line);
+  border-top: 0;
+  border-radius: 0 0 var(--radius, 6px) var(--radius, 6px);
+  background: var(--console-bg-soft, transparent);
+}
+.react-actor-config-body .react-page-panel { padding: var(--sp-3, 12px); box-shadow: none; }
+.react-actor-config-body .react-page-panel:last-child { margin-bottom: 0; }
+.react-actor-config-body ul { margin: var(--sp-1, 4px) 0; padding-left: var(--sp-5, 20px); color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.6; overflow-wrap: anywhere; }
+
+.react-actor-search { flex: 1 1 240px; max-width: 380px; }
+.react-actor-toolbar { justify-content: flex-start; align-items: flex-end; }
 .react-actor-toolbar .react-actor-search { flex: 1 1 280px; max-width: 380px; }
 .react-actor-toolbar > .react-page-field:not(.react-actor-search) { flex: 0 1 180px; }
 .react-actor-toolbar .react-page-check { flex: 0 0 auto; }
+
+/* ------------------------------------------------------------------ 演员卡 */
+.react-actor-grid {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: var(--sp-6, 24px) var(--sp-3, 12px);
+}
+.react-actor-card { position: relative; min-width: 0; }
+.react-actor-card > a { display: flex; min-width: 0; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+.react-actor-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  color: var(--console-dim);
+  background: var(--console-panel-raised);
+  box-shadow: var(--shadow-card, none);
+}
+.react-actor-art img { width: 100%; height: 100%; object-fit: cover; transition: opacity var(--dur, .2s) var(--ease, ease); }
+.react-actor-card:hover .react-actor-art img { opacity: .88; }
+.react-actor-art > span { display: grid; place-items: center; width: 100%; height: 100%; }
+.react-actor-art small {
+  position: absolute;
+  z-index: 1;
+  bottom: var(--sp-1, 4px);
+  left: var(--sp-1, 4px);
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-xs, 3px);
+  color: var(--accent-ink, #fff);
+  background: var(--overlay, rgba(0, 0, 0, .8));
+  font-size: var(--fs-2xs, 11px);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+.react-actor-art small.missing { color: var(--warn-text); background: var(--overlay, rgba(0, 0, 0, .8)); }
+.react-actor-art small.count { inset: var(--sp-1, 4px) var(--sp-1, 4px) auto auto; color: var(--accent-ink, #fff); }
+.react-actor-card strong {
+  color: var(--console-text);
+  font-size: var(--fs-sm, 13px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.react-actor-card > a > span { color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.45; }
+.react-actor-card > button { position: absolute; top: var(--sp-1, 4px); right: var(--sp-1, 4px); }
+
+/* ------------------------------------------------------------------ 后台任务进度 */
+.react-background-progress {
+  display: grid;
+  gap: var(--sp-2, 8px);
+  margin-top: var(--sp-3, 12px);
+  padding: var(--sp-3, 12px) var(--sp-4, 16px);
+  border: 1px solid var(--console-line);
+  border-left: 3px solid var(--console-accent-dim, var(--console-accent));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--console-panel-raised);
+}
+.react-background-progress header { display: flex; justify-content: space-between; gap: var(--sp-3, 12px); color: var(--console-text); font-size: var(--fs-sm, 13px); }
+.react-background-progress header strong { font-weight: 600; }
+.react-background-progress header span { color: var(--console-muted); font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
+.react-background-progress progress { width: 100%; height: var(--progress-h, 4px); accent-color: var(--console-accent-dim, var(--console-accent)); }
+.react-background-progress p { margin: 0; color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.55; overflow-wrap: anywhere; }
+.react-background-progress ul { margin: 0; padding-left: var(--sp-5, 20px); color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.55; overflow-wrap: anywhere; }
+.react-background-progress .react-detail-action { justify-self: start; }
+
+/* ------------------------------------------------------------------ 计划任务行 */
+.react-scheduled-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2, 8px) var(--sp-4, 16px);
+  padding: var(--sp-3, 12px) var(--sp-2, 8px);
+  border-top: 1px solid var(--line-soft, var(--console-line));
+  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.react-scheduled-row:hover { background: var(--hover-fill, var(--console-hover)); }
+.react-scheduled-row:first-of-type { border-top: 1px solid var(--console-line); }
+.react-scheduled-row > div:first-child { min-width: 0; display: grid; gap: 2px; }
+.react-scheduled-row strong { color: var(--console-text); font-size: var(--fs-sm, 13px); font-weight: 600; letter-spacing: 0; }
+.react-scheduled-row span,
+.react-scheduled-row small { color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.5; overflow-wrap: anywhere; }
+.react-scheduled-row code { font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
+
+@media (max-width: 760px) {
+  .react-actor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4, 16px) var(--sp-3, 12px); }
+  .react-actor-controls .react-page-field { max-width: none; }
+  .react-scheduled-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .react-scheduled-row .react-page-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-actor-config > summary,
+  .react-actor-config > summary::after,
+  .react-actor-art img,
+  .react-scheduled-row { transition: none; }
+}

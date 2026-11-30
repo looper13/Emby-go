@@ -1,3 +1,8 @@
+/* ==========================================================================
+   收藏按钮（详情页 hero 按钮组、演员卡、电视卡片共用）
+   Emby 语言：中性面 + 透明描边；选中态用收藏红；叠在图片上的浮钮是圆形。
+   ========================================================================== */
+
 .favorite-button {
   width: 36px;
   height: 36px;
@@ -6,46 +11,48 @@
   place-items: center;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   background: var(--panel-2);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
 }
 
 .favorite-button:hover,
 .favorite-button.selected {
-  color: #ff5c7c;
-  border-color: rgba(255, 92, 124, 0.45);
-  background: color-mix(in srgb, #ff5c7c 10%, var(--panel-2));
+  color: var(--favorite);
+  border-color: var(--favorite);
+  background: var(--favorite-soft);
 }
-.favorite-button.selected {
-  box-shadow: 0 2px 8px rgba(255, 92, 124, 0.25);
-}
-.favorite-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.favorite-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .favorite-button:disabled { opacity: .55; cursor: wait; }
 
 .wall-entity-favorite { width: 30px; height: 30px; flex-basis: 30px; }
+
+/* 电视卡片右上角的浮钮：圆形、深底、默认隐藏，hover/focus 才浮现 */
 .television-favorite-button {
   width: 30px;
   height: 30px;
   flex-basis: 30px;
-  border-radius: 50%;
-  color: rgba(255, 255, 255, .8);
-  background: rgba(15, 23, 42, .72);
-  border-color: rgba(255, 255, 255, .16);
+  border-radius: var(--radius-pill, 999px);
+  border-color: transparent;
+  color: var(--text);
+  background: rgba(0, 0, 0, .7);
   opacity: 0;
-  transform: scale(.92);
-  transition: opacity .15s ease, transform .15s ease, color .15s ease, border-color .15s ease;
+  transition: opacity var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
 }
 
 .television-favorite-button svg { width: 15px; height: 15px; }
 .react-tv-entry:hover .television-favorite-button,
 .react-tv-entry:focus-within .television-favorite-button,
-.television-favorite-button.selected { opacity: 1; transform: scale(1); }
+.television-favorite-button.selected { opacity: 1; }
 .television-favorite-button:hover,
-.television-favorite-button.selected { color: #ff5c7c; border-color: rgba(255, 92, 124, .45); background: rgba(15, 23, 42, .88); }
+.television-favorite-button.selected { color: var(--favorite); background: rgba(0, 0, 0, .84); border-color: transparent; }
+.television-favorite-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
 
-@media (hover: none) { .television-favorite-button { opacity: .85; transform: none; } }
+@media (hover: none) { .television-favorite-button { opacity: .9; } }
 
-@media (prefers-reduced-motion: reduce) { .television-favorite-button { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .favorite-button,
+  .television-favorite-button { transition: none; }
+}

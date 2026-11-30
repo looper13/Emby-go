@@ -7,7 +7,7 @@
 .muted { color: var(--muted); }
 .duplicate-controls { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .duplicate-controls .field { min-width: 220px; }
-.duplicate-group { border: 1px solid var(--line); border-radius: 8px; margin-top: 12px; overflow: hidden; }
+.duplicate-group { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); margin-top: 12px; overflow: hidden; }
 .duplicate-group-head, .duplicate-movie-head, .duplicate-pagination { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .duplicate-group-head { padding: 12px 16px; }
 .duplicate-group-head strong { flex: 1; overflow-wrap: anywhere; }
@@ -18,14 +18,14 @@
 .duplicate-path { overflow-wrap: anywhere; white-space: normal; font-size: 12px; margin: 6px 0; }
 .duplicate-strm-file + .duplicate-strm-file { margin-top: 12px; }
 .duplicate-strm-label { margin: 6px 0; font-size: 12px; }
-.duplicate-strm-content { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.duplicate-strm-content { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); background: var(--panel); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .duplicate-strm-error { margin: 6px 0; color: var(--danger); }
 .duplicate-pagination { justify-content: center; margin-top: 16px; font-size: 12px; }
-.duplicate-delete-dialog { position: fixed; inset: 0; margin: auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow: auto; box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px; padding: 20px; color: var(--text); background: var(--panel); }
+.duplicate-delete-dialog { position: fixed; inset: 0; margin: auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); overflow: auto; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-dialog, 4px); padding: 20px; color: var(--text); background: var(--panel); }
 .duplicate-delete-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .duplicate-delete-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .duplicate-delete-head h3 { margin: 0; }
-.duplicate-delete-files > div { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.duplicate-delete-files > div { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); }
 .duplicate-delete-check { margin: 16px 0; align-items: start; }
 .duplicate-delete-dialog .danger { color: var(--danger); border-color: var(--danger); }
 .duplicate-delete-check input { flex-shrink: 0; }
@@ -33,7 +33,7 @@
 .duplicate-bulk-controls { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
 .duplicate-bulk-controls .danger, .duplicate-bulk-item .danger { color: var(--danger); }
 .duplicate-bulk-choice { margin: 8px 0; }
-.duplicate-bulk-list { max-height: 360px; overflow: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: 6px; }
+.duplicate-bulk-list { max-height: 360px; overflow: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); }
 .duplicate-bulk-item { padding: 12px; border-bottom: 1px solid var(--line); }
 .duplicate-bulk-item:last-child { border-bottom: 0; }
 @media (max-width: 600px) { .duplicate-controls .field { min-width: 0; width: 100%; } .duplicate-group-head, .duplicate-members { padding-inline: 12px; } }

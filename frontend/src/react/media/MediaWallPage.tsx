@@ -360,8 +360,8 @@ export function MediaWallPage() {
     <section className="react-media-wall" aria-label="影视库">
       <div className="react-wall-heading">
         <h2 className="react-wall-visually-hidden">影视库</h2>
-        <div>
-          <p className="react-wall-count">共 {total.toLocaleString()} 条{scopeLabel ? ` · ${scopeLabel}` : ''} · 已加载 {items.length.toLocaleString()}</p>
+        <p className="react-wall-count">共 {total.toLocaleString()} 条{scopeLabel ? ` · ${scopeLabel}` : ''} · 已加载 {items.length.toLocaleString()}</p>
+        <div className="react-wall-heading-actions">
           <button className="react-primary-button" id="wall-random-play" type="button" disabled={!canPlayRandom}
             title="随机播放当前范围内的影片" onClick={() => void playRandom()}>
             <Shuffle size={14} aria-hidden="true" /><span>{randomPlaying ? '选取中…' : '随机播放'}</span>

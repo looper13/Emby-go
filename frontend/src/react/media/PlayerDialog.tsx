@@ -347,20 +347,23 @@ export function PlayerDialog({ options, onClose }: Props) {
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        {!trackHost && <div className="react-player-loading" role="status"><LoaderCircle size={19} aria-hidden="true" />
-          <span>{changingAudio ? '正在准备所选音轨…' : '正在加载播放器…'}</span></div>}
-        <div id="player-stage" ref={stage} className="react-player-stage" />
-        {trackHost && options.itemId && (changingAudio || trackError || remuxSession) && (
-          <div className="react-player-track-toolbar" onKeyDown={stopTrackEvent} onClick={(event) => event.stopPropagation()}>
-            {changingAudio && <span role="status">正在切换音轨…</span>}
-            {trackError && <span className="react-player-track-error" role="alert">{trackError}</span>}
-            {remuxSession && duration > 0 && <label className="react-player-track-seek">播放位置
-              <input aria-label="重封装播放位置" type="range" min="0" max={Math.max(0, duration - 1)} step="1" value={position} disabled={changingAudio}
-                onChange={(event) => seekRef.current(Number(event.currentTarget.value))} />
-              <span>{clock(position)} / {clock(duration)}</span>
-            </label>}
+        <div className="react-player-body">
+          <div id="player-stage" ref={stage} className="react-player-stage">
+            {!trackHost && <div className="react-player-loading" role="status"><LoaderCircle size={19} aria-hidden="true" />
+              <span>{changingAudio ? '正在准备所选音轨…' : '正在加载播放器…'}</span></div>}
           </div>
-        )}
+          {trackHost && options.itemId && (changingAudio || trackError || remuxSession) && (
+            <div className="react-player-track-toolbar" onKeyDown={stopTrackEvent} onClick={(event) => event.stopPropagation()}>
+              {changingAudio && <span role="status">正在切换音轨…</span>}
+              {trackError && <span className="react-player-track-error" role="alert">{trackError}</span>}
+              {remuxSession && duration > 0 && <label className="react-player-track-seek">播放位置
+                <input aria-label="重封装播放位置" type="range" min="0" max={Math.max(0, duration - 1)} step="1" value={position} disabled={changingAudio}
+                  onChange={(event) => seekRef.current(Number(event.currentTarget.value))} />
+                <span>{clock(position)} / {clock(duration)}</span>
+              </label>}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

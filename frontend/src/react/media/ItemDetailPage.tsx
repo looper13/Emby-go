@@ -321,32 +321,36 @@ export function ItemDetailPage() {
       <div className="react-item-hero-body">
         <div className="react-item-poster-wrap">{!hideImages && poster ? <DetailImage className="react-item-poster" src={poster} fallback={movie.cover_url} alt={`${movie.Title} 封面`} loading="eager" /> : <span className="react-item-poster react-detail-image-placeholder" aria-label={hideImages ? '封面已隐藏' : '暂无封面'}><Film size={32} aria-hidden="true" /></span>}</div>
         <div className="react-item-hero-copy">
-          {movie.television && <p className="react-item-eyebrow">{movie.television.title} · {movie.television.season === 0 ? '特别篇' : `第 ${movie.television.season} 季`} · 第 {movie.television.episode} 集</p>}
-          <div className="react-item-title-row"><h1>{movie.Title || movie.id}</h1>
-            {['success', 'manual'].includes(movie.Status) && <FavoriteToggleButton itemId={movie.id} favorite={detail.favorite} label={movie.Title} onChanged={onFavoriteChanged} />}
+          <div className="react-item-hero-titles">
+            {movie.television && <p className="react-item-eyebrow">{movie.television.title} · {movie.television.season === 0 ? '特别篇' : `第 ${movie.television.season} 季`} · 第 {movie.television.episode} 集</p>}
+            <div className="react-item-title-row"><h1>{movie.Title || movie.id}</h1></div>
+            {movie.OriginalTitle && movie.OriginalTitle !== movie.Title && <p className="react-item-original">{movie.OriginalTitle}</p>}
+            <div className="react-item-meta-pills">
+              {movie.Year > 0 && <span>{movie.Year}</span>}
+              {movie.RuntimeSeconds > 0 && <span>{fmtDuration(movie.RuntimeSeconds)}</span>}
+              {movie.Rating > 0 && <span className="react-item-rating"><Star size={13} fill="currentColor" />{movie.Rating}</span>}
+              {movie.official_rating && <span>{movie.official_rating}</span>}
+              {numberUnlessInTitle(movie.Title, movie.Number) && <span className="mono">{numberUnlessInTitle(movie.Title, movie.Number)}</span>}
+              {administrator && <span className={`react-item-status status-${movie.Status}`}>{statusText[movie.Status] || movie.Status}</span>}
+              {movie.collection && <span>合集 {movie.collection}</span>}
+            </div>
+            {techBadges(detail).length > 0 && <div className="react-item-tech-badges">{techBadges(detail).map((badge) => <span key={badge}>{badge}</span>)}</div>}
+            {metadataTags.length > 0 && <div className="react-item-tags">{metadataTags.map((tag) => <button key={tag} type="button" onClick={() => browseEntity('tag', tag)}>#{tag}</button>)}</div>}
           </div>
-          {movie.OriginalTitle && movie.OriginalTitle !== movie.Title && <p className="react-item-original">{movie.OriginalTitle}</p>}
-          <div className="react-item-meta-pills">
-            {movie.Rating > 0 && <span className="react-item-rating"><Star size={12} fill="currentColor" />{movie.Rating}</span>}
-            {movie.Year > 0 && <span>{movie.Year}</span>}
-            {movie.RuntimeSeconds > 0 && <span>{fmtDuration(movie.RuntimeSeconds)}</span>}
-            {numberUnlessInTitle(movie.Title, movie.Number) && <span className="mono">{numberUnlessInTitle(movie.Title, movie.Number)}</span>}
-            {administrator && <span className={`react-item-status status-${movie.Status}`}>{statusText[movie.Status] || movie.Status}</span>}
-            {movie.collection && <span>合集 {movie.collection}</span>}
+          <div className="react-item-hero-controls">
+            <div className="react-item-actions">
+              {detail.playable && <button className="react-detail-play-button" id="detail-play" type="button" onClick={play}><Play size={22} fill="currentColor" /><span>播放</span></button>}
+              {!detail.playable && <span className="react-item-unplayable">该媒体不可播放（待补录 / 协议不兼容）</span>}
+              {['success', 'manual'].includes(movie.Status) && <FavoriteToggleButton itemId={movie.id} favorite={detail.favorite} label={movie.Title} onChanged={onFavoriteChanged} />}
+              {administrator && <button className="react-detail-action" id="detail-probe" title="探测信息" disabled={busy.has(`probe:${movie.id}`)} onClick={() => void runAction('probe', movie.id)}><Activity size={22} /><span>探测信息</span></button>}
+              {administrator && !movie.television && <button className="react-detail-action" id="detail-scrape" title="刮削" disabled={busy.size > 0} onClick={openScrape}><Search size={22} /><span>刮削</span></button>}
+              {administrator && <button className="react-detail-action" id="detail-reread" title="重读源" disabled={busy.has(`reread:${movie.id}`)} onClick={() => void runAction('reread', movie.id)}><RefreshCw size={22} /><span>重读源</span></button>}
+            </div>
+            {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={selectedVersionId ?? movie.id} onChange={(event) => setSelectedVersionId(Number(event.currentTarget.value))}>
+              {detail.versions?.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.playable}>{entry.name}{entry.playable ? '' : ' · 不可播放'}</option>)}
+            </select></label>}
+            {detail.playable && <DetailPlaybackControls key={selectedVersionId ?? movie.id} itemId={selectedVersionId ?? movie.id} refreshKey={detail} onSelection={onPlaybackSelection} />}
           </div>
-          {techBadges(detail).length > 0 && <div className="react-item-tech-badges">{techBadges(detail).map((badge) => <span key={badge}>{badge}</span>)}</div>}
-          {metadataTags.length > 0 && <div className="react-item-tags">{metadataTags.map((tag) => <button key={tag} type="button" onClick={() => browseEntity('tag', tag)}>#{tag}</button>)}</div>}
-          <div className="react-item-actions">
-            {detail.playable && <button className="react-detail-play-button" id="detail-play" type="button" onClick={play}><Play size={15} fill="currentColor" />播放</button>}
-            {!detail.playable && <span className="react-item-unplayable">该媒体不可播放（待补录 / 协议不兼容）</span>}
-            {administrator && <button className="react-detail-action" id="detail-probe" title="探测信息" disabled={busy.has(`probe:${movie.id}`)} onClick={() => void runAction('probe', movie.id)}><Activity size={14} /><span>探测信息</span></button>}
-            {administrator && !movie.television && <button className="react-detail-action" id="detail-scrape" title="刮削" disabled={busy.size > 0} onClick={openScrape}><Search size={14} /><span>刮削</span></button>}
-            {administrator && <button className="react-detail-action" id="detail-reread" title="重读源" disabled={busy.has(`reread:${movie.id}`)} onClick={() => void runAction('reread', movie.id)}><RefreshCw size={14} /><span>重读源</span></button>}
-          </div>
-          {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={selectedVersionId ?? movie.id} onChange={(event) => setSelectedVersionId(Number(event.currentTarget.value))}>
-            {detail.versions?.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.playable}>{entry.name}{entry.playable ? '' : ' · 不可播放'}</option>)}
-          </select></label>}
-          {detail.playable && <DetailPlaybackControls key={selectedVersionId ?? movie.id} itemId={selectedVersionId ?? movie.id} refreshKey={detail} onSelection={onPlaybackSelection} />}
         </div>
       </div>
     </header>

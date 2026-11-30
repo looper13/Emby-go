@@ -22,6 +22,8 @@
 
 React 控制台是当前正式 UI，覆盖媒体墙、详情、播放器、管理、任务与刮削页面。`/`、`/web`、`/admin`、`/web/index.html` 返回控制台外壳；前两者认证成功后进入 `/admin`，旧 hash/query 书签仍可恢复。兼容入口 `/admin-vue` 重定向至 `/admin`，保留查询及 fragment。旧迁移工作区已退役，现行构建与测试以本文及 `frontend/` 脚本为准；[Vue 迁移开发计划](frontend-vue-migration-plan.md) 仅作历史设计参考。
 
+控制台视觉对齐 Emby Web 客户端与管理控制台：设计令牌唯一定义在 `frontend/src/styles/theme.css`，落地约束、组件基类与自检脚本见 [Web UI 设计规范](UI-DESIGN.md)，逐组件对照与数值来源见 [Emby 视觉规范参考](EMBY-VISUAL-SPEC.md)。
+
 发行版必须使用 `embedui`，构建机器需要 Go 1.26+（模块指定工具链 **1.27.3**；保留默认 `GOTOOLCHAIN=auto` 可自动下载）、Node **24.14.1** 与 npm **11.11.0**，运行机器不需要 Node/npm：
 
 ```bash

@@ -77,13 +77,13 @@ export function ScrapePreviewDialog() {
       candidate.score ? `★ ${candidate.score}` : '', candidate.exact ? '番号命中' : ''].filter(Boolean).join(' · ')
     return <button key={`${candidate.provider}:${candidate.id}`} className={`scrape-candidate${active ? ' is-active' : ''}`}
       type="button" disabled={writing} aria-pressed={active} onClick={() => void select(candidate)}>
-      {candidate.thumb ? <ScrapeImage src={candidate.thumb} alt="" /> : <span className="noimg react-scrape-placeholder" aria-hidden="true"><Film size={20} /></span>}
-      <span><strong>{candidate.title || '—'}</strong><small>{details}</small></span>
+      <span className="scrape-candidate-media">{candidate.thumb ? <ScrapeImage src={candidate.thumb} alt="" /> : <span className="noimg react-scrape-placeholder" aria-hidden="true"><Film size={20} /></span>}</span>
+      <span className="scrape-candidate-text"><strong>{candidate.title || '—'}</strong><small>{details}</small></span>
     </button>
   })
 
   return <div id="scrape-overlay" className="scrape-overlay" onClick={closeFromBackdrop}>
-    <div ref={shell} className="scrape-modal" style={{ height: 'min(740px,calc(100dvh - 48px))' }}
+    <div ref={shell} className="scrape-modal"
       role="dialog" aria-modal="true" aria-labelledby="scrape-preview-title">
       <div className="scrape-head">
         <strong id="scrape-preview-title">刮削预览与确认</strong>
@@ -91,15 +91,15 @@ export function ScrapePreviewDialog() {
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      <div id="scrape-body" className="scrape-body" style={{ flex: 1, minHeight: 0 }}>
-        {error && <p className="hint" role="alert" style={{ color: 'var(--danger)' }}>
+      <div id="scrape-body" className="scrape-body">
+        {error && <p className="hint is-error" role="alert">
           {error} <button className="btn btn-sm" type="button" onClick={() => void useReactScrapePreviewStore.getState().open(current.movieId, current.confirmed)}>重试</button>
         </p>}
         {loading && <p className="hint" role="status">{preview ? '正在读取详情…' : '正在搜索候选…'}</p>}
         {preview && !preview.candidates.length && <p className="hint">没有搜到候选（搜索词：{preview.query || '—'}）。可先在详情里补番号，或在 NFO 里填好番号后重试。</p>}
         {preview?.candidates.length ? <div className="scrape-cols">
-          <div>
-            <p className="hint" style={{ margin: '0 0 8px' }}>候选 {preview.candidates.length} 条 · 搜索词 <code>{preview.query}</code>
+          <div className="scrape-col-candidates">
+            <p className="hint scrape-query-hint">候选 {preview.candidates.length} 条 · 搜索词 <code>{preview.query}</code>
               {preview.expected_number && <> · 预期番号 <code>{preview.expected_number}</code></>}
             </p>
             <div className="scrape-candidates">{candidateButtons}</div>
@@ -107,9 +107,9 @@ export function ScrapePreviewDialog() {
           {inspect && <div className="scrape-detail">
             <div className="scrape-detail-head">
               {inspect.poster && <ScrapeImage src={inspect.poster} alt="候选海报" />}
-              <div>
-                <h3 style={{ margin: '0 0 6px' }}>{inspect.title || '—'}</h3>
-                <p className="hint" style={{ margin: '0 0 8px' }}>
+              <div className="scrape-detail-copy">
+                <h3>{inspect.title || '—'}</h3>
+                <p className="hint">
                   {[inspect.number, inspect.provider, inspect.release_date, inspect.runtime ? `${inspect.runtime} 分钟` : '', inspect.score ? `★ ${inspect.score}` : ''].filter(Boolean).join(' · ')}
                 </p>
                 <p className="detail-plot">{inspect.summary || '（无简介）'}</p>
@@ -134,7 +134,7 @@ export function ScrapePreviewDialog() {
           </div>}
         </div> : null}
       </div>
-      <div className="scrape-foot" style={{ padding: 16, flexShrink: 0, borderTop: '1px solid var(--line)' }}>
+      <div className="scrape-foot">
         {inspect && <label className="switch-lg"><input id="scrape-force" type="checkbox" checked={overwrite} disabled={writing}
           onChange={(event) => setOverwrite(event.currentTarget.checked)} /> 强制覆盖（不勾选 = 只补缺失）</label>}
         <button id="scrape-cancel-btn" className="btn" type="button" onClick={close}>取消</button>

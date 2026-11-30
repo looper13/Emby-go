@@ -91,6 +91,7 @@ export function OverviewPage() {
   ] as const).filter(([, count]) => count > 0) : [], [data])
 
   return <div>
+    <PageHeading title="总览" description="媒体库、入库状态与最近加入的影片。" />
     {data && <div className="react-page-stats">
       <div className="react-page-stat"><span>媒体库</span><strong>{data.libraryCount}</strong><small>Emby 媒体库</small></div>
       <div className="react-page-stat"><span>已入库影片</span><strong>{data.successTotal}</strong><small>NFO 真源 · 可见于 Emby</small></div>

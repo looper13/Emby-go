@@ -185,6 +185,7 @@ export function ActorsPage() {
   }
 
   return <div>
+    <PageHeading title="演员" description="演员头像来源、批量补齐与作品入口。" />
     <section className="react-page-panel"><PageHeading title="演员头像管理" description={`头像来源：${sourceName} · 批量任务按所选媒体库筛选候选，不受搜索或分页影响。`} action={<button className="react-primary-button" type="button" disabled={tasks.mutationBusy || avatarDirty || avatarSaving || !settingsRead.data?.settings.avatar_configured || !actorData?.stats.total} onClick={() => void tasks.scrape.run({ library_id: libraryId }, true)}><Sparkles size={14} /><span>{tasks.scrape.submitting ? '正在启动…' : '一键补齐头像'}</span></button>} />
       <PageState loading={settingsRead.loading} error={settingsRead.error} empty={false} retry={() => void settingsRead.load()} label="头像设置" />
       {!settingsRead.data?.settings.avatar_configured && settingsRead.data && <p className="react-page-banner warning">请先保存可用的头像来源配置。GFriends 无需 MetaTube Token。</p>}
@@ -292,6 +293,7 @@ export function ScrapePage() {
   }
   if (!draft && read.data) return null
   return <div>
+    <PageHeading title="刮削" description="影片元数据来源、翻译与批量执行。" />
     <PageState loading={read.loading && !read.data} error={read.error} empty={false} retry={() => void read.load()} label="刮削配置" />
     {draft && read.data && <>
       <section className="react-page-panel"><PageHeading title="影片刮削配置" description="刮削写入影片 NFO 和本地资源；密钥字段留空表示保留已保存凭据。" action={<div className="react-page-actions">
@@ -430,6 +432,7 @@ export function ScheduledPage() {
   }
   const types = read.data?.types ?? {}
   return <div>
+    <PageHeading title="计划任务" description="按 cron 定时执行扫描、探测与刮削。" />
     <PageState loading={read.loading && !read.data} error={read.error} empty={false} retry={() => void read.load()} label="计划任务" />
     <section className="react-page-panel"><PageHeading title={editing ? `编辑计划任务 · ${editing.name}` : '新建计划任务'} description="任务到点后自动执行并立即生效；上轮未结束时会跳过下一次触发。" action={editing ? <button className="react-detail-action" type="button" disabled={!!busyKey} onClick={() => edit()}><RotateCcw size={14} />取消编辑</button> : undefined} />
       {read.data && <form className="react-page-form" onSubmit={event => void submit(event)}>

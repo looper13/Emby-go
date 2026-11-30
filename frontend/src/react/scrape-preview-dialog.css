@@ -1,3 +1,139 @@
+/* ==========================================================================
+   刮削预览弹窗（.scrape-* 类名来自旧版弹层，基础布局仍在 legacy.css）
+   统一到新弹窗范式：遮罩 --scrim-strong、圆角 --radius-dialog(4px)、
+   无亮边、阴影 --shadow-dialog；候选卡与差异表用中性面 + 绿色强调。
+   ========================================================================== */
+
+#scrape-overlay.scrape-overlay {
+  z-index: var(--z-lightbox, 90);
+  padding: var(--sp-6, 24px);
+  background: var(--scrim-strong);
+  /* theme.css 末尾的 :where(...) 兜底会补 blur，这里显式关掉（官方遮罩无模糊） */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.scrape-overlay .scrape-modal {
+  width: min(1080px, 100%);
+  height: min(740px, calc(100dvh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-dialog, 4px);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+/* 头部 */
+.scrape-overlay .scrape-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3, 12px);
+  min-height: 52px;
+  padding: 0 var(--sp-2, 8px) 0 var(--sp-5, 20px);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.scrape-overlay .scrape-head strong { color: var(--text); font-size: var(--fs-base, 14px); font-weight: 600; }
+
+.scrape-overlay .scrape-head .icon-btn {
+  width: var(--icon-btn, 34px);
+  height: var(--icon-btn, 34px);
+  display: grid;
+  flex: 0 0 34px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill, 999px);
+  color: var(--text-secondary);
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.scrape-overlay .scrape-head .icon-btn:hover { color: var(--text); background: var(--panel-3); }
+.scrape-overlay .scrape-head .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 主体 */
+.scrape-overlay .scrape-body { padding: var(--sp-4, 16px); flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: var(--sp-4, 16px); }
+.scrape-overlay .scrape-cols { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--sp-5, 20px); }
+.scrape-overlay .scrape-col-candidates { display: grid; align-content: start; gap: var(--sp-3, 12px); min-width: 0; }
+.scrape-overlay .hint { margin: 0; color: var(--muted); font-size: var(--fs-xs, 12px); line-height: 1.65; }
+.scrape-overlay .hint.is-error { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2, 8px); color: var(--danger-text); }
+
+/* 候选列表：中性面卡片，选中用绿色描边 + 极淡绿底 */
+.scrape-overlay .scrape-candidates { display: grid; gap: 6px; align-content: start; }
+.scrape-overlay .scrape-candidate {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--sp-2, 8px);
+  align-items: center;
+  padding: var(--sp-2, 8px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
+}
+.scrape-overlay .scrape-candidate:hover { border-color: var(--line-strong); background: var(--panel-2); }
+.scrape-overlay .scrape-candidate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scrape-overlay .scrape-candidate.is-active { border-color: var(--accent-line); background: var(--accent-soft); }
+.scrape-overlay .scrape-candidate img,
+.scrape-overlay .scrape-candidate .noimg { width: 52px; height: 74px; display: block; object-fit: cover; border-radius: var(--radius-sm); background: var(--panel-2); }
+.scrape-overlay .scrape-candidate-media { display: block; width: 52px; }
+.scrape-overlay .scrape-candidate-text { display: grid; gap: 3px; min-width: 0; }
+.scrape-overlay .scrape-candidate strong { display: block; color: var(--text); font-size: var(--fs-xs, 12px); font-weight: 400; line-height: 1.4; }
+.scrape-overlay .scrape-candidate.is-active strong { font-weight: 600; }
+.scrape-overlay .scrape-candidate small { display: block; color: var(--dim); font-size: var(--fs-2xs, 11px); line-height: 1.4; }
+
+/* 详情列 */
+.scrape-overlay .scrape-detail { display: grid; gap: var(--sp-4, 16px); align-content: start; min-width: 0; }
+.scrape-overlay .scrape-detail-head { display: flex; gap: var(--sp-3, 12px); }
+.scrape-overlay .scrape-detail-head img { width: 120px; aspect-ratio: 2 / 3; flex: 0 0 auto; object-fit: cover; border: 0; border-radius: var(--radius-sm); background: var(--panel-2); }
+.scrape-overlay .scrape-detail-copy { display: grid; align-content: start; gap: var(--sp-2, 8px); min-width: 0; }
+.scrape-overlay .scrape-detail-head h3 { margin: 0; color: var(--text); font-size: var(--fs-md, 16px); font-weight: 600; line-height: 1.4; }
+.scrape-overlay .scrape-detail .detail-plot { margin: 0; color: var(--text-secondary); font-size: var(--fs-sm, 13px); line-height: 1.7; }
+.scrape-overlay .scrape-h3 { margin: 0 0 var(--sp-2, 8px); color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 600; }
+.scrape-overlay code { padding: 1px 5px; border-radius: var(--radius-xs, 3px); color: var(--text); background: var(--panel-2); font: 400 var(--fs-2xs, 11px) var(--font-mono, monospace); }
+
+/* 字段差异表 */
+.scrape-overlay .scrape-diff { margin: 0; display: grid; gap: 1px; }
+.scrape-overlay .scrape-diff-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--sp-2, 8px); align-items: baseline; padding: 6px var(--sp-2, 8px); border-radius: var(--radius-sm); font-size: var(--fs-xs, 12px); }
+.scrape-overlay .scrape-diff-row.is-change { background: var(--accent-soft); }
+.scrape-overlay .scrape-diff-row dt { color: var(--dim); font-size: var(--fs-2xs, 11px); }
+.scrape-overlay .scrape-diff-row dd { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.scrape-overlay .scrape-diff-row .old { color: var(--dim); text-decoration: line-through; }
+.scrape-overlay .scrape-diff-row .next { color: var(--accent); }
+
+/* 图片 */
+.scrape-overlay .scrape-images { display: flex; flex-wrap: wrap; gap: var(--sp-3, 12px); }
+.scrape-overlay .scrape-image { display: grid; gap: 6px; justify-items: center; color: var(--dim); font-size: var(--fs-2xs, 11px); }
+.scrape-overlay .scrape-image img { width: 84px; height: 118px; object-fit: cover; border: 0; border-radius: var(--radius-sm); background: var(--panel-2); }
+.scrape-overlay .scrape-image.is-kept img { opacity: .42; }
+
+/* 底部操作条 */
+.scrape-overlay .scrape-foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-3, 12px);
+  padding: var(--sp-3, 12px) var(--sp-5, 20px);
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.scrape-overlay .scrape-foot .hint { margin: 0; margin-right: auto; }
+.scrape-overlay .scrape-foot .btn { min-height: var(--control-h, 34px); padding: 0 var(--sp-4, 16px); border-radius: var(--radius-sm); font-size: var(--fs-xs, 12px); }
+.scrape-overlay .scrape-foot .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scrape-overlay .scrape-foot .switch-lg { font-size: var(--fs-xs, 12px); color: var(--text-secondary); }
+
+/* 占位图 */
 .react-scrape-placeholder {
   display: grid !important;
   place-items: center;
@@ -8,7 +144,7 @@
   width: 120px;
   aspect-ratio: 2 / 3;
   flex: 0 0 auto;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--panel-2);
 }
@@ -16,7 +152,22 @@
 .scrape-image > .react-scrape-placeholder {
   width: 84px;
   height: 118px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
   background: var(--panel-2);
+}
+
+@media (max-width: 800px) {
+  #scrape-overlay.scrape-overlay { padding: var(--sp-2, 8px); }
+  .scrape-overlay .scrape-modal { height: min(760px, calc(100dvh - 16px)); }
+  .scrape-overlay .scrape-cols { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4, 16px); }
+  .scrape-overlay .scrape-body { padding: var(--sp-3, 12px); }
+  .scrape-overlay .scrape-foot { padding: var(--sp-3, 12px); }
+  .scrape-overlay .scrape-detail-head img,
+  .scrape-detail-head > .react-scrape-placeholder { width: 92px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scrape-overlay .scrape-candidate,
+  .scrape-overlay .scrape-head .icon-btn { transition: none; }
 }

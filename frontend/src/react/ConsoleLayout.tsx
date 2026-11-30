@@ -2,6 +2,7 @@ import {
   Activity, CirclePlus, Clock3, Film, Folder, Heart, Image, ImageOff, KeyRound, LayoutGrid,
   LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, Sun, UserRound, Users, Radar, X,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AppLoading } from './AppLoading'
@@ -34,6 +35,12 @@ const links = [
 function routeTitle(path: string) {
   const page = path.split('/')[1] || 'items'
   return links.find((entry) => entry.page === page)?.label ?? (page === 'item' ? '影片详情' : '媒体工作区')
+}
+
+/* 顶栏次级说明只在总览等"控制台首页"出现，其余页面保持单行标题（Emby 的页面名优先层级）。 */
+function routeSubtitle(path: string) {
+  const page = path.split('/')[1] || 'items'
+  return page === 'overview' || page === 'item' ? 'EMBY-GO / ARCHIVE' : ''
 }
 
 export function ConsoleLayout() {
@@ -94,7 +101,7 @@ export function ConsoleLayout() {
         const Previous = visibleLinks[index - 1]
         const Icon = entry.icon
         return (
-          <div key={entry.page}>
+          <div className="react-nav-section" key={entry.page}>
             {index === 0 || entry.group !== Previous?.group
               ? <div className="react-nav-group">{entry.group}</div>
               : null}
@@ -105,7 +112,7 @@ export function ConsoleLayout() {
               aria-label={entry.label}
               aria-current={location.pathname === `/${entry.page}` ? 'page' : undefined}
             >
-              <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
               <span>{entry.label}</span>
             </NavLink>
           </div>
@@ -114,16 +121,24 @@ export function ConsoleLayout() {
     </nav>
   }
 
+  function brandBlock(children?: ReactNode) {
+    return <div className="react-console-brand">
+      <span className="react-console-mark" aria-hidden="true"><Play size={16} fill="currentColor" /></span>
+      <span className="react-console-brand-copy"><strong>Emby-go</strong><small>MEDIA ARCHIVE</small></span>
+      {children}
+    </div>
+  }
+
+  const subtitle = routeSubtitle(location.pathname)
+
   return (
     <div className="react-console" data-sidebar-collapsed={collapsed}>
       <aside className="react-console-sidebar" aria-label="主导航">
-        <div className="react-console-brand">
-          <span className="react-console-mark" aria-hidden="true"><Play size={16} fill="currentColor" /></span>
-          <span className="react-console-brand-copy"><strong>Emby-go</strong><small>MEDIA ARCHIVE</small></span>
+        {brandBlock(
           <button className="react-icon-button react-sidebar-collapse" type="button" aria-label="收起侧栏" title="收起侧栏" onClick={toggleSidebar}>
-            <PanelLeftClose size={16} />
-          </button>
-        </div>
+            <PanelLeftClose size={18} />
+          </button>,
+        )}
 
         {navigationMenu()}
 
@@ -131,7 +146,7 @@ export function ConsoleLayout() {
           <span className="react-user-avatar" aria-hidden="true">{user?.Name?.slice(0, 1).toUpperCase() || 'U'}</span>
           <span className="react-user-copy"><strong>{user?.Name || '用户'}</strong><small>{administrator ? 'ADMIN' : 'MEMBER'}</small></span>
           <button className="react-icon-button" type="button" title="退出登录" aria-label="退出登录" disabled={submitting} onClick={() => void signOut()}>
-            <LogOut size={16} />
+            <LogOut size={18} />
           </button>
         </footer>
       </aside>
@@ -140,30 +155,33 @@ export function ConsoleLayout() {
         <header className="react-console-topbar">
           <div className="react-console-heading">
             <button className="react-icon-button react-mobile-menu" type="button" title="打开导航" aria-label="打开导航" aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(true)}>
-              <Menu size={18} />
+              <Menu size={19} />
             </button>
             <button className={`react-icon-button react-sidebar-expand${collapsed ? ' is-visible' : ''}`} type="button" title="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}>
-              <PanelLeftOpen size={17} />
+              <PanelLeftOpen size={19} />
             </button>
-            <div><p>EMBY-GO / ARCHIVE</p><h1>{routeTitle(location.pathname)}</h1></div>
+            <div className="react-console-titles">
+              {subtitle ? <p>{subtitle}</p> : null}
+              <h1>{routeTitle(location.pathname)}</h1>
+            </div>
           </div>
           <div className="react-console-search">
             <button className="react-console-search-trigger" type="button" title="全局搜索 (Ctrl + K)"
               aria-label="全局搜索 (Ctrl + K)" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}>
-              <Search size={15} aria-hidden="true" /><span>搜索媒体、演员、库...</span><kbd>Ctrl K</kbd>
+              <Search size={16} aria-hidden="true" /><span>搜索媒体、演员、库...</span><kbd>Ctrl K</kbd>
             </button>
           </div>
           <div className="react-console-actions">
             {administrator && <button className="react-primary-button" type="button" disabled={mutationBusy} onClick={() => void runTask()}>
-              <Activity size={15} aria-hidden="true" /><span>{taskBusy ? '扫描中…' : '开始扫描'}</span>
+              <Activity size={16} aria-hidden="true" /><span>{taskBusy ? '扫描中…' : '开始扫描'}</span>
             </button>}
             <button className={`react-icon-button${hideImages ? ' is-selected' : ''}`} type="button"
               title={hideImages ? '显示媒体图片' : '隐藏媒体图片'} aria-label={hideImages ? '显示媒体图片' : '隐藏媒体图片'} onClick={toggleHideImages}>
-              {hideImages ? <ImageOff size={17} /> : <Image size={17} />}
+              {hideImages ? <ImageOff size={18} /> : <Image size={18} />}
             </button>
             <button className="react-icon-button" type="button" title={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
               aria-label={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'} onClick={toggleTheme}>
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
           </div>
         </header>
@@ -175,19 +193,17 @@ export function ConsoleLayout() {
       {mobileNavOpen && <div className="react-mobile-drawer">
         <button className="react-mobile-drawer-scrim" type="button" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />
         <aside className="react-mobile-drawer-panel" role="dialog" aria-modal="true" aria-label="站点导航">
-          <div className="react-console-brand">
-            <span className="react-console-mark" aria-hidden="true"><Play size={16} fill="currentColor" /></span>
-            <span className="react-console-brand-copy"><strong>Emby-go</strong><small>MEDIA ARCHIVE</small></span>
+          {brandBlock(
             <button className="react-icon-button" type="button" title="关闭导航" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)}>
-              <X size={17} />
-            </button>
-          </div>
+              <X size={19} />
+            </button>,
+          )}
           {navigationMenu()}
           <footer className="react-console-user">
             <span className="react-user-avatar" aria-hidden="true">{user?.Name?.slice(0, 1).toUpperCase() || 'U'}</span>
             <span className="react-user-copy"><strong>{user?.Name || '用户'}</strong><small>{administrator ? 'ADMIN' : 'MEMBER'}</small></span>
             <button className="react-icon-button" type="button" title="退出登录" aria-label="退出登录" disabled={submitting} onClick={() => void signOut()}>
-              <LogOut size={16} />
+              <LogOut size={18} />
             </button>
           </footer>
         </aside>
