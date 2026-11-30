@@ -83,13 +83,14 @@ describe('React random playback and detail navigation', () => {
     vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
     const items = vi.spyOn(catalogApi, 'items').mockImplementation(async query => ({
       items: [query.get('sort') === 'random' ? { ...movie, id: 999, Title: '随机选中影片' } : movie],
-      total: query.get('sort') === 'random' ? 20 : 10,
+      total: query.get('sort') === 'random' ? 20 : 1,
       image_tags: {},
     }))
     render(<Harness initialEntry="/items?library_id=7&search=ABF-005" />)
 
-    expect(await screen.findByRole('region', { name: '影视库' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '随机播放' }))
+    const play = await screen.findByRole('button', { name: '随机播放' })
+    await waitFor(() => expect(play).toBeEnabled())
+    await user.click(play)
 
     await waitFor(() => expect(useReactPlayerStore.getState().current).toMatchObject({
       itemId: '999', title: '随机选中影片', url: '/Videos/999/stream',
@@ -112,7 +113,7 @@ describe('React random playback and detail navigation', () => {
     render(<Harness initialEntry="/libraries" />)
 
     expect(await screen.findByRole('heading', { name: '媒体库' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '随机播放' }))
+    await user.click(await screen.findByRole('button', { name: '随机播放' }))
 
     await waitFor(() => expect(useReactPlayerStore.getState().current).toMatchObject({ itemId: '888', title: '媒体库随机影片' }))
     const query = items.mock.calls[0]![0]

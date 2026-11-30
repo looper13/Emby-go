@@ -147,7 +147,9 @@ test('first initialization and subsequent login use the real Go endpoints', asyn
     await page.locator('#auth-form button[type=submit]').click(); await expect(page.locator('.auth-error')).toContainText('初始化完成');
     await page.locator('#auth-form button[type=submit]').click(); await expect(page).toHaveURL(/admin#\/items$/);
     live.addSecret(await page.evaluate(() => localStorage.getItem('emby_token')));
-    await expect(page.locator('#wall-empty')).toContainText('没有符合条件');
+    const emptyWall = page.getByRole('region', { name: '影视库' }).getByText('没有符合条件的影片', { exact: true });
+    await expect(emptyWall).toBeVisible();
     await page.reload(); await expect(page).toHaveURL(/admin#\/items$/);
+    await expect(emptyWall).toBeVisible();
   } finally { await fresh.close(); }
 });

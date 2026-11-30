@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import App from '../src/react/App'
@@ -85,7 +85,11 @@ afterEach(() => {
 
 describe('React authentication flow', () => {
   it('initializes an account, keeps the draft and then returns to an allowed route after login', async () => {
-    const fetcher = installServer((path) => path === '/api/auth/status' ? json({ initialized: false }) : undefined)
+    const itemResponse = deferred<Response>()
+    const fetcher = installServer((path) => {
+      if (path === '/api/auth/status') return json({ initialized: false })
+      if (path.startsWith('/api/admin/items?')) return itemResponse.promise
+    })
     const user = userEvent.setup()
     renderApp('/login?returnTo=%2Fitems%3Fsearch%3Dsample')
 
@@ -108,13 +112,16 @@ describe('React authentication flow', () => {
     expect(fetcher.mock.calls.some(([path]) => path === '/Users/AuthenticateByName')).toBe(false)
 
     await user.click(screen.getByRole('button', { name: '登录' }))
-    expect(await screen.findByRole('region', { name: '影视库' }, { timeout: 10000 })).toBeInTheDocument()
-    expect(document.querySelector('.react-wall-card .react-wall-meta strong')).toHaveTextContent(detailFixture.movie.Title)
+    const wall = await screen.findByRole('region', { name: '影视库' }, { timeout: 10_000 })
+    const movie = detailFixture.movie
+    itemResponse.resolve(json({ items: [movie], total: 1, image_tags: {} }))
+    const card = await within(wall).findByRole('button', { name: `查看 ${movie.Title} 详情` }, { timeout: 10_000 })
+    expect(card).toHaveTextContent(movie.Title)
     expect(window.location.hash).toBe('#/items?search=sample')
     const loginCall = fetcher.mock.calls.find(([path]) => path === '/Users/AuthenticateByName')
     expect(loginCall?.[1]?.body).toBe(JSON.stringify({ Username: 'admin', Pw: 'test-password' }))
     expect(new Headers(loginCall?.[1]?.headers).has('X-Emby-Token')).toBe(false)
-  })
+  }, 15_000)
 
   it('renders failed credentials as text and allows another login attempt', async () => {
     let fail = true
