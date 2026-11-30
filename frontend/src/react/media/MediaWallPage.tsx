@@ -207,6 +207,11 @@ export function MediaWallPage() {
           if (!isCurrent()) return
           if (useReactMediaWallStore.getState().needsRefresh()) void revalidate()
         }
+        // 「墙 → 其它页面 → 墙」不经过 popstate，路由的滚动恢复会先把 scrollY 归零一帧；
+        // 此时「加载更多」哨兵进入 600px 预取范围，提前拉下一页。等这一帧的滚动落定后再判一次，
+        // 让用户自己滚到底时才加载；历史回退（viewTarget 存在）不归零，保持即时加载。
+        if (viewTarget) requestAnimationFrame(() => { if (isCurrent()) maybeLoadRef.current() })
+        else maybeLoadRef.current()
         setPageReady(true)
       } catch (cause) {
         if (isCurrent()) setPageError(cause instanceof Error ? cause.message : '加载失败')

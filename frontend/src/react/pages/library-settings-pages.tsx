@@ -88,25 +88,26 @@ function LibraryEditor({ library, busy, serverError, onSave, onCancel }: {
     void onSave({ ...draft, Name: name, Paths: paths, ProxyHeaders: headers })
   }
 
-  return <form className="react-page-form" onSubmit={submit}>
+  const prefix = library ? 'edit-lib' : 'lib'
+  return <form className="react-page-form" id={library ? 'library-edit-form' : 'library-form'} onSubmit={submit}>
     {serverError && <p className="react-page-banner danger react-page-field full" role="alert">{serverError}</p>}
     {error && <p className="react-page-banner danger react-page-field full" role="alert">{error}</p>}
     <label className="react-page-field">内容类型<select value={draft.Type} disabled={busy || Boolean(library)} onChange={event => patch('Type', event.currentTarget.value as LibraryContentType)}>
       <option value="movies">影片</option><option value="tvshows">电视节目</option><option value="mixed">混合内容</option>
     </select></label>
-    <label className="react-page-field">名称<input value={draft.Name} maxLength={120} disabled={busy} placeholder="如：电影 / 电视剧" onChange={event => patch('Name', event.currentTarget.value)} /></label>
+    <label className="react-page-field">名称<input id={`${prefix}-name`} value={draft.Name} maxLength={120} disabled={busy} placeholder="如：电影 / 电视剧" onChange={event => patch('Name', event.currentTarget.value)} /></label>
     <div className="react-page-field full"><span>媒体目录</span><div className="react-library-path-list">
       {draft.Paths.map((path, index) => <div className="react-library-path-row" key={index}>
-        <label className="react-page-field">目录路径{draft.Paths.length > 1 ? ` ${index + 1}` : ''}<input value={path} disabled={busy} placeholder="服务器上的绝对路径" onChange={event => patch('Paths', draft.Paths.map((current, i) => i === index ? event.currentTarget.value : current))} /></label>
-        {draft.Paths.length > 1 && <button className="react-icon-button" type="button" aria-label={`移除目录 ${index + 1}`} title="移除目录" disabled={busy} onClick={() => patch('Paths', draft.Paths.filter((_, i) => i !== index))}>×</button>}
+        <label className="react-page-field">目录路径{draft.Paths.length > 1 ? ` ${index + 1}` : ''}<input id={index === 0 ? `${prefix}-path` : `${prefix}-path-${index + 1}`} value={path} disabled={busy} placeholder="服务器上的绝对路径" onChange={event => patch('Paths', draft.Paths.map((current, i) => i === index ? event.currentTarget.value : current))} /></label>
+        {draft.Paths.length > 1 && <button className="react-icon-button" type="button" data-remove-path={index + 1} aria-label={`移除目录 ${index + 1}`} title="移除目录" disabled={busy} onClick={() => patch('Paths', draft.Paths.filter((_, i) => i !== index))}>×</button>}
       </div>)}
-      <button className="react-detail-action" type="button" disabled={busy} onClick={() => patch('Paths', [...draft.Paths, ''])}><Plus size={14} />添加目录</button>
+      <button className="react-detail-action" type="button" data-add-path disabled={busy} onClick={() => patch('Paths', [...draft.Paths, ''])}><Plus size={14} />添加目录</button>
       <small className="react-page-muted">同一媒体库的所有目录会一起扫描和浏览。</small>
     </div></div>
-    <label className="react-page-check"><input type="checkbox" checked={draft.ResolveRedirects} disabled={busy} onChange={event => patch('ResolveRedirects', event.currentTarget.checked)} />解析上游 302 直链</label>
-    <label className="react-page-check"><input type="checkbox" checked={draft.ProxyEnabled} disabled={busy} onChange={event => patch('ProxyEnabled', event.currentTarget.checked)} />由 Emby-go 代理媒体流</label>
-    <label className="react-page-field full">播放源请求头（JSON）<textarea className="react-page-mono" rows={4} value={headersText} disabled={busy || !draft.ProxyEnabled} onChange={event => setHeadersText(event.currentTarget.value)} placeholder={'{\n  "Referer": "https://example.com/"\n}'} /></label>
-    <div className="react-page-footer"><button className="react-primary-button" disabled={busy}><Save size={14} /><span>{busy ? '正在保存…' : library ? '保存修改' : '添加媒体库'}</span></button>{onCancel && <button className="react-detail-action" type="button" disabled={busy} onClick={onCancel}>取消</button>}</div>
+    <label className="react-page-check"><input id={`${prefix}-resolve`} type="checkbox" checked={draft.ResolveRedirects} disabled={busy} onChange={event => patch('ResolveRedirects', event.currentTarget.checked)} />解析上游 302 直链</label>
+    <label className="react-page-check"><input id={`${prefix}-proxy`} type="checkbox" checked={draft.ProxyEnabled} disabled={busy} onChange={event => patch('ProxyEnabled', event.currentTarget.checked)} />由 Emby-go 代理媒体流</label>
+    <label className="react-page-field full">播放源请求头（JSON）<textarea id={`${prefix}-headers`} className="react-page-mono" rows={4} value={headersText} disabled={busy || !draft.ProxyEnabled} onChange={event => setHeadersText(event.currentTarget.value)} placeholder={'{\n  "Referer": "https://example.com/"\n}'} /></label>
+    <div className="react-page-footer"><button className="react-primary-button" data-submit-library disabled={busy}><Save size={14} /><span>{busy ? '正在保存…' : library ? '保存修改' : '添加媒体库'}</span></button>{onCancel && <button className="react-detail-action" type="button" disabled={busy} onClick={onCancel}>取消</button>}</div>
   </form>
 }
 
@@ -300,9 +301,9 @@ export function LibrariesPage() {
         const online = library.SourceType === 'avdb_javdb'
         const Icon = library.Type === 'tvshows' ? Tv : library.Type === 'mixed' ? Layers : online ? Database : Film
         const paths = online ? ['AVdb-Only API'] : libraryDirectoryPaths(library)
-        return <article className="react-library-card" key={library.Id}>
+        return <article className="react-library-card" data-lib-card={library.Id} key={library.Id}>
           <header><span className={`react-library-icon ${online ? 'online' : library.Type || 'movies'}`}><Icon size={19} /></span><div><strong>{library.Name}</strong><small>#{library.Id} · {online ? 'AVdb 在线资料库' : library.Type === 'tvshows' ? '电视节目' : library.Type === 'mixed' ? '混合内容' : '影片'}</small></div></header>
-          <div className="react-library-paths">{paths.map((path, index) => <code key={path} title={path}><span>{paths.length > 1 ? `路径 ${index + 1}` : '路径'}</span>{path}</code>)}</div>
+          <div className="react-library-paths">{paths.map((path, index) => <code key={path} data-lib-path={index + 1} title={path}><span>{paths.length > 1 ? `路径 ${index + 1}` : '路径'}</span>{path}</code>)}</div>
           {!online && <div className="react-library-switches">
             <label><input type="checkbox" checked={library.ProxyEnabled === true} disabled={busyLibrary === library.Id || editing?.toString() === String(library.Id)} onChange={event => void togglePlayback(library, 'ProxyEnabled', event.currentTarget.checked)} />播放代理</label>
             <label><input type="checkbox" checked={library.ResolveRedirects === true} disabled={busyLibrary === library.Id || editing?.toString() === String(library.Id)} onChange={event => void togglePlayback(library, 'ResolveRedirects', event.currentTarget.checked)} />解析直链</label>
@@ -314,13 +315,13 @@ export function LibrariesPage() {
               <button className="react-detail-action" type="button" disabled={mutationBusy} onClick={() => void runTask('scan', library.Id)}><RefreshCw size={14} />增量扫描</button>
             </>}
             {online ? <button className="react-detail-action" type="button" onClick={() => setR18Editing(library)}>API 配置</button>
-              : <button className="react-detail-action" type="button" disabled={busy || library.Revision === undefined} onClick={() => { setEditing(library); setR18Editing(null) }}><Save size={14} />编辑</button>}
-            <button className="react-icon-button danger" type="button" title="删除媒体库索引" aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button>
+              : <button className="react-detail-action" type="button" data-lib-edit={library.Id} disabled={busy || library.Revision === undefined} onClick={() => { setEditing(library); setR18Editing(null) }}><Save size={14} />编辑</button>}
+            <button className="react-icon-button danger" type="button" data-lib-delete={library.Id} title="删除媒体库索引" aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button>
           </footer>
         </article>
       })}</div>}
       {libraries.length > 0 && view === 'table' && <div className="react-page-table-wrap"><table><thead><tr><th>名称</th><th>内容类型</th><th>目录 / 来源</th><th>播放方式</th><th>操作</th></tr></thead><tbody>
-        {libraries.map(library => <tr key={library.Id}><td><strong>{library.Name}</strong><br /><small>#{library.Id}</small></td><td>{library.SourceType === 'avdb_javdb' ? 'AVdb 在线资料库' : library.Type || '影片'}</td><td className="react-page-mono">{library.SourceType === 'avdb_javdb' ? 'AVdb-Only API' : libraryDirectoryPaths(library).join('\n')}</td><td>{library.SourceType === 'avdb_javdb' ? '—' : `代理 ${library.ProxyEnabled ? '开' : '关'} · 302 ${library.ResolveRedirects ? '开' : '关'}`}</td><td><div className="react-page-row-actions"><Link className="react-detail-action" to={{ pathname: library.SourceType === 'avdb_javdb' ? '/r18' : '/items', search: `?library_id=${library.Id}` }}>浏览</Link><button className="react-detail-action" type="button" disabled={busy || (library.SourceType !== 'avdb_javdb' && library.Revision === undefined)} onClick={() => library.SourceType === 'avdb_javdb' ? setR18Editing(library) : setEditing(library)}>编辑</button><button className="react-icon-button danger" type="button" aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button></div></td></tr>)}
+        {libraries.map(library => <tr key={library.Id} data-lib-row={library.Id}><td><strong>{library.Name}</strong><br /><small>#{library.Id}</small></td><td>{library.SourceType === 'avdb_javdb' ? 'AVdb 在线资料库' : library.Type || '影片'}</td><td className="react-page-mono">{library.SourceType === 'avdb_javdb' ? 'AVdb-Only API' : libraryDirectoryPaths(library).join('\n')}</td><td>{library.SourceType === 'avdb_javdb' ? '—' : `代理 ${library.ProxyEnabled ? '开' : '关'} · 302 ${library.ResolveRedirects ? '开' : '关'}`}</td><td><div className="react-page-row-actions"><Link className="react-detail-action" to={{ pathname: library.SourceType === 'avdb_javdb' ? '/r18' : '/items', search: `?library_id=${library.Id}` }}>浏览</Link><button className="react-detail-action" type="button" data-lib-edit={library.Id} disabled={busy || (library.SourceType !== 'avdb_javdb' && library.Revision === undefined)} onClick={() => library.SourceType === 'avdb_javdb' ? setR18Editing(library) : setEditing(library)}>编辑</button><button className="react-icon-button danger" type="button" data-lib-delete={library.Id} aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button></div></td></tr>)}
       </tbody></table></div>}
     </section>
 
@@ -426,10 +427,10 @@ function ConfigEditor({ state, onSaved, onReload }: {
     {!state.writable && <p className="react-page-banner warning react-page-field full" role="status">配置文件只读，当前运行配置仍可查看。</p>}
     {state.warnings.map(warning => <p className="react-page-banner warning react-page-field full" key={warning}>{warning}</p>)}
     {error && <p className="react-page-banner danger react-page-field full" role="alert">{error}</p>}
-    {message && <p className="react-page-banner react-page-field full" role="status">{message}</p>}
-    <label className="react-page-field">服务名称<input value={draft.server_name} maxLength={200} required disabled={busy || !state.writable} onChange={event => patch('server_name', event.currentTarget.value)} /></label>
-    <label className="react-page-field">监听端口<input type="number" min={1} max={65535} required value={draft.port} disabled={busy || !state.writable} onChange={event => patch('port', Number(event.currentTarget.value))} /><small className="react-page-muted">当前运行端口：{state.effective.port}</small></label>
-    <label className="react-page-check"><input type="checkbox" checked={draft.debug} disabled={busy || !state.writable} onChange={event => patch('debug', event.currentTarget.checked)} />调试模式</label>
+    {message && <p id="cfg-message" className="react-page-banner react-page-field full" role="status">{message}</p>}
+    <label className="react-page-field">服务名称<input id="cfg-name" value={draft.server_name} maxLength={200} required disabled={busy || !state.writable} onChange={event => patch('server_name', event.currentTarget.value)} /></label>
+    <label className="react-page-field">监听端口<input id="cfg-port" type="number" min={1} max={65535} required value={draft.port} disabled={busy || !state.writable} onChange={event => patch('port', Number(event.currentTarget.value))} /><small className="react-page-muted">当前运行端口：{state.effective.port}</small></label>
+    <label className="react-page-check"><input id="cfg-debug" type="checkbox" checked={draft.debug} disabled={busy || !state.writable} onChange={event => patch('debug', event.currentTarget.checked)} />调试模式</label>
     <label className="react-page-check"><input type="checkbox" checked={!draft.disable_library_monitor} disabled={busy || !state.writable} onChange={event => patch('disable_library_monitor', !event.currentTarget.checked)} />启用媒体库监控</label>
     <label className="react-page-field">监控模式<select value={draft.library_monitor_mode} disabled={busy || !state.writable} onChange={event => patch('library_monitor_mode', event.currentTarget.value as ConfigDraft['library_monitor_mode'])}><option value="realtime">实时监听</option><option value="polling">兼容模式（每 30 秒检查）</option></select></label>
     <label className="react-page-field">数据库路径<input className="react-page-mono" data-private-path required value={draft.db_path} disabled={busy || !state.writable} onChange={event => patch('db_path', event.currentTarget.value)} /><small className="react-page-muted" data-private-path>当前运行路径：{state.effective.db_path}</small></label>
@@ -448,20 +449,20 @@ function ConfigEditor({ state, onSaved, onReload }: {
     <label className="react-page-field">FFmpeg 路径<input className="react-page-mono" data-private-path value={draft.ffmpeg_path} disabled={busy || !state.writable} onChange={event => patch('ffmpeg_path', event.currentTarget.value)} /></label>
     <label className="react-page-field">播放处理并发<input type="number" min={1} max={4} value={draft.playback_concurrency} disabled={busy || !state.writable} onChange={event => patch('playback_concurrency', Number(event.currentTarget.value))} /></label>
     <label className="react-page-field">每个播放会话缓存上限（MiB）<input type="number" min={64} max={65536} value={draft.playback_cache_mb} disabled={busy || !state.writable} onChange={event => patch('playback_cache_mb', Number(event.currentTarget.value))} /></label>
-    <label className="react-page-field">在线数据库优先下载网盘<select value={draft.r18_preferred_cloud} disabled={busy || !state.writable} onChange={event => patch('r18_preferred_cloud', event.currentTarget.value as ConfigDraft['r18_preferred_cloud'])}><option value="guangya">光鸭网盘（默认）</option><option value="115">115 网盘</option></select></label>
+    <label className="react-page-field">在线数据库优先下载网盘<select id="cfg-r18-preferred-cloud" value={draft.r18_preferred_cloud} disabled={busy || !state.writable} onChange={event => patch('r18_preferred_cloud', event.currentTarget.value as ConfigDraft['r18_preferred_cloud'])}><option value="guangya">光鸭网盘（默认）</option><option value="115">115 网盘</option></select></label>
     <section className="react-page-field full"><span>Emby 备用域名</span><p className="react-page-muted">向支持线路切换的客户端提供候选入口，最多 32 条。</p>
-      {draft.server_domains.map((domain, index) => <div className="react-page-domain-row" key={index}>
-        <label className="react-page-field">线路 {index + 1} 名称<input required maxLength={200} value={domain.name} disabled={busy || !state.writable} onChange={event => patch('server_domains', draft.server_domains.map((item, i) => i === index ? { ...item, name: event.currentTarget.value } : item))} /></label>
-        <label className="react-page-field">HTTP / HTTPS 地址<input type="url" required value={domain.url} disabled={busy || !state.writable} onChange={event => patch('server_domains', draft.server_domains.map((item, i) => i === index ? { ...item, url: event.currentTarget.value } : item))} /></label>
+      {draft.server_domains.map((domain, index) => <div className="react-page-domain-row" key={index} data-testid={`cfg-domain-row-${index}`}>
+        <label className="react-page-field">线路 {index + 1} 名称<input id={`cfg-domain-name-${index}`} required maxLength={200} value={domain.name} disabled={busy || !state.writable} onChange={event => patch('server_domains', draft.server_domains.map((item, i) => i === index ? { ...item, name: event.currentTarget.value } : item))} /></label>
+        <label className="react-page-field">HTTP / HTTPS 地址<input id={`cfg-domain-url-${index}`} type="url" required value={domain.url} disabled={busy || !state.writable} onChange={event => patch('server_domains', draft.server_domains.map((item, i) => i === index ? { ...item, url: event.currentTarget.value } : item))} /></label>
         <button className="react-icon-button" type="button" title={`删除线路 ${index + 1}`} aria-label={`删除线路 ${index + 1}`} disabled={busy || !state.writable} onClick={() => patch('server_domains', draft.server_domains.filter((_, i) => i !== index))}><Trash2 size={14} /></button>
       </div>)}
-      <button className="react-detail-action" type="button" disabled={busy || !state.writable || draft.server_domains.length >= 32} onClick={() => patch('server_domains', [...draft.server_domains, { name: '', url: '' }])}><Plus size={14} />添加线路</button>
+      <button id="cfg-add-domain" className="react-detail-action" type="button" disabled={busy || !state.writable || draft.server_domains.length >= 32} onClick={() => patch('server_domains', [...draft.server_domains, { name: '', url: '' }])}><Plus size={14} />添加线路</button>
       {!draft.server_domains.length && <p className="react-page-muted">尚未配置备用线路。</p>}
     </section>
-    <div className="react-page-footer"><button className="react-primary-button" disabled={busy || !state.writable || !dirty}><Save size={14} /><span>{saving ? '正在保存…' : '保存设置'}</span></button>
-      <button className="react-detail-action" type="button" disabled={busy || !dirty} onClick={restore}><RefreshCw size={14} />恢复已保存设置</button>
-      <button className="react-detail-action" type="button" disabled={busy} onClick={() => void reload()}><RefreshCw size={14} />重新加载文件</button>
-      <small className="react-page-muted" role="status">{dirty ? '有未保存的修改' : '与已保存配置一致'}</small>
+    <div className="react-page-footer"><button id="cfg-save" className="react-primary-button" disabled={busy || !state.writable || !dirty}><Save size={14} /><span>{saving ? '正在保存…' : '保存设置'}</span></button>
+      <button id="cfg-restore" className="react-detail-action" type="button" disabled={busy || !dirty} onClick={restore}><RefreshCw size={14} />恢复已保存设置</button>
+      <button id="cfg-reload" className="react-detail-action" type="button" disabled={busy} onClick={() => void reload()}><RefreshCw size={14} />重新加载文件</button>
+      <small id="cfg-dirty" className="react-page-muted" role="status">{dirty ? '有未保存的修改' : '与已保存配置一致'}</small>
     </div>
   </form>
 }
