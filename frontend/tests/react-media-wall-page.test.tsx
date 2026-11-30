@@ -158,34 +158,35 @@ describe('React media wall page', () => {
     await waitFor(() => expect(items).toHaveBeenCalledTimes(3))
     expect(document.querySelectorAll('.wall-card')).toHaveLength(300)
 
-    const visitedCard = document.querySelector<HTMLElement>('.wall-card[data-play="250"]')
-    expect(visitedCard).not.toBeNull()
-    await user.click(visitedCard!)
-    expect(await screen.findByRole('button', { name: '返回媒体墙' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '返回媒体墙' }))
+    async function returnToWall() {
+      const visitedCard = document.querySelector<HTMLElement>('.wall-card[data-play="250"]')
+      expect(visitedCard).not.toBeNull()
+      await user.click(visitedCard!)
+      const back = await screen.findByRole('button', { name: '返回媒体墙' })
+      scroll.mockClear()
+      await user.click(back)
 
-    await waitFor(() => expect(document.querySelectorAll('.wall-card')).toHaveLength(300), { timeout: 8000 })
-    await waitFor(() => {
-      const originalCard = document.querySelector<HTMLElement>('.wall-card[data-play="250"]')
-      expect(originalCard).not.toBeNull()
-      expect(document.activeElement).toBe(originalCard)
-    }, { timeout: 5000 })
-    await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 1800), { timeout: 5000 })
-    expect(items).toHaveBeenCalledTimes(3)
+      await waitFor(() => {
+        expect(screen.getByTestId('wall-location')).toHaveTextContent('/items?status=success|POP')
+        expect(document.querySelectorAll('.wall-card')).toHaveLength(300)
+        const restoredCard = document.querySelector<HTMLElement>('.wall-card[data-play="250"]')
+        expect(restoredCard).not.toBeNull()
+        expect(document.activeElement).toBe(restoredCard)
+        expect(scroll).toHaveBeenCalledWith(0, 1800)
+      }, { timeout: 8000 })
+      expect(items).toHaveBeenCalledTimes(3)
+    }
+
+    await returnToWall()
     expect(libraries).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('wall-location')).toHaveTextContent('/items?status=success|POP')
 
     const afterExpiry = Date.now() + 61_000
     vi.spyOn(Date, 'now').mockReturnValue(afterExpiry)
     let finishDirectory!: (value: LibrariesDto) => void
     libraries.mockReturnValueOnce(new Promise((resolve) => { finishDirectory = resolve }))
-    await user.click(document.querySelector<HTMLElement>('.wall-card[data-play="250"]')!)
-    await user.click(await screen.findByRole('button', { name: '返回媒体墙' }))
 
-    await waitFor(() => expect(libraries).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('.wall-card[data-play="250"]')))
-    expect(document.querySelectorAll('.wall-card')).toHaveLength(300)
-    expect(items).toHaveBeenCalledTimes(3)
+    await returnToWall()
+    expect(libraries).toHaveBeenCalledTimes(2)
 
     await act(() => finishDirectory({ items: [], total: 0 }))
     await waitFor(() => expect(items).toHaveBeenCalledTimes(4))
