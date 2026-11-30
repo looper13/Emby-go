@@ -11,10 +11,10 @@ export async function login(page: Page, live: Live, target = '/scrape') {
   await page.locator('#auth-user').fill(live.credentials.username);
   await page.locator('#auth-pw').fill(live.credentials.password);
   await page.locator('#auth-form button').click();
-  await expect(page.locator('#nav')).toBeVisible();
+  await expect(page.locator('nav.react-console-nav')).toBeVisible();
 }
 export async function navigate(page: Page, name: string) {
-  await page.locator(`[data-page=${name}]`).click();
+  await page.locator(`nav.react-console-nav a[href="#/${name}"]`).click();
   await expect(page).toHaveURL(new RegExp(`#/${name}$`));
 }
 export async function disk(directory: string): Promise<Record<string, { hash: string; mtime: number }>> {

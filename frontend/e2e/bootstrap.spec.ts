@@ -45,10 +45,10 @@ test('real login stays in React and reload reuses the stored token', async ({ pa
   await page.locator('#auth-pw').fill(live.credentials.password);
   await page.locator('#auth-form button[type=submit]').click();
   await expect(page).toHaveURL(/\/admin#\/overview$/);
-  await expect(page.locator('#page-title')).toHaveText('总览');
+  await expect(page.locator('.react-console-heading h1')).toHaveText('总览');
   await expect(page.locator('#content')).toContainText('304');
-  await expect(page.locator('.card').last()).toHaveCSS('opacity', '1');
-  await expect(page.locator('.panel')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.react-page-stat').last()).toHaveCSS('opacity', '1');
+  await expect(page.locator('.react-page-panel').first()).toHaveCSS('opacity', '1');
   await page.reload();
   await expect(page).toHaveURL(/\/admin#\/overview$/);
   await expect(page.locator('#content')).toContainText('304');

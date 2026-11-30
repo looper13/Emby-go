@@ -96,10 +96,12 @@ test('late detail and late pagination cannot replace newer pages or filters', as
     const response = await route.fetch(); started(); await new Promise<void>(r => { release = r; });
     await route.fulfill({ response }).catch(() => {});
   });
+  // 状态筛选在折叠面板里，先展开再点卡片。
+  await page.locator('.wall-filter-toggle').click();
   await page.locator('.wall-card strong').first().click(); await pending;
-  await page.locator('[data-page=overview]').click(); await expect(page.locator('#page-title')).toHaveText('总览');
+  await page.locator('nav.react-console-nav a[href="#/overview"]').click(); await expect(page.locator('.react-console-heading h1')).toHaveText('总览');
   release(); await page.unroute('**/api/admin/items/*/detail');
-  await page.locator('[data-page=items]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
+  await page.locator('nav.react-console-nav a[href="#/items"]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
   let releasePage!: () => void; let pageStarted!: () => void; const paging = new Promise<void>(r => { pageStarted = r; });
   await page.route('**/api/admin/items?**', async route => {
     if (new URL(route.request().url()).searchParams.get('offset') !== '100') return route.continue();
@@ -109,7 +111,7 @@ test('late detail and late pagination cannot replace newer pages or filters', as
   await page.locator('.wall-card').nth(99).scrollIntoViewIfNeeded(); await paging;
   await page.locator('[data-status=pending]').click(); await expect(page.locator('.wall-card')).toHaveCount(3);
   releasePage(); await page.unroute('**/api/admin/items?**');
-  await expect(page.locator('.wall-card')).toHaveCount(3); await expect(page.locator('#page-title')).toHaveText('媒体墙');
+  await expect(page.locator('.wall-card')).toHaveCount(3); await expect(page.locator('.react-console-heading h1')).toHaveText('媒体墙');
 });
 test('invalid library is removed without losing other query parameters', async ({ page, live }) => {
   await login(page, live, '/items?library_id=999999&status=success&search=ABF-005', '/items?status=success&search=ABF-005');
@@ -125,7 +127,7 @@ test('network failure preserves the token; concurrent 401 restores the original 
   await expect(page.locator('.wall-card')).toHaveCount(100);
   await page.route('**/api/admin/libraries', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"登录已失效"}' }));
   await page.route('**/api/admin/status', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"登录已失效"}' }));
-  await page.locator('[data-page=overview]').click(); await expect(page.locator('#auth-form')).toBeVisible();
+  await page.locator('nav.react-console-nav a[href="#/overview"]').click(); await expect(page.locator('#auth-form')).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('emby_token'))).toBeNull();
   await expect(page).toHaveURL(/#\/login\?/);
   expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('returnTo')).toBe('/overview');

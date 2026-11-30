@@ -94,11 +94,11 @@ test('P7 50 navigations and 20 real player sessions return global resources to b
   await expect.poll(async () => (await resourceState() as { timers: number }).timers).toBe(0);
   const baseline = await resourceState(); await sample('warm');
   for (let cycle = 1; cycle <= 25; cycle++) {
-    await page.locator('[data-page=overview]').click(); await expect(page.locator('#page-title')).toHaveText('总览');
+    await page.locator('nav.react-console-nav a[href="#/overview"]').click(); await expect(page.locator('.react-console-heading h1')).toHaveText('总览');
     // Check GL-09 while the wall is absent, not just after returning to it.
     const offWall = await resourceState() as { listeners: string[] };
     expect(offWall.listeners.filter(l => l === 'window:scroll:false')).toHaveLength(0);
-    await page.locator('[data-page=items]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
+    await page.locator('nav.react-console-nav a[href="#/items"]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
     if (cycle % 5 === 0) await sample(`navigation-${cycle * 2}`);
   }
   // Use a fixed small list so retained list size cannot mask a player leak.

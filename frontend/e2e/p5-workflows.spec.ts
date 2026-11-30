@@ -49,12 +49,12 @@ test('CT03 real confirmation preserves explicit false and changes NFO/images wit
   await page.locator('.scrape-candidate').nth(1).click(); await expect(page.locator('.scrape-detail h3').first()).toHaveText('ABF-901 P5 Beta');
   await page.locator('#scrape-force').uncheck();
   p5.mode.delay = 400; await page.locator('#scrape-confirm').dblclick(); await expect(page.locator('#scrape-overlay')).toHaveCount(0);
-  expect(writes).toBe(1); await expect(page.locator('.item-hero-title')).toHaveText('P5 Original ABF-901');
+  expect(writes).toBe(1); await expect(page.locator('.react-item-title-row h1')).toHaveText('P5 Original ABF-901');
   let nfo = await readFile(movie.nfo, 'utf8'); expect(nfo).toContain('Original plot'); expect(nfo).toContain('P5 Director'); expect(nfo).toContain('P5 retained');
   let after = await disk(movie.directory); for (const name of ['ABF-901-poster.webp','ABF-901-fanart.webp','ABF-901-landscape.webp']) expect(after[name]).toEqual(baseline[name]);
   await page.locator('#detail-scrape').click(); await expect(page.locator('#scrape-confirm')).toBeEnabled(); await page.locator('.scrape-candidate').nth(1).click();
   await expect(page.locator('.scrape-detail h3').first()).toHaveText('ABF-901 P5 Beta'); await page.locator('#scrape-force').check();
-  await page.locator('#scrape-confirm').click(); await expect(page.locator('#scrape-overlay')).toHaveCount(0); await expect(page.locator('.item-hero-title')).toHaveText('ABF-901 P5 Beta');
+  await page.locator('#scrape-confirm').click(); await expect(page.locator('#scrape-overlay')).toHaveCount(0); await expect(page.locator('.react-item-title-row h1')).toHaveText('ABF-901 P5 Beta');
   after = await disk(movie.directory); expect(after['ABF-901-poster.webp']!.hash).not.toBe(baseline['ABF-901-poster.webp']!.hash);
   nfo = await readFile(movie.nfo, 'utf8'); expect(nfo).toContain('P5 new summary'); expect(nfo).toContain('P5 retained');
   for (const global of [false,true]) {
@@ -68,14 +68,14 @@ test('CT03 real confirmation preserves explicit false and changes NFO/images wit
 test('real batch survives navigation and reload; mutual exclusion and partial failure stay visible', async ({ page, live, p5 }) => {
   p5.mode.delay = 400; p5.mode.fail.add('ABF-902');
   await login(page, live); await page.locator('#sc-lib').selectOption(String(p5.libraryId)); await page.locator('#sc-only-missing').uncheck(); await page.locator('#sc-force').check();
-  await page.locator('#scrape-start').click(); await expect(page.locator('#scrape-progress-title')).toContainText('正在刮削');
+  await page.locator('#scrape-start').click(); await expect(page.locator('.react-background-progress header strong')).toContainText('正在刮削');
   const started = (await live.request('/api/admin/scrape/progress')).started_at;
-  await navigate(page, 'overview'); await expect(page.locator('#reindex')).toBeDisabled(); await expect(page.locator('#scan')).toBeDisabled();
+  await navigate(page, 'overview'); await expect(page.locator('#reindex')).toBeDisabled(); await expect(page.locator('#task-scan')).toBeDisabled();
   await live.request('/api/admin/scan', { method: 'POST', body: { library_id: p5.libraryId }, expected: 409 });
-  await navigate(page, 'scrape'); await page.reload(); await expect(page.locator('#scrape-progress')).toBeVisible();
+  await navigate(page, 'scrape'); await page.reload(); await expect(page.locator('.react-background-progress')).toBeVisible();
   await expect.poll(async () => (await live.request('/api/admin/scrape/progress')).running).toBe(false);
   const result = await live.request('/api/admin/scrape/progress'); expect(result.started_at).toBe(started); expect(result.success).toBe(1); expect(result.failed).toBe(1);
-  await expect(page.locator('#scrape-progress-detail')).toContainText('失败 1'); await expect(page.locator('.scrape-fail-samples')).toBeVisible(); await expect(page.locator('#scrape-start')).toBeEnabled();
+  await expect(page.locator('.react-background-progress p')).toContainText('失败 1'); await expect(page.locator('.scrape-fail-samples')).toBeVisible(); await expect(page.locator('#scrape-start')).toBeEnabled();
   expect(await readFile(p5.movies[0]!.nfo, 'utf8')).toContain('P5 Alpha'); expect(await readFile(p5.movies[1]!.nfo, 'utf8')).toContain('P5 Original');
 });
 
@@ -85,14 +85,14 @@ test('cancellation stops a real batch and avatars write only the owned media', a
   const before = await disk(p5.movies[0]!.directory);
   await page.locator('#scrape-start').click(); await expect(page.locator('#scrape-cancel')).toBeEnabled(); await page.locator('#scrape-cancel').click();
   await expect.poll(async () => (await live.request('/api/admin/scrape/progress')).cancelled).toBe(true);
-  await expect(page.locator('#scrape-progress-title')).toHaveText('刮削已中止'); expect(await disk(p5.movies[0]!.directory)).toEqual(before);
+  await expect(page.locator('.react-background-progress header strong')).toHaveText('刮削已中止'); expect(await disk(p5.movies[0]!.directory)).toEqual(before);
   p5.mode.delay = 0; await navigate(page, 'actors'); await page.locator('#actor-library').selectOption(String(p5.libraryId)); await page.locator('#avatar-start').click();
   await expect.poll(async () => (await live.request('/api/admin/scrape/progress')).kind).toBe('scrape_avatars');
   await expect.poll(async () => (await live.request('/api/admin/scrape/progress')).running).toBe(false);
   const result = await live.request('/api/admin/scrape/progress'); expect(result.failed).toBe(0); expect(result.success).toBe(1);
   const actorSettings = await live.request('/api/admin/scrape/settings');
   expect((await readdir(actorSettings.actor_storage_dir)).includes('people')).toBe(true); expect(await readFile(p5.movies[0]!.nfo, 'utf8')).toContain('<thumb>');
-  await expect(page.locator('#scrape-progress-title')).toHaveText('头像任务结束');
+  await expect(page.locator('.react-background-progress header strong')).toHaveText('头像任务结束');
 });
 
 test('batch probe restores after reload and only-missing repeat skips completed items', async ({ page, live, p5 }) => {
@@ -103,7 +103,7 @@ test('batch probe restores after reload and only-missing repeat skips completed 
     return route.continue({ postData: JSON.stringify({ ...payload, library_id: p5.libraryId }) });
   });
   await login(page, live, `/items?library_id=${p5.libraryId}`); await page.locator('#probe-media').click();
-  await expect(page.locator('#probe-progress-title')).toContainText('正在探测');
+  await expect(page.locator('.react-wall-task')).toContainText('正在探测');
   const started = (await live.request('/api/admin/probe/media/progress')).started_at;
   await navigate(page, 'overview'); await expect(page.locator('#reindex')).toBeDisabled(); await page.goBack(); await page.reload();
   await expect.poll(async () => (await live.request('/api/admin/probe/media/progress')).running).toBe(false);
@@ -139,9 +139,9 @@ test('owned service restart keeps scheduled definitions but does not resume back
   const task = await live.request('/api/admin/scheduled', { method: 'POST', body: { name: 'P5 restart retained', type: 'scan', cron: '0 3 * * *', enabled: false, params: { library_id: p5.libraryId } } });
   try {
     p5.mode.delay = 8000; await login(page, live); await page.locator('#sc-lib').selectOption(String(p5.libraryId)); await page.locator('#sc-only-missing').uncheck();
-    const before = await disk(p5.movies[0]!.directory); await page.locator('#scrape-start').click(); await expect(page.locator('#scrape-progress-title')).toContainText('正在刮削');
+    const before = await disk(p5.movies[0]!.directory); await page.locator('#scrape-start').click(); await expect(page.locator('.react-background-progress header strong')).toContainText('正在刮削');
     await live.restart();
-    await expect(page.locator('#scrape-progress-detail')).toContainText('服务可能已重启'); await expect(page.locator('#scrape-start')).toBeEnabled();
+    await expect(page.locator('.react-background-progress p')).toContainText('服务可能已重启'); await expect(page.locator('#scrape-start')).toBeEnabled();
     const result = await live.request('/api/admin/scrape/progress'); expect(result.running).toBe(false); expect(result.started_at).toBeUndefined();
     expect(await disk(p5.movies[0]!.directory)).toEqual(before); const saved = await live.request('/api/admin/scrape/settings'); expect(saved.metatube_url).toBe(p5.settings.metatube_url);
     expect((await live.request('/api/admin/scheduled')).items.some((item: { id: number }) => item.id === task.id)).toBe(true);

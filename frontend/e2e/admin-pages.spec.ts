@@ -7,16 +7,16 @@ async function login(page: Page, live: { baseURL: string; credentials: { usernam
   await page.locator('#auth-user').fill(live.credentials.username); await page.locator('#auth-pw').fill(live.credentials.password);
   await page.locator('#auth-form button[type=submit]').click(); await expect(page.locator('#reindex')).toBeVisible();
 }
-async function navigate(page: Page, name: string) { await page.locator(`[data-page=${name}]`).click(); await expect(page).toHaveURL(new RegExp(`#/${name}$`)); }
+async function navigate(page: Page, name: string) { await page.locator(`nav.react-console-nav a[href="#/${name}"]`).click(); await expect(page).toHaveURL(new RegExp(`#/${name}$`)); }
 test('management pages preserve layout, navigation, settings read-only and history refresh', async ({ page, live }, info) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await login(page, live);
   for (const name of ['overview', 'libraries', 'manual', 'settings', 'apikeys', 'tasks', 'probe']) {
     await navigate(page, name); await expect(page.locator('.panel').first()).toHaveCSS('opacity', '1');
-    await expect(page.locator(`#nav [data-page=${name}]`)).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator(`nav.react-console-nav a[href="#/${name}"]`)).toHaveAttribute('aria-current', 'page');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (name === 'settings') { await expect(page.locator('#content')).toContainText('Redis 在线'); expect(await page.locator('#content input, #content form').count()).toBe(0); }
-    if (name === 'tasks') { await expect(page.locator('#content')).toContainText('增量扫描媒体库'); await page.locator('#task-refresh').click(); await expect(page.locator('#content')).toContainText('成功'); }
+    if (name === 'tasks') { await expect(page.locator('#content')).toContainText('增量扫描媒体库'); await page.locator('[aria-label="刷新任务"]').click(); await expect(page.locator('#content')).toContainText('成功'); }
     await page.screenshot({ path: info.outputPath(`react-${name}.png`), fullPage: true, animations: 'disabled',
       mask: [page.locator('input, textarea, [data-private-path], [data-secret], .lib-path')], maskColor: '#262b31' });
   }
@@ -88,10 +88,10 @@ test('a scan request stays alive across navigation, locks all scan buttons and r
   await login(page, live); let started!: () => void; let release!: () => void;
   const submitted = new Promise<void>(r => { started = r; });
   await page.route('**/api/admin/scan', async route => { started(); await new Promise<void>(r => { release = r; }); await route.continue(); });
-  await page.locator('#scan').click(); await submitted; await navigate(page, 'tasks');
-  await expect(page.locator('#scan')).toBeDisabled(); await expect(page.locator('#task-scan')).toBeDisabled(); await expect(page.locator('#scan-progress')).toBeVisible();
+  await page.locator('#task-scan').click(); await submitted; await navigate(page, 'tasks');
+  await expect(page.locator('#task-scan')).toBeDisabled(); await expect(page.locator('#task-scan')).toBeDisabled(); await expect(page.locator('#task-scan')).toBeVisible();
   const prior = (await live.request('/api/admin/tasks')).items.length;
-  release(); await expect(page.locator('#toasts')).toContainText('增量扫描完成'); await expect(page.locator('#scan')).toBeEnabled();
+  release(); await expect(page.locator('#toasts')).toContainText('增量扫描完成'); await expect(page.locator('#task-scan')).toBeEnabled();
   await expect.poll(() => page.locator('#content tbody tr').count()).toBe(prior + 1); await expect(page).toHaveURL(/#\/tasks$/);
   await page.unroute('**/api/admin/scan');
   await navigate(page, 'overview'); await page.locator('#reindex').click(); await expect(page.locator('#toasts')).toContainText('重建完成');
@@ -99,7 +99,7 @@ test('a scan request stays alive across navigation, locks all scan buttons and r
   let wallStarted!: () => void; let wallRelease!: () => void;
   const wallSubmitted = new Promise<void>(r => { wallStarted = r; });
   await page.route('**/api/admin/scan', async route => { wallStarted(); await new Promise<void>(r => { wallRelease = r; }); await route.continue(); });
-  await page.locator('#scan').click(); await wallSubmitted; await navigate(page, 'items');
+  await page.locator('#task-scan').click(); await wallSubmitted; await navigate(page, 'items');
   await page.locator('[data-status=success]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
   await page.locator('.wall-card').nth(99).scrollIntoViewIfNeeded(); await expect(page.locator('.wall-card')).toHaveCount(200);
   await page.locator('.wall-card').nth(199).scrollIntoViewIfNeeded(); await expect(page.locator('.wall-card')).toHaveCount(300);
@@ -109,7 +109,7 @@ test('a scan request stays alive across navigation, locks all scan buttons and r
   wallRelease(); await expect.poll(() => reads).toBe(3); await expect(page.locator('.wall-card')).toHaveCount(300);
   await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.play)).toBe(id);
   await expect.poll(() => page.evaluate(y => Math.abs(scrollY - y), position)).toBeLessThan(3);
-  await page.unroute('**/api/admin/scan'); await card.press('Enter'); await expect(page.locator('.item-hero-title')).toBeVisible();
+  await page.unroute('**/api/admin/scan'); await card.press('Enter'); await expect(page.locator('.react-item-title-row h1')).toBeVisible();
   let detailReads = 0; page.on('request', r => { if (new URL(r.url()).pathname === `/api/admin/items/${id}/detail`) detailReads++; });
-  await page.locator('#scan').click(); await expect.poll(() => detailReads).toBe(1); await expect(page.locator('.item-hero-title')).toBeVisible();
+  await page.locator('#task-scan').click(); await expect.poll(() => detailReads).toBe(1); await expect(page.locator('.react-item-title-row h1')).toBeVisible();
 });

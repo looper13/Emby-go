@@ -36,7 +36,7 @@ test('full detail sections, real reread and failed refresh preserve expansion, r
     await expect.poll(() => page.evaluate(expected => Math.abs(scrollY - expected), y)).toBeLessThan(3); expect(similarReads.length).toBe(1);
     let fail = true; await page.route(`**/api/admin/items/${m.id}/detail`, route => { if (fail) { fail = false; return route.fulfill({ status: 503, json: { error: 'P4 injected refresh failure' } }); } return route.continue(); });
     await page.locator('#detail-reread').click(); await expect(page.locator('#toasts')).toContainText('P4 injected refresh failure');
-    await expect(page.locator('.item-hero-title')).toHaveText(m.Title); await expect(page.locator('#plot-toggle')).toHaveAttribute('aria-expanded', 'true'); await expect(page.locator('#detail-reread')).toBeEnabled();
+    await expect(page.locator('.react-item-title-row h1')).toHaveText(m.Title); await expect(page.locator('#plot-toggle')).toHaveAttribute('aria-expanded', 'true'); await expect(page.locator('#detail-reread')).toBeEnabled();
     await page.locator('#detail-reread').click(); await expect(page.locator('#detail-reread')).toBeEnabled(); expect(similarReads.length).toBe(1);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('react-detail-full.png'), fullPage: true, animations: 'disabled', style: '.detail-path, .item-details dd { color: transparent !important; text-shadow: none !important; }' });
@@ -47,7 +47,7 @@ test('full detail sections, real reread and failed refresh preserve expansion, r
 test('entity chips preserve library, clear all entities, scrape filters toggle and recommendations navigate through history', async ({ page, request, live }) => {
   const m = await movie(live); await login(page, live, `/item/${m.id}?library_id=${live.library!.Id}&search=ignored`);
   await page.locator('.tag-chip[data-entity-value="Rare series"]').click(); await expect(page).toHaveURL(/#\/items\?tag=Rare\+series&library_id=/);
-  await expect(page.locator('#entity-clear')).toBeVisible(); await expect(page.locator('.wall-card')).toHaveCount(10); await expect(page.locator('#page-title')).toHaveText('媒体墙');
+  await expect(page.locator('#entity-clear')).toBeVisible(); await expect(page.locator('.wall-card')).toHaveCount(10); await expect(page.locator('.react-console-heading h1')).toHaveText('媒体墙');
   await page.locator('#entity-clear').click(); await expect(page).not.toHaveURL(/[?&](tag|search)=/); await expect(page.locator('.wall-card')).toHaveCount(100);
   await page.locator('[data-scrape=failed]').click(); await expect(page).toHaveURL(/scrape=failed/); await page.locator('[data-scrape=failed]').click(); await expect(page).not.toHaveURL(/scrape=/);
   await page.goto(`${live.baseURL}/admin#/item/${m.id}`); await expect(page.locator('#item-similar .similar-card').first()).toBeVisible();
@@ -88,9 +88,9 @@ test('broken artwork becomes a placeholder, similar timeout does not block detai
   const m = await movie(live); let release!: () => void; let started!: () => void; const pending = new Promise<void>(r => { started = r; });
   await page.route(`**/Items/${m.id}/Similar?*`, async route => { started(); await new Promise<void>(r => { release = r; }); await route.continue().catch(() => {}); });
   await page.route('**/Items/*/Images/**', route => route.fulfill({ status: 404, body: '' }));
-  await login(page, live, `/item/${m.id}`); await pending; await expect(page.locator('.item-hero-title')).toBeVisible(); await expect(page.locator('.item-hero-poster.image-placeholder')).toBeVisible();
+  await login(page, live, `/item/${m.id}`); await pending; await expect(page.locator('.react-item-title-row h1')).toBeVisible(); await expect(page.locator('.item-hero-poster.image-placeholder')).toBeVisible();
   await page.waitForTimeout(5200); await expect(page.locator('#item-similar')).toBeHidden(); release(); await page.unroute(`**/Items/${m.id}/Similar?*`);
   await page.route(`**/Videos/${m.id}/stream`, route => route.abort('failed')); await page.route(`**/Videos/${m.id}/proxy`, route => route.abort('failed'));
   await page.locator('#detail-play').click(); await expect(page.locator('#toasts .toast.error')).toHaveCount(1); await expect(page.locator('#player-overlay')).toBeVisible();
-  await page.locator('#player-close').click(); await page.locator('[data-page=items]').click(); await expect(page.locator('#player-stage video')).toHaveCount(0);
+  await page.locator('#player-close').click(); await page.locator('nav.react-console-nav a[href="#/items"]').click(); await expect(page.locator('#player-stage video')).toHaveCount(0);
 });

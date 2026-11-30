@@ -23,7 +23,7 @@ test('actor source save/restore, read-only preview, import and GFriends completi
     libraryId = lib.Id ?? lib.id;
     await live.request('/api/admin/scan',{method:'POST'});
     await login(page,live,'/actors');
-    await expect(page.locator('[data-page=actors]')).toHaveAttribute('aria-current','page');
+    await expect(page.locator('nav.react-console-nav a[href="#/actors"]')).toHaveAttribute('aria-current','page');
     await page.locator('#actor-library').selectOption(String(libraryId));
     await expect(page.locator('.actor-card')).toHaveCount(2);
     await expect(page.locator('#actor-stats')).toContainText('缺少头像');
@@ -35,7 +35,7 @@ test('actor source save/restore, read-only preview, import and GFriends completi
     await page.locator('#sc-avatar-source').selectOption('gfriends');await page.locator('#gf-index').fill(base+'/Filetree.json');await page.locator('#gf-base').fill(base);await page.locator('#sc-avatars').fill(legacy);await page.locator('#scrape-save').click();await expect(page.locator('#scrape-dirty')).toContainText('已保存');
     await page.locator('#test-gfriends').click();await expect(page.locator('#gf-status')).toContainText('1 个来源');expect(downloads).toBe(0);
     await page.locator('#actor-import-preview').click();await expect(page.locator('#actor-import-summary')).toContainText('待导入 1');expect(await readFile(path.join(root,'TEST-100.nfo'),'utf8')).toBe(nfo);
-    await page.locator('#actor-import-start').click();await expect(page.locator('#scrape-progress-title')).toContainText('旧头像导入结束');expect(await readFile(path.join(legacy,legacyName))).toEqual(png);expect(await readFile(path.join(root,'TEST-100.nfo'),'utf8')).toBe(nfo);
+    await page.locator('#actor-import-start').click();await expect(page.locator('.react-background-progress header strong')).toContainText('旧头像导入结束');expect(await readFile(path.join(legacy,legacyName))).toEqual(png);expect(await readFile(path.join(root,'TEST-100.nfo'),'utf8')).toBe(nfo);
     await page.locator('#actor-status').selectOption('missing');
     await expect(page.locator('.actor-card')).toHaveCount(1);
     await expect(page.locator('.actor-card')).toContainText('New Portrait');
@@ -44,13 +44,13 @@ test('actor source save/restore, read-only preview, import and GFriends completi
     // Batch scope is the selected library even when search hides every card.
     holdDownload=true;
     await page.locator('#avatar-start').click(); await expect.poll(()=>downloads).toBe(1);
-    await page.locator('#scrape-cancel-global').click(); await expect(page.locator('#scrape-progress-title')).toHaveText('头像任务已中止');
+    await page.locator('#scrape-cancel-global').click(); await expect(page.locator('.react-background-progress header strong')).toHaveText('头像任务已中止');
     await page.locator('#avatar-start').click(); await expect.poll(()=>downloads).toBe(2);
-    await navigate(page,'overview'); await expect(page.locator('#scan')).toBeDisabled();
-    await navigate(page,'actors'); await page.reload(); await expect(page.locator('#scrape-progress-title')).toContainText('正在补演员头像');
+    await navigate(page,'overview'); await expect(page.locator('#task-scan')).toBeDisabled();
+    await navigate(page,'actors'); await page.reload(); await expect(page.locator('.react-background-progress header strong')).toContainText('正在补演员头像');
     await page.locator('#actor-library').selectOption(String(libraryId));
     holdDownload=false; finishDownload();
-    await expect(page.locator('#scrape-progress-title')).toContainText('头像任务结束');expect(downloads).toBe(2);
+    await expect(page.locator('.react-background-progress header strong')).toContainText('头像任务结束');expect(downloads).toBe(2);
     await page.locator('#actor-search').fill(''); await page.locator('.actor-filters button').click();
     await page.locator('#actor-status').selectOption('ready'); await expect(page.locator('.actor-card')).toHaveCount(2);
     await expect.poll(() => page.locator('.actor-card img').evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
@@ -61,7 +61,7 @@ test('actor source save/restore, read-only preview, import and GFriends completi
     await page.screenshot({path:info.outputPath('actor-assets.png'),fullPage:true,animations:'disabled',mask:[page.locator('[data-private-path]:visible')]});
     await page.locator('.actor-card').filter({hasText:'New Portrait'}).click();
     await expect(page).toHaveURL(/#\/items\?.*person=New(?:%20|\+)Portrait/);
-    await expect(page.locator('#page-title')).toHaveText('媒体墙');
+    await expect(page.locator('.react-console-heading h1')).toHaveText('媒体墙');
   } finally {
     try {
       if ((await live.request('/api/admin/scrape/progress')).running) {
