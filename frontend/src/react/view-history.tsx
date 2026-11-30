@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 
 export interface ViewPosition {
@@ -35,9 +35,12 @@ function cancelFrame(frame: number) {
   else window.clearTimeout(frame)
 }
 
+function historyEntryKey(state: { key?: unknown } | null): string {
+  return typeof state?.key === 'string' ? state.key : 'default'
+}
+
 function isCurrentHistoryEntry(routeKey: string): boolean {
-  const historyKey = window.history.state?.key
-  return typeof historyKey !== 'string' || historyKey === routeKey
+  return historyEntryKey(window.history.state) === routeKey
 }
 
 export function readViewPosition(value: unknown): ViewPosition | null {
@@ -56,13 +59,17 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
   const location = useLocation()
   const navigationType = useNavigationType()
   const navigate = useNavigate()
-  const [target, setTarget] = useState<ViewPosition | null>(null)
+  const popTarget = useRef<{ key: string; position: ViewPosition | null } | null>(null)
+  const target = useMemo(() => {
+    if (navigationType !== 'POP' || !isCurrentHistoryEntry(location.key)) return null
+    const popped = popTarget.current
+    return popped?.key === location.key ? popped.position : readViewPosition(window.history.state?.__embyView)
+  }, [location.key, location.pathname, location.search, navigationType])
   const currentPosition = useRef(0)
   const positionByKey = useRef(new Map<string, number>())
   const pathByPosition = useRef(new Map<number, string>())
   const visited = useRef(new Set<number>())
   const initialized = useRef(false)
-  const popTarget = useRef<ViewPosition | null>(null)
   const route = useRef<RouteSnapshot>({ key: location.key, path: `${location.pathname}${location.search}` })
   const wallCountRef = useRef(wallCount)
   wallCountRef.current = wallCount
@@ -86,9 +93,6 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
     const position = currentPosition.current
     pathByPosition.current.set(position, `${location.pathname}${location.search}`)
     visited.current.add(position)
-    setTarget(navigationType === 'POP'
-      ? popTarget.current ?? readViewPosition(window.history.state?.__embyView)
-      : null)
     popTarget.current = null
   }, [location.key, location.pathname, location.search, navigationType])
 
@@ -105,6 +109,8 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
 
   useEffect(() => {
     let frame = 0
+    const scrollRestoration = window.history.scrollRestoration
+    if (scrollRestoration) window.history.scrollRestoration = 'manual'
     const scheduleSave = () => {
       const routeKey = route.current.key
       if (frame) cancelFrame(frame)
@@ -114,7 +120,11 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
       })
     }
     const saveBeforeAction = () => saveCurrent()
-    const readPopState = (event: PopStateEvent) => { popTarget.current = readViewPosition(event.state?.__embyView) }
+    const readPopState = (event: PopStateEvent) => {
+      if (frame) cancelFrame(frame)
+      frame = 0
+      popTarget.current = { key: historyEntryKey(event.state), position: readViewPosition(event.state?.__embyView) }
+    }
     window.addEventListener('scroll', scheduleSave, { passive: true })
     window.addEventListener('popstate', readPopState)
     window.addEventListener('beforeunload', saveBeforeAction)
@@ -123,6 +133,7 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
     document.addEventListener('submit', saveBeforeAction, true)
     return () => {
       if (frame) cancelFrame(frame)
+      if (scrollRestoration) window.history.scrollRestoration = scrollRestoration
       window.removeEventListener('scroll', scheduleSave)
       window.removeEventListener('popstate', readPopState)
       window.removeEventListener('beforeunload', saveBeforeAction)

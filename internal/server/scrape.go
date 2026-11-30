@@ -296,7 +296,7 @@ func (a *App) refreshScrapedMovies(ids []int64) (refreshErr error) {
 	}
 	type group struct {
 		library store.Library
-		paths   []string
+		files   map[string][]string
 	}
 	groups := map[string]*group{}
 	libraries := map[int64]store.Library{}
@@ -356,11 +356,12 @@ func (a *App) refreshScrapedMovies(ids []int64) (refreshErr error) {
 			}
 			libraries[movie.LibraryID] = library
 		}
-		key := strconv.FormatInt(library.ID, 10) + ":" + filepath.Dir(movie.SourcePath)
+		key := strconv.FormatInt(library.ID, 10) + ":"
 		if groups[key] == nil {
-			groups[key] = &group{library: library}
+			groups[key] = &group{library: library, files: map[string][]string{}}
 		}
-		groups[key].paths = append(groups[key].paths, movie.SourcePath)
+		directory := filepath.Dir(movie.SourcePath)
+		groups[key].files[directory] = append(groups[key].files[directory], movie.SourcePath)
 	}
 	keys := make([]string, 0, len(groups))
 	for key := range groups {
@@ -369,13 +370,19 @@ func (a *App) refreshScrapedMovies(ids []int64) (refreshErr error) {
 	sort.Strings(keys)
 	for _, key := range keys {
 		g := groups[key]
+		directories := make([]string, 0, len(g.files))
+		for directory := range g.files {
+			directories = append(directories, directory)
+		}
+		sort.Strings(directories)
+		targets := make([]scanner.RefreshTarget, 0, len(directories))
+		for _, directory := range directories {
+			targets = append(targets, scanner.RefreshTarget{Directory: directory, Files: g.files[directory], ForceMetadata: true})
+		}
 		// 刻意不用 scrapeContext：任务被取消或熔断时也要发布已经成功落盘的影片
 		// （executeScrape 的注释说明了原因），跟着取消会让它们停在旧索引。
-		result, err := scanner.RefreshFiles(context.Background(), a.db, g.library, g.paths, nil)
-		if result.Failed > 0 {
-			err = errors.Join(err, fmt.Errorf("刮削后刷新有 %d 个文件读取失败", result.Failed))
-		}
-		errs = append(errs, err)
+		result, err := scanner.RefreshTargets(context.Background(), a.db, g.library, targets, nil, true)
+		errs = append(errs, errors.Join(err, result.FailureError("刮削后刷新", g.library.Path)))
 	}
 	return errors.Join(errs...)
 }

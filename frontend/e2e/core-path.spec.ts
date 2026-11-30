@@ -11,8 +11,13 @@ async function login(page: Page, live: { baseURL: string; credentials: { usernam
 }
 test('300/250 history restores focus and position without duplicate or return pagination', async ({ page, live }, info) => {
   const reads: string[] = []; const errors: string[] = [];
+  let directoryReads = 0;
   page.on('pageerror', e => errors.push(e.message));
-  page.on('request', r => { if (new URL(r.url()).pathname === '/api/admin/items') reads.push(new URL(r.url()).search); });
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/admin/items') reads.push(url.search);
+    if (url.pathname === '/api/browse/libraries') directoryReads += 1;
+  });
   await login(page, live);
   await expect(page.locator('.wall-card')).toHaveCount(100);
   await page.locator('.wall-card').nth(99).scrollIntoViewIfNeeded();
@@ -21,57 +26,66 @@ test('300/250 history restores focus and position without duplicate or return pa
   await expect(page.locator('.wall-card')).toHaveCount(300);
   const card = page.locator('.wall-card').nth(249);
   await card.scrollIntoViewIfNeeded(); await card.focus();
-  const id = await card.getAttribute('data-play'); const title = await card.locator('strong').textContent();
+  const id = await card.getAttribute('data-play'); const title = await card.locator('.wall-meta > strong').textContent();
   const position = await page.evaluate(() => ({ y: scrollY, top: document.querySelectorAll('.wall-card')[249]!.getBoundingClientRect().top }));
   const initialReads = reads.length;
+  const main = page.getByRole('main');
+  const detailTitle = main.getByRole('heading', { level: 1 });
+  const libraryLink = page.getByRole('complementary', { name: '主导航' }).getByRole('link', { name: '影视库', exact: true });
   await card.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/item/${id}\\?status=success$`));
-  await expect(page.locator('.item-hero-title')).toHaveText(title!);
-  await expect(page.locator('#page-title')).toHaveText(title!);
+  await expect(detailTitle).toHaveText(title!);
+  await expect(page.getByRole('banner').getByRole('heading', { name: '影片详情', exact: true })).toBeVisible();
   expect(await page.title()).toBe('Emby-go · 控制台');
-  await expect(page.locator('[data-page=items]')).toHaveAttribute('aria-current', 'page');
+  await expect(libraryLink).toHaveAttribute('href', '#/items');
   await page.locator('#item-back').click();
   await expect(page.locator('.wall-card')).toHaveCount(300);
+  await expect(libraryLink).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.play)).toBe(id);
   await expect.poll(() => page.evaluate(y => Math.abs(scrollY - y), position.y)).toBeLessThan(3);
   expect(reads.length).toBe(initialReads);
   expect(new Set(reads).size).toBe(reads.length);
-  await page.goForward(); await expect(page.locator('.item-hero-title')).toHaveText(title!);
+  await page.goForward(); await expect(detailTitle).toHaveText(title!);
   await page.keyboard.press('Escape'); await expect(page.locator('.wall-card')).toHaveCount(300);
   await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.play)).toBe(id);
   expect(reads.length).toBe(initialReads);
-  await expect(page.locator('.panel')).toHaveCSS('opacity', '1');
+  expect(directoryReads).toBe(1);
+  await expect(main).toHaveCSS('opacity', '1');
   await page.screenshot({ path: info.outputPath('react-wall-300-250.png'), animations: 'disabled',
     mask: [page.locator('.wall-path')], maskColor: '#262b31' });
-  await info.attach('request-counts', { body: JSON.stringify({ pages: reads, returnPages: reads.length - initialReads, restoredCount: 300, focusOrdinal: 250, position }), contentType: 'application/json' });
+  await info.attach('request-counts', { body: JSON.stringify({ pages: reads, directoryReads, returnPages: reads.length - initialReads, restoredCount: 300, focusOrdinal: 250, position }), contentType: 'application/json' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual');
   expect(errors).toEqual([]);
 });
 test('old outer query, direct details and reload return stay inside the console', async ({ page, live }) => {
   await login(page, live, '/overview');
-  const list = await live.request('/api/admin/items?status=success&limit=1'); const id = list.items[0].id;
-  await page.goto(`${live.baseURL}/admin?library_id=${live.library!.Id}&search=${encodeURIComponent('深夜 & 测试')}#item/${id}`);
-  await expect(page.locator('.item-hero-title')).toBeVisible();
+  const list = await live.request('/api/admin/items?status=success&limit=1'); const movie = list.items[0];
+  const detailTitle = page.getByRole('main').getByRole('heading', { name: movie.Title, level: 1, exact: true });
+  await page.goto(`${live.baseURL}/admin?library_id=${live.library!.Id}&search=${encodeURIComponent('深夜 & 测试')}#item/${movie.id}`);
+  await expect(detailTitle).toBeVisible();
   expect(new URL(page.url()).search).toBe('');
   expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('search')).toBe('深夜 & 测试');
-  await page.reload(); await expect(page.locator('.item-hero-title')).toBeVisible();
+  await page.reload(); await expect(detailTitle).toBeVisible();
   await page.locator('#item-back').click(); await expect(page).toHaveURL(/admin#\/items\?/);
   await expect(page.locator('#item-search')).toHaveValue('深夜 & 测试');
 });
 test('discrete filters push, search replaces, and leaving cancels its debounce', async ({ page, live }) => {
   await login(page, live); await expect(page.locator('.wall-card')).toHaveCount(100);
   const start = await page.evaluate(() => history.length);
-  await page.locator('[data-status=pending]').click(); await expect(page.locator('.wall-card')).toHaveCount(3);
+  await page.getByRole('button', { name: /^筛选/ }).click();
+  await page.locator('#wall-filter-panel [data-status=pending]').click();
+  await expect(page.locator('.wall-card')).toHaveCount(3);
   expect(await page.evaluate(() => history.length)).toBe(start + 1);
   await page.goBack(); await expect(page.locator('.wall-card')).toHaveCount(100);
   const before = await page.evaluate(() => history.length);
   await page.locator('#item-search').fill('ABF-005'); await expect(page.locator('.wall-card')).toHaveCount(1);
   expect(await page.evaluate(() => history.length)).toBe(before);
-  await page.locator('#item-search').fill('draft'); await page.locator('[data-page=overview]').click();
+  await page.locator('#item-search').fill('draft');
+  await page.getByRole('complementary', { name: '主导航' }).getByRole('link', { name: '总览', exact: true }).click();
   await expect(page).toHaveURL(/#\/overview$/);
   // Observe longer than the production debounce; no stale replace may occur.
-  await expect(page.locator('#page-title')).toHaveText('总览');
+  await expect(page.getByRole('banner').getByRole('heading', { name: '总览', exact: true })).toBeVisible();
   await page.waitForTimeout(500); await expect(page).toHaveURL(/#\/overview$/);
 });
 test('late detail and late pagination cannot replace newer pages or filters', async ({ page, live }) => {

@@ -1,5 +1,5 @@
 import { Film, Grid2X2, Layers3, Shuffle, Tv } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { catalogApi } from '../../api/catalog'
 import type { LibraryDto, MovieDto } from '../../api/contracts'
@@ -20,11 +20,40 @@ import { TelevisionBrowser } from './TelevisionBrowser'
 import { WallFilters } from './WallFilters'
 import './media-wall.css'
 
+const emptyLibraries: LibraryDto[] = []
+
+type WallCardProps = Omit<ComponentProps<typeof MediaCard>, 'tags' | 'userdata'>
+
+const WallCard = memo(function WallCard({ movie, ...actions }: WallCardProps) {
+  const id = String(movie.id)
+  const tags = useReactMediaWallStore((state) => state.imageTags[id])
+  const userdata = useReactMediaWallStore((state) => state.userdata[id])
+  return <MediaCard movie={movie} tags={tags} userdata={userdata} {...actions} />
+})
+
+const WallGrid = memo(function WallGrid({ items, busy, ...actions }: Omit<WallCardProps, 'movie'> & { items: MovieDto[] }) {
+  return <div className="react-wall-grid" aria-label="影片列表">
+    {items.map((movie) => <WallCard key={movie.id} movie={movie} {...actions}
+      busy={busy?.size && (busy.has(`probe:${movie.id}`) || busy.has(`reread:${movie.id}`) || busy.has(`remove:${movie.id}`)) ? busy : undefined} />)}
+  </div>
+})
+
 function apiQuery(locationSearch: string) {
   const query = new URLSearchParams(locationSearch)
   query.delete('limit')
   query.delete('offset')
   return query
+}
+
+function isTelevisionView(library: LibraryDto | undefined, query: URLSearchParams) {
+  return (library?.Type === 'tvshows' || library?.Type === 'mixed') && query.get('view') !== 'index'
+    && !query.get('status') && !entityParams.some(([key]) => query.get(key)) && !query.get('scrape') && query.get('favorite') !== 'true'
+}
+
+function wallQuery(queryKey: string, library: LibraryDto | undefined) {
+  const params = new URLSearchParams(queryKey)
+  if (library?.Type === 'mixed' && isTelevisionView(library, params)) params.set('media_type', 'Movie')
+  return params
 }
 
 export function MediaWallPage() {
@@ -34,15 +63,16 @@ export function MediaWallPage() {
   const scope = usePageRequest()
   const query = useMemo(() => new URLSearchParams(location.search), [location.search])
   const queryKey = useMemo(() => apiQuery(location.search).toString(), [location.search])
-  const [libraries, setLibraries] = useState<LibraryDto[]>([])
   const [entityFavorite, setEntityFavorite] = useState<FavoriteItem | null>(null)
   const [pageReady, setPageReady] = useState(false)
   const [pageError, setPageError] = useState('')
   const [retryToken, setRetryToken] = useState(0)
   const [search, setSearch] = useState(query.get('search') || '')
   const [randomPlaying, setRandomPlaying] = useState(false)
-  const [busy, setBusy] = useState<Set<string>>(() => new Set())
+  const busyRef = useRef(new Set<string>())
+  const [busy, setBusy] = useState(busyRef.current)
   const requestRef = useRef<ReturnType<typeof scope.begin> | null>(null)
+  const directoryRequest = useRef<AbortController>(null)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const randomController = useRef<AbortController | null>(null)
   const moreRef = useRef<HTMLDivElement>(null)
@@ -50,18 +80,16 @@ export function MediaWallPage() {
   const locationRef = useRef(`${location.pathname}${location.search}`)
   locationRef.current = `${location.pathname}${location.search}`
 
+  const libraries = useReactMediaWallStore((state) => state.libraries) ?? emptyLibraries
+  const librariesRevision = useReactMediaWallStore((state) => state.librariesRevision)
+  const readLibraries = useReactMediaWallStore((state) => state.readLibraries)
   const items = useReactMediaWallStore((state) => state.items)
-  const imageTags = useReactMediaWallStore((state) => state.imageTags)
-  const userdata = useReactMediaWallStore((state) => state.userdata)
   const total = useReactMediaWallStore((state) => state.total)
   const loading = useReactMediaWallStore((state) => state.loading)
   const refreshing = useReactMediaWallStore((state) => state.refreshing)
   const refreshError = useReactMediaWallStore((state) => state.refreshError)
   const done = useReactMediaWallStore((state) => state.done)
   const wallError = useReactMediaWallStore((state) => state.error)
-  const wallDirty = useReactMediaWallStore((state) => state.dirty)
-  const wallLoadedAt = useReactMediaWallStore((state) => state.loadedAt)
-  const wallQueryKey = useReactMediaWallStore((state) => state.queryKey)
   const wallPrepare = useReactMediaWallStore((state) => state.prepare)
   const wallLoadMore = useReactMediaWallStore((state) => state.loadMore)
   const wallRefresh = useReactMediaWallStore((state) => state.refresh)
@@ -69,12 +97,13 @@ export function MediaWallPage() {
   const markDirty = useReactMediaWallStore((state) => state.markDirty)
 
   const user = useReactAuthStore((state) => state.user)
+  const token = useReactAuthStore((state) => state.token)
   const administrator = user?.Policy.IsAdministrator === true
   const playerMedia = useReactPlayerStore((state) => state.media)
-  const playerOpen = useReactPlayerStore((state) => state.current !== null)
   const showToast = useAppRuntimeStore((state) => state.showToast)
   const revision = useReactTasksStore((state) => state.revision)
-  const tasks = useReactTasksStore((state) => state)
+  const probe = useReactTasksStore((state) => state.probe)
+  const mutationBusy = useReactTasksStore((state) => state.mutationBusy)
   const cardSize = useReactPreferencesStore((state) => state.cardSize)
   const setCardSize = useReactPreferencesStore((state) => state.setCardSize)
 
@@ -82,8 +111,8 @@ export function MediaWallPage() {
   const library = libraries.find((item) => String(item.Id) === libraryID)
   const activeEntity = entityParams.map(([key, label]) => ({ key, label, value: query.get(key) || '' })).find((item) => item.value)
   const televisionLibrary = library?.Type === 'tvshows' || library?.Type === 'mixed'
-  const browseTelevision = televisionLibrary && query.get('view') !== 'index' && !query.get('status') && !activeEntity && !query.get('scrape') && query.get('favorite') !== 'true'
-  const showWall = !browseTelevision || library?.Type !== 'tvshows'
+  const browseTelevision = isTelevisionView(library, query)
+  const showWall = (!libraryID || Boolean(library)) && (!browseTelevision || library?.Type !== 'tvshows')
   const scopeLabel = [library?.Name, activeEntity ? `${activeEntity.label}：${activeEntity.value}` : '', statusText[query.get('status') || ''] || '']
     .filter(Boolean).join(' · ')
   const emptySubject = activeEntity ? `「${activeEntity.value}」的影片` : library ? `「${library.Name}」的影片` : '影片'
@@ -117,29 +146,33 @@ export function MediaWallPage() {
   }, [])
 
   useEffect(() => {
+    const current = new AbortController()
+    directoryRequest.current = current
+    return () => current.abort()
+  }, [token, librariesRevision])
+
+  useEffect(() => {
     const current = scope.begin()
     requestRef.current = current
     const viewTarget = history.target
-    const state = useReactMediaWallStore.getState()
-    const cached = state.loadedAt > 0 && state.queryKey === queryKey
-    const preservePosition = Boolean(viewTarget) || cached
+    const directory = directoryRequest.current
+    if (!token || !directory) return
+    const isCurrent = () => current.isCurrent() && useReactAuthStore.getState().token === token
+      && useReactMediaWallStore.getState().librariesRevision === librariesRevision
     setPageReady(false)
     setPageError('')
-    if (!preservePosition) window.scrollTo(0, 0)
+    let restoreFrame = 0
 
-    async function enter() {
+    async function enter(directorySignal: AbortSignal) {
       try {
-        const result = await catalogApi.libraries(current.signal)
-        if (!current.isCurrent()) return
-        const visibleLibraries = (result.items || []).filter((item) => item.Enabled !== false)
-        setLibraries((prev) => {
-          if (prev.length === visibleLibraries.length && prev.every((p, i) => p.Id === visibleLibraries[i]?.Id && p.Name === visibleLibraries[i]?.Name && p.Type === visibleLibraries[i]?.Type)) {
-            return prev
-          }
-          return visibleLibraries
-        })
-
-        const selected = visibleLibraries.find((item) => String(item.Id) === libraryID)
+        const state = useReactMediaWallStore.getState()
+        const knownLibrary = state.libraries?.find((item) => String(item.Id) === libraryID)
+        const canRestoreKnownLibrary = knownLibrary && knownLibrary.SourceType !== 'avdb_javdb'
+          && state.loadedAt > 0 && state.queryKey === wallQuery(queryKey, knownLibrary).toString()
+        const directoryRead = readLibraries(directorySignal)
+        const selected = !libraryID || canRestoreKnownLibrary ? knownLibrary
+          : (await directoryRead).find((item) => String(item.Id) === libraryID)
+        if (!isCurrent()) return
         if (selected?.SourceType === 'avdb_javdb') {
           const destination = new URLSearchParams({ library_id: libraryID })
           navigate(`/r18?${destination}`, { replace: true })
@@ -152,52 +185,58 @@ export function MediaWallPage() {
           return
         }
 
-        const isTv = selected?.Type === 'tvshows' || selected?.Type === 'mixed'
-        const browseTv = isTv && query.get('view') !== 'index' && !query.get('status') && !activeEntity && !query.get('scrape') && query.get('favorite') !== 'true'
-        const shouldShowWall = !browseTv || selected?.Type !== 'tvshows'
-
-        const params = new URLSearchParams(queryKey)
-        if (browseTv && selected?.Type === 'mixed') params.set('media_type', 'Movie')
+        const params = wallQuery(queryKey, selected)
+        const shouldShowWall = !isTelevisionView(selected, params) || selected?.Type !== 'tvshows'
+        const preservePosition = Boolean(viewTarget) || (state.loadedAt > 0 && state.queryKey === params.toString())
+        if (!preservePosition) window.scrollTo(0, 0)
         const restored = wallPrepare(params, preservePosition)
-        if (shouldShowWall && !restored) {
-          const wanted = Math.max(WALL_PAGE_SIZE, viewTarget?.wallCount || WALL_PAGE_SIZE)
-          while (current.isCurrent() && useReactMediaWallStore.getState().items.length < wanted
-            && !useReactMediaWallStore.getState().done && !useReactMediaWallStore.getState().error) {
-            const loaded = await wallLoadMore(current.signal)
-            if (!loaded) break
-          }
-        }
-        if (!current.isCurrent()) return
-        setPageReady(true)
-
+        if (shouldShowWall && !restored) await Promise.all([directoryRead, loadInitialPages()])
+        else if (!restored) await directoryRead
+        if (!isCurrent()) return
         if (viewTarget) {
-          requestAnimationFrame(() => {
-            const card = Array.from(document.querySelectorAll<HTMLElement>('.wall-card'))
-              .find((item) => item.dataset.play === viewTarget.focusID)
-            card?.focus({ preventScroll: true })
+          restoreFrame = requestAnimationFrame(() => {
+            if (!isCurrent()) return
+            if (/^[1-9]\d*$/u.test(viewTarget.focusID)) {
+              document.querySelector<HTMLElement>(`.wall-card[data-play="${viewTarget.focusID}"]`)?.focus({ preventScroll: true })
+            }
             window.scrollTo(0, viewTarget.scrollY)
           })
         }
-        if (restored && useReactMediaWallStore.getState().needsRefresh()) void revalidate(current)
+        if (restored) {
+          await directoryRead
+          if (!isCurrent()) return
+          if (useReactMediaWallStore.getState().needsRefresh()) void revalidate()
+        }
+        setPageReady(true)
       } catch (cause) {
-        if (current.isCurrent()) setPageError(cause instanceof Error ? cause.message : '加载失败')
+        if (isCurrent()) setPageError(cause instanceof Error ? cause.message : '加载失败')
       }
     }
 
-    async function revalidate(request: ReturnType<typeof scope.begin>) {
-      if (!request.isCurrent()) return
-      const refreshed = await wallRefresh(request.signal)
-      if (!request.isCurrent()) return
-      if (refreshed && useReactMediaWallStore.getState().dirty) { void revalidate(request); return }
+    async function loadInitialPages() {
+      const wanted = Math.max(WALL_PAGE_SIZE, viewTarget?.wallCount || WALL_PAGE_SIZE)
+      while (isCurrent()) {
+        const state = useReactMediaWallStore.getState()
+        if (state.items.length >= wanted || state.done || state.error) break
+        if (!await wallLoadMore(current.signal)) break
+      }
+    }
+
+    async function revalidate() {
+      if (!isCurrent()) return
+      const refreshed = await wallRefresh(current.signal)
+      if (!isCurrent()) return
+      if (refreshed && useReactMediaWallStore.getState().dirty) { void revalidate(); return }
       maybeLoadRef.current()
     }
 
-    void enter()
+    void enter(directory.signal)
     return () => {
+      cancelAnimationFrame(restoreFrame)
       scope.cancel()
       wallCancel()
     }
-  }, [history.target, libraryID, location.search, navigate, queryKey, revision, retryToken, scope, wallCancel, wallLoadMore, wallPrepare, wallRefresh])
+  }, [history.target, librariesRevision, libraryID, location.search, navigate, queryKey, readLibraries, revision, retryToken, scope, token, wallCancel, wallLoadMore, wallPrepare, wallRefresh])
 
   const loadMore = useCallback(async (retry = false) => {
     const request = requestRef.current
@@ -287,15 +326,16 @@ export function MediaWallPage() {
     navigate(`/items?${next}`)
   }
 
-  function openMovie(id: number) {
-    saveViewPosition({ scrollY: Math.max(0, window.scrollY), wallCount: items.length, focusID: String(id) })
+  const openMovie = useCallback((id: number) => {
+    saveViewPosition({ scrollY: Math.max(0, window.scrollY), wallCount: useReactMediaWallStore.getState().items.length, focusID: String(id) })
     document.querySelector<HTMLElement>(`.wall-card[data-play="${id}"]`)?.focus({ preventScroll: true })
     navigate(`/item/${id}${location.search}`)
-  }
+  }, [location.search, navigate])
 
-  async function quickPlay(movie: MovieDto) {
-    playerMedia(movie)
-  }
+  const quickPlay = useCallback((id: number) => {
+    const movie = useReactMediaWallStore.getState().items.find((item) => item.id === id)
+    if (movie) playerMedia(movie)
+  }, [playerMedia])
 
   async function playRandom() {
     if (randomPlaying || total === 0) return
@@ -321,12 +361,13 @@ export function MediaWallPage() {
     }
   }
 
-  async function runCardAction(kind: 'probe' | 'reread' | 'remove', id: number) {
+  const runCardAction = useCallback(async (kind: 'probe' | 'reread' | 'remove', id: number) => {
     const key = `${kind}:${id}`
-    if (busy.has(key)) return
+    if (busyRef.current.has(key)) return
     if (kind === 'remove' && !window.confirm('确定删除该影片？将删除本地文件（STRM/视频、NFO、图片等）并清理关联网盘源文件。')) return
-    const owner = `${location.pathname}${location.search}`
-    setBusy((current) => new Set(current).add(key))
+    const owner = locationRef.current
+    busyRef.current = new Set(busyRef.current).add(key)
+    setBusy(busyRef.current)
     try {
       if (kind === 'probe') showToast('正在探测…')
       if (kind === 'probe') showToast(probeSummary(await mediaApi.probe(id)))
@@ -348,9 +389,12 @@ export function MediaWallPage() {
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : '操作失败', 'error')
     } finally {
-      setBusy((current) => { const next = new Set(current); next.delete(key); return next })
+      const next = new Set(busyRef.current)
+      next.delete(key)
+      busyRef.current = next
+      setBusy(next)
     }
-  }
+  }, [markDirty, showToast, wallRefresh])
 
   const mediaType = query.get('media_type') || ''
   const activeStatus = query.get('status') || ''
@@ -366,19 +410,19 @@ export function MediaWallPage() {
             title="随机播放当前范围内的影片" onClick={() => void playRandom()}>
             <Shuffle size={14} aria-hidden="true" /><span>{randomPlaying ? '选取中…' : '随机播放'}</span>
           </button>
-          {administrator && <button className="react-primary-button" id="probe-media" type="button" disabled={tasks.mutationBusy}
-            title="探测缺少媒体信息的影片" onClick={() => void tasks.probe.run({ only_missing: true })}>
-            <Film size={14} aria-hidden="true" /><span>{tasks.probe.busy ? '探测中…' : '探测信息'}</span>
+          {administrator && <button className="react-primary-button" id="probe-media" type="button" disabled={mutationBusy}
+            title="探测缺少媒体信息的影片" onClick={() => void probe.run({ only_missing: true })}>
+            <Film size={14} aria-hidden="true" /><span>{probe.busy ? '探测中…' : '探测信息'}</span>
           </button>}
         </div>
       </div>
 
       {pageError && <div className="react-wall-error" role="alert"><p>{pageError}</p><button type="button" onClick={() => setRetryToken((token) => token + 1)}>重试</button></div>}
 
-      {administrator && tasks.probe.visible && tasks.probe.progress && <div className="react-wall-task" role="status">
-        <span>{tasks.probe.progress.running ? `探测中 · ${tasks.probe.progress.done}/${tasks.probe.progress.total} · ${tasks.probe.progress.current}`
-          : tasks.probe.progress.error || `探测完成 · 成功 ${tasks.probe.progress.success} · 失败 ${tasks.probe.progress.failed}`}</span>
-        {tasks.probe.busy && <button type="button" disabled={tasks.probe.cancelling} onClick={() => void tasks.probe.cancel()}>{tasks.probe.cancelling ? '正在中止…' : '中止'}</button>}
+      {administrator && probe.visible && probe.progress && <div className="react-wall-task" role="status">
+        <span>{probe.progress.running ? `探测中 · ${probe.progress.done}/${probe.progress.total} · ${probe.progress.current}`
+          : probe.progress.error || `探测完成 · 成功 ${probe.progress.success} · 失败 ${probe.progress.failed}`}</span>
+        {probe.busy && <button type="button" disabled={probe.cancelling} onClick={() => void probe.cancel()}>{probe.cancelling ? '正在中止…' : '中止'}</button>}
       </div>}
 
       <div className="react-wall-controls">
@@ -411,16 +455,11 @@ export function MediaWallPage() {
 
       {browseTelevision && library && <TelevisionBrowser key={library.Id} library={library.Id} search={query.get('search') || ''}
         revision={revision} series={query.get('tv_series') || ''} season={query.get('tv_season') || ''}
-        onBrowse={browseSeries} onOpen={(id) => openMovie(id)} />}
+        onBrowse={browseSeries} onOpen={openMovie} />}
       {browseTelevision && library?.Type === 'mixed' && <h3 className="react-tv-movie-label">影片</h3>}
 
-      {showWall && items.length > 0 && <div className="react-wall-grid" aria-label="影片列表">
-        {items.map((movie) => <MediaCard key={movie.id} movie={movie} tags={imageTags[String(movie.id)]} userdata={userdata[String(movie.id)]}
-          busy={busy} canManage={administrator} onOpen={openMovie} onQuickPlay={(id) => {
-            const selected = items.find((item) => item.id === id)
-            if (selected) void quickPlay(selected)
-          }} onAction={(kind, id) => void runCardAction(kind, id)} />)}
-      </div>}
+      {showWall && items.length > 0 && <WallGrid items={items} busy={busy} canManage={administrator}
+        onOpen={openMovie} onQuickPlay={quickPlay} onAction={runCardAction} />}
 
       {showWall && loading && items.length === 0 && <div className="react-wall-grid" aria-label="正在加载影片" aria-busy="true">
         {Array.from({ length: 12 }, (_, index) => <div className="react-wall-skeleton" key={index}>

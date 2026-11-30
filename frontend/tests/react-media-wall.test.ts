@@ -14,6 +14,12 @@ function batch(offset: number, count = WALL_PAGE_SIZE, total = 350) {
   }
 }
 
+function page(query: URLSearchParams, total = 350) {
+  const offset = Number(query.get('offset'))
+  const limit = Number(query.get('limit'))
+  return batch(offset, Math.max(0, Math.min(limit, total - offset)), total)
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -42,32 +48,33 @@ afterEach(() => {
 
 describe('React media wall store', () => {
   it('restores loaded pages and refreshes the same snapshot length without collapsing it', async () => {
-    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => batch(Number(query.get('offset'))))
+    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => page(query, 950))
     const wall = useReactMediaWallStore.getState()
     const signal = new AbortController().signal
     const query = new URLSearchParams('status=success&sort=title')
     expect(wall.prepare(query, false)).toBe(false)
-    for (let page = 0; page < 3; page += 1) await useReactMediaWallStore.getState().loadMore(signal)
+    for (let index = 0; index < 7; index += 1) await wall.loadMore(signal)
 
-    expect(useReactMediaWallStore.getState().items).toHaveLength(300)
+    expect(useReactMediaWallStore.getState().items).toHaveLength(700)
     expect(useReactMediaWallStore.getState().prepare(query, true)).toBe(true)
     useReactMediaWallStore.getState().markDirty()
     expect(useReactMediaWallStore.getState().needsRefresh()).toBe(true)
     expect(await useReactMediaWallStore.getState().refresh(signal)).toBe(true)
-    expect(api.mock.calls.map(([page]) => page.get('offset'))).toEqual(['0', '100', '200', '0', '100', '200'])
-    expect(useReactMediaWallStore.getState().items).toHaveLength(300)
+    expect(api.mock.calls.map(([query]) => [Number(query.get('offset')), Number(query.get('limit'))])).toEqual([
+      [0, 100], [100, 100], [200, 100], [300, 100], [400, 100], [500, 100], [600, 100], [0, 500], [500, 200],
+    ])
+    expect(useReactMediaWallStore.getState().items.map((movie) => movie.id)).toEqual(Array.from({ length: 700 }, (_, index) => index + 1))
     expect(useReactMediaWallStore.getState().dirty).toBe(false)
   })
 
   it('keeps the previous snapshot on refresh failure and retries only on explicit refresh', async () => {
-    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => batch(Number(query.get('offset'))))
+    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => page(query, 750))
     const wall = useReactMediaWallStore.getState()
     const signal = new AbortController().signal
     wall.prepare(new URLSearchParams(), false)
-    await wall.loadMore(signal)
-    await wall.loadMore(signal)
+    for (let index = 0; index < 6; index += 1) await wall.loadMore(signal)
     const previous = useReactMediaWallStore.getState().items
-    api.mockResolvedValueOnce(batch(1000)).mockRejectedValueOnce(new Error('offline'))
+    api.mockResolvedValueOnce(batch(0, 500, 750)).mockRejectedValueOnce(new Error('offline'))
 
     expect(await useReactMediaWallStore.getState().refresh(signal)).toBe(false)
     expect(useReactMediaWallStore.getState().items).toBe(previous)
@@ -103,7 +110,7 @@ describe('React media wall store', () => {
     vi.spyOn(crypto, 'getRandomValues')
       .mockReturnValueOnce(new Uint32Array([12345]) as never)
       .mockReturnValueOnce(new Uint32Array([98765]) as never)
-    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => batch(Number(query.get('offset'))))
+    const api = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => page(query))
     const wall = useReactMediaWallStore.getState()
     const query = new URLSearchParams('sort=random&tag=keep')
     const signal = new AbortController().signal
@@ -168,11 +175,58 @@ describe('React media wall store', () => {
     await apiClient.request('/Sessions/Playing/Stopped', {
       auth: 'required', method: 'POST', json: { ItemId: '1', PositionTicks: 999 },
     })
-    useReactAuthStore.setState({ token: 'other-account' })
-    pending.resolve(batch(1000))
+    pending.resolve(batch(0))
     await refresh
+    expect(useReactMediaWallStore.getState().userdata['1']?.position_ticks).toBe(999)
+
+    const late = deferred<ReturnType<typeof batch>>()
+    api.mockImplementationOnce(() => late.promise)
+    const staleRefresh = wall.refresh(signal)
+    useReactAuthStore.setState({ token: 'other-account' })
+    late.resolve(batch(1000))
+    await staleRefresh
     expect(useReactMediaWallStore.getState().items).toEqual([])
     expect(useReactMediaWallStore.getState().userdata).toEqual({})
     expect(useReactMediaWallStore.getState().loading).toBe(false)
+  })
+
+  it('coalesces live directory reads and invalidates on library and permission writes', async () => {
+    const directory = { items: [{ Id: 1, Name: 'Visible', Path: '/media' }, { Id: 2, Name: 'Disabled', Path: '/off', Enabled: false }], total: 2 }
+    const pending = deferred<typeof directory>()
+    const read = vi.spyOn(catalogApi, 'libraries').mockImplementationOnce(() => pending.promise).mockResolvedValue(directory)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    const wall = useReactMediaWallStore.getState()
+    const signal = new AbortController().signal
+    const first = wall.readLibraries(signal)
+    const second = wall.readLibraries(signal)
+    expect(read).toHaveBeenCalledTimes(1)
+    pending.resolve(directory)
+    expect(await first).toEqual([directory.items[0]])
+    expect(await second).toBe(await first)
+    expect(await wall.readLibraries(signal)).toBe(await first)
+
+    for (const path of ['/api/admin/libraries/1', '/api/admin/r18/libraries/2', '/Users/1/Policy', '/api/admin/users/1']) {
+      await apiClient.request(path, { auth: 'required', method: 'POST' })
+      expect(useReactMediaWallStore.getState().libraries).toBeNull()
+      expect(await wall.readLibraries(signal)).toEqual([directory.items[0]])
+    }
+    expect(read).toHaveBeenCalledTimes(5)
+  })
+
+  it('aborts a stale directory read on leave and ignores an old-account response', async () => {
+    const oldDirectory = deferred<{ items: never[]; total: number }>()
+    const currentDirectory = { items: [{ Id: 2, Name: 'New account', Path: '/media/new' }], total: 1 }
+    const read = vi.spyOn(catalogApi, 'libraries').mockImplementationOnce(() => oldDirectory.promise).mockResolvedValue(currentDirectory)
+    const wall = useReactMediaWallStore.getState()
+    const leftPage = new AbortController()
+    const old = wall.readLibraries(leftPage.signal)
+    leftPage.abort()
+    expect(read.mock.calls[0]?.[0]?.aborted).toBe(true)
+    useReactAuthStore.setState({ token: 'other-account' })
+    const current = await wall.readLibraries(new AbortController().signal)
+    oldDirectory.resolve({ items: [], total: 0 })
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' })
+    expect(current).toEqual(currentDirectory.items)
+    expect(useReactMediaWallStore.getState().libraries).toBe(current)
   })
 })

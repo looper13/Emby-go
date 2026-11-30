@@ -173,40 +173,25 @@ func (a *App) refreshLibraryChanges(ctx context.Context, library store.Library, 
 	}
 	sort.Strings(ordered)
 	total := scanner.Result{}
-	processed := 0
 	defer func() {
+		processed := total.Added + total.Updated + total.Skipped + total.Failed
 		a.updateScanProgress(scanner.Progress{LibraryID: library.ID, LibraryName: library.Name, Phase: scanner.PhaseProcess, Total: processed, Done: processed, Result: total})
 		a.invalidateLibraryChanges(changes)
 		if len(changes) > 0 {
 			a.finishLibraryCacheRefresh(library.ID)
 		}
 	}()
+	targets := make([]scanner.RefreshTarget, 0, len(ordered))
 	for _, directory := range ordered {
-		if err := ctx.Err(); err != nil {
-			return err
+		target := scanner.RefreshTarget{Directory: directory, ForceMetadata: forceMetadata[directory]}
+		if !directories[directory] {
+			target.Files = files[directory]
 		}
-		var result scanner.Result
-		var err error
-		if directories[directory] {
-			result, err = scanner.RefreshDirectory(ctx, a.db, library, directory, true, a.updateScanProgress, forceMetadata[directory])
-		} else if forceMetadata[directory] {
-			result, err = scanner.RefreshFiles(ctx, a.db, library, files[directory], a.updateScanProgress)
-		} else {
-			result, err = scanner.ReconcileFiles(ctx, a.db, library, files[directory], a.updateScanProgress)
-		}
-		total.Success += result.Success
-		total.Pending += result.Pending
-		total.Incompatible += result.Incompatible
-		total.Failed += result.Failed
-		total.Added += result.Added
-		total.Updated += result.Updated
-		total.Skipped += result.Skipped
-		total.Deleted += result.Deleted
-		total.AddFailureSamples(result)
-		processed += result.Added + result.Updated + result.Skipped + result.Failed
-		if err != nil {
-			return errors.Join(fmt.Errorf("刷新目录失败: %s: %w", directory, err), total.FailureError("局部刷新", library.Path))
-		}
+		targets = append(targets, target)
+	}
+	total, err := scanner.RefreshTargets(ctx, a.db, library, targets, a.updateScanProgress, false)
+	if err != nil {
+		return errors.Join(err, total.FailureError("局部刷新", library.Path))
 	}
 	slog.Info("媒体库局部刷新完成", "library_id", library.ID, "events", len(changes),
 		"added", total.Added, "updated", total.Updated, "skipped", total.Skipped, "deleted", total.Deleted, "failed", total.Failed)

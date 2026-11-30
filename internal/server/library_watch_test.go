@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +29,68 @@ func awaitLibraryWatch(t *testing.T, condition func() bool) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for automatic library refresh")
+}
+
+func TestLibraryRefreshBatchesAcrossDirectories(t *testing.T) {
+	for _, entry := range []string{"watch", "scrape"} {
+		t.Run(entry, func(t *testing.T) {
+			root := t.TempDir()
+			var changes []librarywatch.Change
+			for _, directory := range []string{"one", "two", "three"} {
+				folder := filepath.Join(root, directory)
+				if err := os.Mkdir(folder, 0755); err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(folder, "movie.nfo")
+				changes = append(changes, librarywatch.Change{Path: path})
+				writeFile(t, filepath.Join(folder, "movie.strm"), "https://media.test/movie.mp4")
+				writeFile(t, path, "<movie><title>Original</title></movie>")
+			}
+			app, server, token := newProbeTestApp(t, root)
+			library, err := app.db.Library(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const listPath = "/api/admin/items?library_id=1"
+			if response, raw := embyRaw(t, server, http.MethodGet, listPath, token, ""); response.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Original") {
+				t.Fatalf("list before refresh: %d %s", response.StatusCode, raw)
+			}
+			var ids []int64
+			for _, change := range changes {
+				id, err := app.db.MovieIDByPath(strings.TrimSuffix(change.Path, ".nfo") + ".strm")
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, id)
+				writeFile(t, change.Path, "<movie><title>Refreshed across folders</title></movie>")
+			}
+			version, _ := strconv.Atoi(app.db.Version("lib:1:version"))
+			var mu sync.Mutex
+			var logs []string
+			previous := slog.Default()
+			slog.SetDefault(slog.New(&captureHandler{mu: &mu, lines: &logs}))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			if entry == "watch" {
+				err = app.refreshLibraryChanges(context.Background(), library, changes)
+			} else {
+				err = app.refreshScrapedMovies(ids)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			batchLogs := strings.Count(strings.Join(logs, "\n"), "扫描落库批次耗时")
+			mu.Unlock()
+			updated, _ := strconv.Atoi(app.db.Version("lib:1:version"))
+			if batchLogs != 1 || updated != version+1 {
+				t.Fatalf("%s used %d write batches, library version %d -> %d", entry, batchLogs, version, updated)
+			}
+			response, raw := embyRaw(t, server, http.MethodGet, listPath, token, "")
+			if response.StatusCode != http.StatusOK || strings.Count(string(raw), "Refreshed across folders") != len(changes) {
+				t.Fatalf("list after refresh: %d %s", response.StatusCode, raw)
+			}
+		})
+	}
 }
 
 func TestLibraryRefreshDiagnosticsAcrossDirectories(t *testing.T) {

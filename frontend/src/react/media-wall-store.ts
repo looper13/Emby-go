@@ -1,12 +1,16 @@
 import { create } from 'zustand'
 import { catalogApi } from '../api/catalog'
 import { apiClient, type ApiWriteEvent } from '../api/client'
-import { isRecord, type MovieDto, type WallDto, type WallUserData } from '../api/contracts'
+import { isRecord, type LibraryDto, type MovieDto, type WallDto, type WallUserData } from '../api/contracts'
 import { useReactAuthStore } from './auth-store'
 
 export const WALL_PAGE_SIZE = 100
+const WALL_REFRESH_PAGE_SIZE = 500
+const LIBRARIES_TTL_MS = 60_000
 
 interface MediaWallState {
+  libraries: LibraryDto[] | null
+  librariesRevision: number
   items: MovieDto[]
   imageTags: WallDto['image_tags']
   userdata: NonNullable<WallDto['userdata']>
@@ -21,6 +25,8 @@ interface MediaWallState {
   queryKey: string
   cancel: () => void
   clear: () => void
+  invalidateLibraries: () => void
+  readLibraries: (signal: AbortSignal) => Promise<LibraryDto[]>
   markDirty: () => void
   prepare: (query: URLSearchParams, restore: boolean) => boolean
   needsRefresh: () => boolean
@@ -42,14 +48,18 @@ function emptyUserData(): WallUserData {
 }
 
 export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
-  function pageQuery(offset: number): URLSearchParams {
+  let librariesToken: string | null = null
+  let librariesLoadedAt = 0
+  let librariesRead: { token: string | null; signal: AbortSignal; promise: Promise<LibraryDto[]> } | undefined
+
+  function pageQuery(offset: number, limit: number): URLSearchParams {
     const query = new URLSearchParams(get().queryKey)
     const sort = query.get('sort') || 'datecreated'
     query.set('sort', sort)
     if (sort === 'random') query.set('seed', String(randomSeed))
     else query.delete('seed')
     if (!query.has('order')) query.set('order', sort === 'title' ? 'asc' : 'desc')
-    query.set('limit', String(WALL_PAGE_SIZE))
+    query.set('limit', String(limit))
     query.set('offset', String(offset))
     return query
   }
@@ -80,7 +90,8 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
       let nextTotal = get().total
       let nextDone = false
       do {
-        const data = await catalogApi.items(pageQuery(nextItems.length), current.signal)
+        const limit = replace ? Math.min(WALL_REFRESH_PAGE_SIZE, count - nextItems.length) : WALL_PAGE_SIZE
+        const data = await catalogApi.items(pageQuery(nextItems.length, limit), current.signal)
         if (!valid()) return false
         nextItems = [...nextItems, ...data.items]
         nextTags = { ...nextTags, ...data.image_tags }
@@ -89,9 +100,11 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
         nextDone = data.items.length === 0 || nextItems.length >= data.total
       } while (replace && nextItems.length < count && !nextDone)
 
-      for (const item of nextItems) {
-        const id = String(item.id)
-        if (patches[id]) nextUserdata[id] = { ...(nextUserdata[id] ?? emptyUserData()), ...patches[id] }
+      if (Object.keys(patches).length) {
+        for (const item of nextItems) {
+          const id = String(item.id)
+          if (patches[id]) nextUserdata[id] = { ...(nextUserdata[id] ?? emptyUserData()), ...patches[id] }
+        }
       }
       set({
         items: nextItems,
@@ -120,6 +133,8 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
   }
 
   return {
+    libraries: null,
+    librariesRevision: 0,
     items: [],
     imageTags: {},
     userdata: {},
@@ -148,6 +163,43 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
       })
       randomSeed = 0
     },
+    invalidateLibraries() {
+      librariesRead = undefined
+      librariesToken = null
+      librariesLoadedAt = 0
+      get().clear()
+      set((state) => ({ libraries: null, librariesRevision: state.librariesRevision + 1 }))
+    },
+    async readLibraries(signal) {
+      signal.throwIfAborted()
+      const token = useReactAuthStore.getState().token
+      const previous = get().libraries
+      if (token && librariesToken === token && previous && Date.now() - librariesLoadedAt < LIBRARIES_TTL_MS) return previous
+      if (librariesRead?.token === token && !librariesRead.signal.aborted) return librariesRead.promise
+
+      const promise = catalogApi.libraries(signal).then((result) => {
+        signal.throwIfAborted()
+        if (librariesRead?.promise !== promise || useReactAuthStore.getState().token !== token) {
+          throw new DOMException('库目录请求已取消', 'AbortError')
+        }
+        const visible = (result.items ?? []).filter((library) => library.Enabled !== false)
+        const scopeChanged = previous && (previous.length !== visible.length || previous.some((library, index) => {
+          const next = visible[index]
+          return library.Id !== next?.Id || library.Type !== next.Type || library.SourceType !== next.SourceType
+        }))
+        librariesToken = token
+        librariesLoadedAt = Date.now()
+        if (scopeChanged) {
+          get().clear()
+          set((state) => ({ libraries: visible, librariesRevision: state.librariesRevision + 1 }))
+        } else set({ libraries: visible })
+        return visible
+      }).finally(() => {
+        if (librariesRead?.promise === promise) librariesRead = undefined
+      })
+      librariesRead = { token, signal, promise }
+      return promise
+    },
     markDirty() { set({ dirty: true }) },
     prepare(query, restore) {
       get().cancel()
@@ -169,6 +221,10 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
     loadMore(signal, retry = false) { return fetchItems(signal, false, retry) },
     refresh(signal) { return fetchItems(signal, true) },
     recordWrite({ path, method, json }) {
+      if (/^\/api\/admin\/(?:r18\/)?libraries(?:\/|$)|^\/api\/admin\/users(?:\/|$)|^\/Users\/[^/]+\/Policy$/u.test(path)) {
+        get().invalidateLibraries()
+        return
+      }
       const mutation = /^\/Users\/[^/]+\/(FavoriteItems|PlayedItems)\/([^/?]+)$/u.exec(path)
       let id: string | undefined
       let patch: Partial<WallUserData> | undefined
@@ -208,7 +264,7 @@ export function activateMediaWallRuntime(): () => void {
   if (runtimeRefs === 1) {
     detachWriteListener = apiClient.onWriteSuccess((event) => useReactMediaWallStore.getState().recordWrite(event))
     detachAuthListener = useReactAuthStore.subscribe((state, previous) => {
-      if (state.token !== previous.token) useReactMediaWallStore.getState().clear()
+      if (state.token !== previous.token) useReactMediaWallStore.getState().invalidateLibraries()
     })
   }
 
@@ -222,6 +278,6 @@ export function activateMediaWallRuntime(): () => void {
     detachWriteListener = undefined
     detachAuthListener?.()
     detachAuthListener = undefined
-    useReactMediaWallStore.getState().clear()
+    useReactMediaWallStore.getState().invalidateLibraries()
   }
 }

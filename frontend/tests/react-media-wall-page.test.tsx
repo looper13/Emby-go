@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { HashRouter, MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { catalogApi } from '../src/api/catalog'
-import type { MovieDto } from '../src/api/contracts'
+import type { LibrariesDto, MovieDto } from '../src/api/contracts'
+import * as media from '../src/lib/media'
 import { AppProviders } from '../src/react/AppProviders'
 import { useReactAuthStore } from '../src/react/auth-store'
 import { MediaWallPage } from '../src/react/media/MediaWallPage'
@@ -54,7 +55,7 @@ const movie = detailFixture.movie as MovieDto
 const initialScrollYDescriptor = Object.getOwnPropertyDescriptor(window, 'scrollY')
 
 function reset() {
-  useReactMediaWallStore.getState().clear()
+  useReactMediaWallStore.getState().invalidateLibraries()
   useReactAuthStore.setState({ token: null, user: null, initialized: null, phase: 'anonymous', error: '', submitting: false, expiration: 0 })
 }
 
@@ -69,10 +70,14 @@ describe('React media wall page', () => {
   it('loads the library and carries filter pushes plus debounced search replacement into the URL', async () => {
     const user = userEvent.setup()
     useReactAuthStore.setState({ token: 'test-token', user: authFixture.User, phase: 'authenticated' })
-    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [{ Id: 1, Name: '影视库', Path: '/media', Type: 'mixed' }], total: 1 })
+    let finishDirectory!: (value: LibrariesDto) => void
+    const libraries = vi.spyOn(catalogApi, 'libraries').mockReturnValue(new Promise((resolve) => { finishDirectory = resolve }))
     const items = vi.spyOn(catalogApi, 'items').mockResolvedValue({ items: [movie], total: 1, image_tags: {} })
     render(<Harness initialEntry="/items?status=success" />)
 
+    await waitFor(() => expect(items).toHaveBeenCalledTimes(1))
+    expect(libraries).toHaveBeenCalledTimes(1)
+    await act(() => finishDirectory({ items: [{ Id: 1, Name: '影视库', Path: '/media', Type: 'mixed' }], total: 1 }))
     expect(await screen.findByRole('region', { name: '影视库' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /电影/ })).toHaveAttribute('aria-selected', 'false')
     await user.click(screen.getByRole('tab', { name: /电影/ }))
@@ -82,6 +87,7 @@ describe('React media wall page', () => {
     await waitFor(() => expect(screen.getByTestId('wall-location')).toHaveTextContent('/items?status=success&media_type=Movie&search=ABF-005|REPLACE'), { timeout: 2000 })
     await waitFor(() => expect(items.mock.calls.at(-1)?.[0].get('search')).toBe('ABF-005'))
     expect(items.mock.calls.at(-1)?.[0].get('media_type')).toBe('Movie')
+    expect(libraries).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: '清除入库：已入库' })).toBeInTheDocument()
   })
 
@@ -112,13 +118,28 @@ describe('React media wall page', () => {
     expect(await screen.findByRole('button', { name: new RegExp(`查看 ${movie.Title} 详情`) })).toBeInTheDocument()
   })
 
+  it('only rerenders the card whose user data changed', async () => {
+    useReactAuthStore.setState({ token: 'test-token', user: authFixture.User, phase: 'authenticated' })
+    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(catalogApi, 'items').mockResolvedValue({ items: [movie, { ...movie, id: movie.id + 1 }], total: 2, image_tags: {} })
+    const cardRender = vi.spyOn(media, 'numberUnlessInTitle')
+    render(<Harness initialEntry="/items" />)
+    await waitFor(() => expect(document.querySelectorAll('.wall-card')).toHaveLength(2))
+    cardRender.mockClear()
+
+    act(() => useReactMediaWallStore.getState().recordWrite({ path: `/Users/1/FavoriteItems/${movie.id}`, method: 'POST', json: undefined }))
+
+    expect(document.querySelectorAll('.wall-badge.fav')).toHaveLength(1)
+    expect(cardRender).toHaveBeenCalledTimes(1)
+  })
+
   it('returns from detail with 300 loaded cards, the original focus and scroll, without refetching pages', async () => {
     const user = userEvent.setup()
     useReactAuthStore.setState({ token: 'test-token', user: authFixture.User, phase: 'authenticated' })
-    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
+    const libraries = vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
     const items = vi.spyOn(catalogApi, 'items').mockImplementation(async (query) => {
       const offset = Number(query.get('offset'))
-      const count = offset === 300 ? 50 : 100
+      const count = Math.min(Number(query.get('limit')), 350 - offset)
       return { items: Array.from({ length: count }, (_, index) => ({ ...movie, id: offset + index + 1 })), total: 350, image_tags: {} }
     })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
@@ -151,6 +172,24 @@ describe('React media wall page', () => {
     }, { timeout: 5000 })
     await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 1800), { timeout: 5000 })
     expect(items).toHaveBeenCalledTimes(3)
+    expect(libraries).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('wall-location')).toHaveTextContent('/items?status=success|POP')
+
+    const afterExpiry = Date.now() + 61_000
+    vi.spyOn(Date, 'now').mockReturnValue(afterExpiry)
+    let finishDirectory!: (value: LibrariesDto) => void
+    libraries.mockReturnValueOnce(new Promise((resolve) => { finishDirectory = resolve }))
+    await user.click(document.querySelector<HTMLElement>('.wall-card[data-play="250"]')!)
+    await user.click(await screen.findByRole('button', { name: '返回媒体墙' }))
+
+    await waitFor(() => expect(libraries).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('.wall-card[data-play="250"]')))
+    expect(document.querySelectorAll('.wall-card')).toHaveLength(300)
+    expect(items).toHaveBeenCalledTimes(3)
+
+    await act(() => finishDirectory({ items: [], total: 0 }))
+    await waitFor(() => expect(items).toHaveBeenCalledTimes(4))
+    expect(items.mock.lastCall?.[0].get('offset')).toBe('0')
+    expect(items.mock.lastCall?.[0].get('limit')).toBe('300')
   }, 15000)
 })

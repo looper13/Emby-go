@@ -125,23 +125,31 @@ func scanWithProgress(ctx context.Context, s *store.Store, lib store.Library, fu
 }
 
 func RefreshDirectory(ctx context.Context, s *store.Store, lib store.Library, directory string, recursive bool, onProgress func(Progress), forceMetadata ...bool) (Result, error) {
+	directory, err := normalizeRefreshDirectory(lib, directory)
+	if err != nil {
+		return Result{}, err
+	}
+	return scanDirectory(ctx, s, lib, directory, recursive, len(forceMetadata) > 0 && forceMetadata[0], nil, onProgress)
+}
+
+func normalizeRefreshDirectory(lib store.Library, directory string) (string, error) {
 	libraryRoot := lib.RootForPath(directory)
 	if libraryRoot == "" {
-		return Result{}, fmt.Errorf("刷新目录不在媒体库内: %s", directory)
+		return "", fmt.Errorf("刷新目录不在媒体库内: %s", directory)
 	}
 	root, err := filepath.Abs(libraryRoot)
 	if err != nil {
-		return Result{}, err
+		return "", err
 	}
 	absolute, err := filepath.Abs(directory)
 	if err != nil {
-		return Result{}, err
+		return "", err
 	}
 	relative, err := filepath.Rel(root, absolute)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return Result{}, fmt.Errorf("刷新目录不在媒体库内: %s", directory)
+		return "", fmt.Errorf("刷新目录不在媒体库内: %s", directory)
 	}
-	return scanDirectory(ctx, s, lib, filepath.Join(libraryRoot, relative), recursive, len(forceMetadata) > 0 && forceMetadata[0], nil, onProgress)
+	return filepath.Join(libraryRoot, relative), nil
 }
 
 // RefreshFiles explicitly rereads metadata, including NFO events preserving mtime.
@@ -158,67 +166,99 @@ func refreshFiles(ctx context.Context, s *store.Store, lib store.Library, files 
 	if len(files) == 0 {
 		return Result{}, nil
 	}
+	directory, normalized, err := normalizeRefreshFiles(lib, files)
+	if err != nil {
+		return Result{}, err
+	}
+	return scanDirectory(ctx, s, lib, directory, false, full, normalized, onProgress)
+}
+
+func normalizeRefreshFiles(lib store.Library, files []string) (string, []string, error) {
 	normalized := make([]string, 0, len(files))
 	directory := ""
 	for _, file := range files {
 		libraryRoot := lib.RootForPath(file)
 		if libraryRoot == "" {
-			return Result{}, fmt.Errorf("刷新文件不在媒体库内: %s", file)
+			return "", nil, fmt.Errorf("刷新文件不在媒体库内: %s", file)
 		}
 		root, err := filepath.Abs(libraryRoot)
 		if err != nil {
-			return Result{}, err
+			return "", nil, err
 		}
 		absolute, err := filepath.Abs(file)
 		if err != nil {
-			return Result{}, err
+			return "", nil, err
 		}
 		relative, err := filepath.Rel(root, absolute)
 		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return Result{}, fmt.Errorf("刷新文件不在媒体库内: %s", file)
+			return "", nil, fmt.Errorf("刷新文件不在媒体库内: %s", file)
 		}
 		path := filepath.Join(libraryRoot, relative)
 		if directory != "" && directory != filepath.Dir(path) {
-			return Result{}, errors.New("局部刷新文件必须位于同一目录")
+			return "", nil, errors.New("局部刷新文件必须位于同一目录")
 		}
 		directory = filepath.Dir(path)
 		normalized = append(normalized, path)
 	}
-	return scanDirectory(ctx, s, lib, directory, false, full, normalized, onProgress)
+	return directory, normalized, nil
 }
 
 func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, directory string, recursive, full bool, files []string, onProgress func(Progress)) (result Result, scanErr error) {
 	if !lib.IsDirectory() {
 		return result, store.ErrLibraryCapability
 	}
-	perf := newScanPerformance(lib, directory, recursive, full)
-	defer func() { perf.finish(result, scanErr) }()
+	batch := newScanBatch(s, newScanPerformance(lib, directory, recursive, full))
+	defer func() { scanErr = batch.publish(lib.ID, scanErr) }()
+	var lastProgress Progress
+	var report func(Progress)
+	if onProgress != nil {
+		report = func(progress Progress) {
+			lastProgress = progress
+			onProgress(progress)
+		}
+	}
+	scanErr = batch.scanDirectory(ctx, lib, directory, recursive, full, files, report)
+	scanErr = errors.Join(scanErr, batch.flush())
+	if scanErr == nil {
+		scanErr = ctx.Err()
+	}
+	if scanErr == nil && report != nil && lastProgress.Phase == PhaseProcess {
+		lastProgress.Result, lastProgress.Current = batch.result, ""
+		onProgress(lastProgress)
+	}
+	return batch.result, scanErr
+}
+
+func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, directory string, recursive, full bool, files []string, onProgress func(Progress)) error {
+	s, perf, result := batch.store, batch.perf, &batch.result
+	failedBefore := result.Failed
+	previousWalk, previousCandidates := perf.walk, perf.candidates
 	walkStarted := time.Now()
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return err
 	}
 	libraryRoot := lib.RootForPath(directory)
 	if libraryRoot == "" {
-		return result, fmt.Errorf("扫描目录不在媒体库内: %s", directory)
+		return fmt.Errorf("扫描目录不在媒体库内: %s", directory)
 	}
 	rootInfo, err := os.Stat(libraryRoot)
-	perf.walk = time.Since(walkStarted)
+	perf.walk = previousWalk + time.Since(walkStarted)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if !rootInfo.IsDir() {
-		return result, fmt.Errorf("媒体库路径不是目录: %s", libraryRoot)
+		return fmt.Errorf("媒体库路径不是目录: %s", libraryRoot)
 	}
 	groups := make(map[string][]candidate)
 	keys := affectedGroups(files)
 	if len(files) > 0 && len(keys) == 0 {
-		return result, nil
+		return nil
 	}
 	targeted := len(files) > 0
 	lastWalkReport := time.Now()
 	reportWalk := func(current string) {
 		if onProgress != nil {
-			onProgress(Progress{LibraryID: lib.ID, LibraryName: lib.Name, Phase: PhaseWalk, Total: len(groups), Current: current, Result: result})
+			onProgress(Progress{LibraryID: lib.ID, LibraryName: lib.Name, Phase: PhaseWalk, Total: len(groups), Current: current, Result: *result})
 		}
 	}
 	// 遍历一开始先报一次：管理端立刻切到「正在遍历目录」，不用等第一个 500ms 周期。
@@ -229,9 +269,9 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 		}
 		if time.Since(lastWalkReport) >= walkProgressInterval {
 			lastWalkReport = time.Now()
-			perf.walk = time.Since(walkStarted)
-			perf.candidates = len(groups)
-			perf.report(PhaseWalk, result)
+			perf.walk = previousWalk + time.Since(walkStarted)
+			perf.candidates = previousCandidates + len(groups)
+			perf.report(PhaseWalk, *result)
 			reportWalk(path)
 		}
 		if walkErr != nil {
@@ -262,10 +302,10 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 		groups[candidate.groupKey] = append(groups[candidate.groupKey], candidate)
 		return nil
 	})
-	perf.walk = time.Since(walkStarted)
-	perf.candidates = len(groups)
+	perf.walk = previousWalk + time.Since(walkStarted)
+	perf.candidates = previousCandidates + len(groups)
 	if err != nil {
-		return result, err
+		return err
 	}
 	var fingerprints map[string]store.ScannedSource
 	perf.phase("index")
@@ -279,9 +319,9 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 	} else {
 		fingerprints, err = s.DirectoryScanSources(lib.ID, filepath.Clean(directory), recursive)
 	}
-	perf.index = time.Since(stageStarted)
+	perf.index += time.Since(stageStarted)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if targeted {
 		for path := range fingerprints {
@@ -290,51 +330,22 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 			}
 		}
 	}
-	defer func() {
-		if result.Added+result.Updated+result.Deleted > 0 || scanErr != nil {
-			started := time.Now()
-			scanErr = errors.Join(scanErr, s.BumpVersion(lib.ID))
-			if result.Added+result.Updated+result.Deleted > 0 {
-				s.OptimizeSearchIndexes()
-			}
-			perf.version += time.Since(started)
-		}
-	}()
+	batch.reachedIndex = true
 
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return err
 	}
 
 	total := len(groups)
 	perf.phase(PhaseProcess)
 	report := func(done int, current string) {
 		if onProgress != nil {
-			onProgress(Progress{LibraryID: lib.ID, LibraryName: lib.Name, Phase: PhaseProcess, Total: total, Done: done, Current: current, Result: result})
+			onProgress(Progress{LibraryID: lib.ID, LibraryName: lib.Name, Phase: PhaseProcess, Total: total, Done: done, Current: current, Result: *result})
 		}
 	}
 	report(0, "")
 
 	paths := make(map[string]struct{})
-	const batchSize = 100
-	batch := make([]store.ScannedMovie, 0, batchSize)
-	batchResult := Result{}
-	lastFlush := time.Now()
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		stats, err := s.SaveScannedMoviesWithStats(batch)
-		perf.addWrite(stats, len(batch), err)
-		if err != nil {
-			return err
-		}
-		result.add(batchResult)
-		clear(batch)
-		batch = batch[:0]
-		batchResult = Result{}
-		lastFlush = time.Now()
-		return nil
-	}
 	type scanTask struct {
 		index       int
 		groupKey    string
@@ -422,15 +433,11 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 		perf.preparation.addNFO(res.prepStats.nfo)
 		perf.preparation.metadata += res.prepStats.metadata
 		perf.processed++
-		perf.report(PhaseProcess, result)
+		perf.report(PhaseProcess, *result)
 
 		if res.hasEntry {
-			batch = append(batch, res.entry)
-			batchResult.add(res.outcome)
-			if len(batch) >= batchSize || time.Since(lastFlush) >= 500*time.Millisecond {
-				if err := flush(); err != nil {
-					return err
-				}
+			if err := batch.add(res.entry, res.outcome); err != nil {
+				return err
 			}
 		} else {
 			result.add(res.outcome)
@@ -446,11 +453,10 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 	if len(tasks) <= 1 {
 		for _, task := range tasks {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				flushErr := flush()
-				return result, errors.Join(ctxErr, flushErr)
+				return ctxErr
 			}
 			if err := handleResult(processTask(task)); err != nil {
-				return result, err
+				return err
 			}
 		}
 	} else {
@@ -518,15 +524,14 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 			pending[res.task.index] = res
 			for {
 				if ctxErr := ctx.Err(); ctxErr != nil {
-					flushErr := flush()
-					return result, errors.Join(ctxErr, flushErr)
+					return ctxErr
 				}
 				res, ready := pending[next]
 				if !ready {
 					break
 				}
 				if err := handleResult(res); err != nil {
-					return result, err
+					return err
 				}
 				delete(pending, next)
 				next++
@@ -534,32 +539,44 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 			}
 		}
 	}
-	if err := flush(); err != nil {
-		return result, err
+	if !targeted {
+		if err := batch.flush(); err != nil {
+			return err
+		}
 	}
 	// 遍历已经完整，但取消信号可能刚好落在删除阶段之前；此时按索引缺失删除
 	// 仍然是安全的，只是没必要在停机/取消路径上继续写库，故直接返回。
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return err
 	}
 
-	if result.Failed == 0 {
+	if result.Failed == failedBefore {
 		perf.phase("cleanup")
-		started := time.Now()
 		var missing []string
 		for path := range fingerprints {
 			if _, exists := paths[path]; !exists {
 				missing = append(missing, path)
 			}
 		}
-		result.Deleted, err = s.DeleteScannedSources(lib.ID, missing)
-		perf.cleanup += time.Since(started)
-		if err != nil {
-			return result, err
+		if len(missing) > 0 {
+			// Commit replacement sources before dropping their old entries (for
+			// example after a CD1 change). Keep deletion scoped to this directory.
+			if err := batch.flush(); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			started := time.Now()
+			deleted, err := s.DeleteScannedSources(lib.ID, missing)
+			perf.cleanup += time.Since(started)
+			if err != nil {
+				return err
+			}
+			result.Deleted += deleted
 		}
 	}
-	report(done, "")
-	return result, nil
+	return nil
 }
 
 // RescanOne 只重扫一个 .strm，用于单条刮削/编辑后立即刷新索引。
