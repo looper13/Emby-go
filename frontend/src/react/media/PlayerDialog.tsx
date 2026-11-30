@@ -30,7 +30,8 @@ export function PlayerDialog({ options, onClose }: Props) {
   const token = useReactAuthStore((state) => state.token)
   const showToast = useAppRuntimeStore((state) => state.showToast)
   const shell = useRef<HTMLDivElement>(null)
-  const stage = useRef<HTMLDivElement>(null)
+  // React never renders children into this node, so the vendor player may own it exclusively.
+  const host = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const mountedToken = useRef(token)
   const onCloseRef = useRef(onClose)
@@ -64,6 +65,16 @@ export function PlayerDialog({ options, onClose }: Props) {
     let began = false
     let resumed = false
     const baseOptions = { ...options }
+
+    // Captured once: effect cleanup must never re-query a node React may already have moved or dropped,
+    // and ArtPlayer owns everything inside it (it writes container.innerHTML and empties it on destroy).
+    const container = host.current
+
+    function clearHost() {
+      if (!container) return
+      container.replaceChildren()
+      container.removeAttribute('data-track-host')
+    }
 
     function clearSubtitle() {
       subtitleElement?.remove()
@@ -159,13 +170,15 @@ export function PlayerDialog({ options, onClose }: Props) {
     async function mountPlayback(nextOptions: PlayerOptions, state?: ReturnType<typeof playbackState>) {
       const serial = ++generation
       const factory = await loadPlayerFactory(nextOptions.type)
-      if (!active || serial !== generation || !stage.current) return
+      // The host is React's (empty) node; only the vendor player writes inside it.
+      if (!active || serial !== generation || !container) return
       subtitleRequest?.abort()
       clearSubtitle()
       setTrackHost(undefined)
       session?.destroy()
+      clearHost()
       engine = undefined
-      session = managePlayer(stage.current, {
+      session = managePlayer(container, {
         ...nextOptions,
         onTracks(next) {
           if (!active || serial !== generation) return
@@ -183,8 +196,9 @@ export function PlayerDialog({ options, onClose }: Props) {
           } else if (disableNativeSubtitles && next.subtitleId() !== '-1') next.selectSubtitle('-1')
         },
       }, factory, (message) => showToast(message, 'error'))
-      const host = stage.current.querySelector<HTMLElement>('.art-video-player') ?? stage.current
-      setTrackHost(host)
+      const hostElement = container.querySelector<HTMLElement>('.art-video-player') ?? container
+      if (hostElement !== container) container.dataset.trackHost = ''
+      setTrackHost(hostElement)
       let loaded = false
       session.player.on('video:loadedmetadata', () => {
         if (!active || serial !== generation || loaded || !session?.player.video) return
@@ -325,6 +339,9 @@ export function PlayerDialog({ options, onClose }: Props) {
       if (progressTimer) clearInterval(progressTimer)
       reportProgress(true)
       session?.destroy()
+      // Hand the host back empty; React reconciles no nodes of its own there, only data attributes.
+      clearHost()
+      setTrackHost(undefined)
       window.removeEventListener('keydown', keyboard, true)
       document.body.classList.remove('player-open')
     }
@@ -348,7 +365,9 @@ export function PlayerDialog({ options, onClose }: Props) {
           </button>
         </div>
         <div className="react-player-body">
-          <div id="player-stage" ref={stage} className="react-player-stage">
+          <div id="player-stage" className="react-player-stage">
+            {/* Only this empty element ref is shared with ArtPlayer; the vendor DOM lives inside it. */}
+            <div ref={host} className="react-player-host" />
             {!trackHost && <div className="react-player-loading" role="status"><LoaderCircle size={19} aria-hidden="true" />
               <span>{changingAudio ? '正在准备所选音轨…' : '正在加载播放器…'}</span></div>}
           </div>

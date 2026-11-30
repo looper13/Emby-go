@@ -84,7 +84,10 @@
   overflow: hidden;
   background: #000;
 }
-.react-player-stage > div:not(.react-player-loading) { width: 100%; height: 100%; }
+/* 舞台内只放一个 React 不渲染子节点的宿主层：ArtPlayer 的 DOM 全部挂在 .react-player-host 里，
+   关闭时由组件清空该宿主，React 不参与其子节点的增删（StrictMode 双次挂载安全）。 */
+.react-player-stage > .react-player-host { position: absolute; inset: 0; width: 100%; height: 100%; }
+.react-player-stage > div:not(.react-player-loading):not(.react-player-host) { width: 100%; height: 100%; }
 .react-player-stage video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 
 /* 底部控制渐隐条：叠在舞台底部，控制条/工具条坐在上面 */
