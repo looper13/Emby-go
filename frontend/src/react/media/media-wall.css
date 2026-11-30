@@ -90,7 +90,8 @@
 .react-wall-card:hover .react-wall-poster { box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, .37)), 0 0 0 1px var(--line-overlay, rgba(255, 255, 255, .14)); }
 .react-wall-card:focus-visible .react-wall-poster { box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, .37)), 0 0 0 1px var(--accent-dim, #52b54b); }
 
-.wall-art { position: absolute; inset: 0; overflow: hidden; }
+/* 海报图层必须在遮罩/角标之下：否则它会盖住播放钮，导致鼠标点到图层而不是按钮。 */
+.wall-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
 .react-wall-poster > .wall-art > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 /* hover 遮罩：纯淡入，不位移、不缩放 */
@@ -146,9 +147,14 @@
   transition: opacity var(--dur, .2s) var(--ease, ease), transform var(--dur, .2s) var(--ease, ease), background-color var(--dur-fast, .14s) ease;
 }
 .wall-play svg { width: 26px; height: 26px; margin-left: 2px; color: #fff; }
+/* 指针悬停在卡片上即视为可用（键盘用 focus-within / focus-visible）。
+   :has(.wall-play:hover) 让播放钮自身 hover 时保持可见——否则光标一移进按钮，
+   :hover 可能瞬间不再命中卡片层，按钮会「闪掉」，自动化点击因此判定元素不稳定。 */
 .react-wall-card:hover .wall-play,
 .react-wall-card:focus-within .wall-play,
-.react-wall-card:focus-visible .wall-play { opacity: 1; pointer-events: auto; }
+.react-wall-card:focus-visible .wall-play,
+.react-wall-card:has(.wall-play:hover) .wall-play,
+.wall-play:hover { opacity: 1; pointer-events: auto; }
 .wall-play:hover { transform: translate(-50%, -50%) scale(1.4); background: rgba(0, 0, 0, .8); }
 .wall-play:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 3px; }
 

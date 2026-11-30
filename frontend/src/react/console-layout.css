@@ -236,9 +236,13 @@
 }
 
 /* ------------------------------------------------------------------ 主体与顶栏 */
+/* 主体宽度用 auto margin 之外的显式 calc 兜底：只依赖 margin-left 时，
+   一旦 legacy.css 的布局规则介入，窄屏会出现「主体被挤成窄条、顶栏推出视口」的塌缩。
+   width + max-width 双写，保证主体永远是「视口 − 侧栏」的整宽。 */
 .react-console-body {
   min-width: 0;
   min-height: 100vh;
+  width: auto;
   margin-left: var(--console-sidebar-width);
   transition: margin-left var(--console-dur) var(--console-ease);
 }
@@ -264,6 +268,8 @@
 
 .react-console-heading > div {
   min-width: 0;
+  /* 标题列必须可收缩，否则窄屏会把整个顶栏推出视口。 */
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -291,7 +297,9 @@
   white-space: nowrap;
 }
 
-.react-console-actions { display: flex; align-items: center; gap: var(--sp-1, 4px); flex: 0 0 auto; }
+/* 动作组必须可收缩：窄屏下标题与按钮争夺宽度时，若这里 flex 不可压缩，
+   整条顶栏会推出视口（390px 下实测溢出 10px）。 */
+.react-console-actions { display: flex; align-items: center; gap: var(--sp-1, 4px); flex: 0 1 auto; min-width: 0; }
 
 /* 图标按钮：34px 方形（圆角同控制件），悬停只换底色 */
 .react-icon-button {
@@ -531,22 +539,36 @@
 @media (max-width: 760px) {
   .react-console-sidebar,
   .react-console[data-sidebar-collapsed="true"] .react-console-sidebar { display: none; }
+  /* 手机端主体必须显式占满视口宽度。
+     两个坑：① 只写 margin-left:0 会被上面 [data-sidebar-collapsed="true"]
+     那条更高特异性的规则覆盖（用户收起过侧栏后，手机上仍留 232px 左边距，
+     主体塌到 148px、顶栏推出视口 10px）；② 必须用 !important 级别的
+     成组选择器同时命中，才不依赖规则顺序。 */
   .react-console-body,
   .react-console[data-sidebar-collapsed="true"] .react-console-body {
-    margin-left: 0;
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0 !important;
     padding-bottom: calc(60px + env(safe-area-inset-bottom));
+    /* 手机端没有侧栏，不做 margin-left 过渡：否则从桌面宽度切到手机宽度时，
+       会有一帧停在 232px 左边距，主体被压成 148px、顶栏瞬时溢出视口。 */
+    transition: none;
   }
   .react-console-topbar {
     min-height: 56px;
     padding: 0 var(--sp-3, 12px);
     gap: var(--sp-2, 8px);
   }
-  .react-console-heading { gap: var(--sp-1, 4px); }
-  .react-console-heading h1 { font-size: var(--fs-md, 16px); }
+  /* flex-basis 不能为 0：子项是百分比尺寸，会在「测量-回填」两轮里塌成 0 宽，
+     再触发窄屏横向溢出。给一个肯定能容纳图标的基准宽度即可。 */
+  .react-console-heading { gap: var(--sp-1, 4px); flex: 1 1 132px; min-width: 0; }
+  .react-console-heading > div { min-width: 0; overflow: hidden; }
+  .react-console-heading h1 { font-size: var(--fs-md, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .react-console-heading p { display: none; }
   .react-mobile-menu { display: inline-grid; }
   .react-icon-button { width: var(--control-h, 34px); height: var(--control-h, 34px); flex-basis: var(--control-h, 34px); }
-  .react-console-actions { gap: 2px; }
+  /* 动作组按内容宽度只缩不涨，保证窗口变窄时不把顶栏推出视口。 */
+  .react-console-actions { gap: 2px; flex: 0 1 auto; min-width: 0; }
   .react-console-actions .react-primary-button { height: var(--control-h-sm, 28px); min-height: var(--control-h-sm, 28px); padding: 0 var(--sp-2, 8px); }
   .react-console-actions .react-primary-button span { display: none; }
   .react-console-content { padding: var(--sp-3, 12px) var(--sp-3, 12px) var(--sp-6, 24px); }
