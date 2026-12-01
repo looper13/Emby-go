@@ -1,83 +1,78 @@
 /* ==========================================================================
-   Emby-go · 用户 / 账号页面
-   Emby 用户管理器：左侧用户的平面列表 + 右侧编辑面板。
-   选中只换底色与左侧 3px 品牌条，不做胶囊、不做位移。
+   Emby-go · Miyabi 用户 / 账号页面
    ========================================================================== */
 
 .react-users-workspace {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
   align-items: start;
-  gap: var(--sp-4, 16px);
+  gap: 16px;
   max-width: 1120px;
 }
 
 .react-users-list {
   min-width: 0;
   display: grid;
-  gap: 2px;
-  padding: var(--sp-1, 4px);
+  gap: 4px;
+  padding: 8px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius, 6px);
+  border-radius: var(--radius-xl, 16px);
   background: var(--console-panel);
+  box-shadow: var(--shadow-card);
 }
 
 .react-user-row {
   width: 100%;
   min-width: 0;
-  min-height: var(--row-h, 44px);
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: var(--sp-3, 12px);
-  padding: var(--sp-2, 8px) var(--sp-3, 12px);
+  gap: 10px;
+  padding: 8px 10px;
   border: 0;
-  border-left: 3px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--console-text);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--console-text-secondary);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease);
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
-.react-user-row:hover { background: var(--hover-fill, var(--console-hover)); }
+
+.react-user-row:hover { background: var(--console-hover); color: var(--console-text); }
+
 .react-user-row[aria-pressed="true"] {
-  border-left-color: var(--console-accent-dim, var(--console-accent));
-  background: var(--console-accent-soft);
+  background: var(--console-panel-raised);
+  color: var(--console-text);
 }
-.react-user-row:focus-visible { outline: 2px solid var(--console-accent); outline-offset: -2px; }
-.react-user-row:disabled { cursor: not-allowed; opacity: .5; }
-.react-user-row svg { flex: 0 0 18px; color: var(--console-muted); }
-.react-user-row[aria-pressed="true"] svg { color: var(--console-accent); }
+
+.react-user-row:disabled { cursor: not-allowed; opacity: 0.5; }
+.react-user-row svg { flex: 0 0 16px; color: var(--console-muted); }
+.react-user-row[aria-pressed="true"] svg { color: var(--console-text); }
 .react-user-row > span { min-width: 0; display: grid; gap: 2px; }
-.react-user-row strong { color: var(--console-text); font-size: var(--fs-sm, 13px); font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
-.react-user-row small { color: var(--console-muted); font-size: var(--fs-xs, 12px); overflow-wrap: anywhere; }
+.react-user-row strong { color: var(--console-text); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.react-user-row small { color: var(--console-muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .react-user-editor { min-width: 0; }
-.react-user-editor > .react-page-heading { margin-bottom: var(--sp-3, 12px); }
+.react-user-editor > .react-page-heading { margin-bottom: 12px; }
 
 .react-page-access-list {
   min-width: 0;
   display: grid;
-  gap: 2px;
-  margin: var(--sp-2, 8px) 0 var(--sp-3, 12px);
-  padding: var(--sp-2, 8px);
+  gap: 4px;
+  margin: 8px 0 12px;
+  padding: 12px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius, 10px);
   background: transparent;
 }
-.react-page-access-list legend { padding: 0 var(--sp-1, 4px); color: var(--console-muted); font-size: var(--fs-xs, 12px); }
-.react-page-access-list .react-page-check { min-height: var(--control-h-sm, 28px); font-size: var(--fs-sm, 13px); }
-.react-page-access-list:disabled { opacity: .55; }
-.react-page-access-list > .react-page-muted { padding: var(--sp-1, 4px) 0; }
+
+.react-page-access-list legend { padding: 0 6px; color: var(--console-muted); font-size: 12px; }
+.react-page-access-list .react-page-check { min-height: 28px; font-size: 13px; }
+.react-page-access-list:disabled { opacity: 0.55; }
+.react-page-access-list > .react-page-muted { padding: 4px 0; }
 
 @media (max-width: 760px) {
-  .react-users-workspace { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3, 12px); }
-  .react-users-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
-  .react-user-row { border-left-width: 0; border-bottom: 2px solid transparent; }
-  .react-user-row[aria-pressed="true"] { border-left-color: transparent; border-bottom-color: var(--console-accent-dim, var(--console-accent)); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .react-user-row { transition: none; }
+  .react-users-workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .react-users-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
 }

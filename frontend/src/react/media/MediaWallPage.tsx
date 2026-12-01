@@ -406,12 +406,16 @@ export function MediaWallPage() {
   const canPlayRandom = total > 0 && !randomPlaying
 
   return (
-    <section className="react-media-wall" aria-label="影视库">
-      <div className="react-wall-heading">
-        <h2 className="react-wall-visually-hidden">影视库</h2>
-        <p className="react-wall-count">共 {total.toLocaleString()} 条{scopeLabel ? ` · ${scopeLabel}` : ''} · 已加载 {items.length.toLocaleString()}</p>
-        <div className="react-wall-heading-actions">
-          <button className="react-primary-button" id="wall-random-play" type="button" disabled={!canPlayRandom}
+    <section className="react-media-wall miyabi-page" aria-label="影视库">
+      <header className="miyabi-page-header">
+        <div className="miyabi-page-header-copy">
+          <h1>{library?.Name || '影视库'}</h1>
+          <p className="react-wall-count">
+            在此聚合了所有来源的影片 · 共 {total.toLocaleString()} 条{scopeLabel ? ` · ${scopeLabel}` : ''} · 已加载 {items.length.toLocaleString()}
+          </p>
+        </div>
+        <div className="miyabi-page-header-actions">
+          <button className="react-detail-action" id="wall-random-play" type="button" disabled={!canPlayRandom}
             title="随机播放当前范围内的影片" onClick={() => void playRandom()}>
             <Shuffle size={14} aria-hidden="true" /><span>{randomPlaying ? '选取中…' : '随机播放'}</span>
           </button>
@@ -420,7 +424,7 @@ export function MediaWallPage() {
             <Film size={14} aria-hidden="true" /><span>{probe.busy ? '探测中…' : '探测信息'}</span>
           </button>}
         </div>
-      </div>
+      </header>
 
       {pageError && <div className="react-wall-error" role="alert"><p>{pageError}</p><button type="button" onClick={() => setRetryToken((token) => token + 1)}>重试</button></div>}
 

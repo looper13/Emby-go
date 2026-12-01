@@ -1,219 +1,108 @@
-/* ==========================================================================
-   AVdb 社区（评论 / 清单）区块
-   与详情页同一套语言：4px 圆角、无静态边框卡片、hover 零位移只淡入遮罩、
-   字号只用 --fs-* 档位、字重只有 400/600、字距 0。
-   ========================================================================== */
-
 .react-avdb-community { min-width: 0; }
-.react-avdb-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3, 12px); }
+.react-avdb-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .react-avdb-heading h2 { min-width: 0; margin: 0; }
-.react-avdb-heading h2 svg { color: var(--accent); }
+.react-avdb-heading h2 svg { color: var(--muted); }
 
-.react-avdb-source { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2, 8px); min-width: 0; margin: 0 0 var(--sp-3, 12px); }
+.react-avdb-source { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0 0 12px; }
 .react-avdb-source > .mono {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs, 3px);
-  color: var(--text);
-  background: var(--panel-2, #262626);
-  font-size: var(--fs-2xs, 11px);
+  display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 9999px; color: var(--text); background: var(--panel-2); font-size: 11px;
 }
-.react-avdb-source label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
-.react-avdb-source select { max-width: min(100%, 250px); min-width: 120px; height: var(--control-h, 34px); padding: 0 24px 0 9px; border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs, 12px); }
+.react-avdb-source label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.react-avdb-source select { max-width: min(100%, 250px); min-width: 120px; height: 32px; padding: 0 24px 0 9px; font-size: 12px; }
 
 .react-avdb-detail-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: var(--control-h-sm, 28px);
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--accent);
-  background: var(--panel-2, #262626);
-  font-size: var(--fs-xs, 12px);
-  text-decoration: none;
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease);
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm, 8px); color: var(--text); background: var(--bg); font-size: 12px; text-decoration: none;
 }
-.react-avdb-detail-link:hover { color: var(--accent-strong, #8ade83); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
+.react-avdb-detail-link:hover { background: var(--hover-fill); }
 
 .react-avdb-muted,
-.react-avdb-help { color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
-.react-avdb-help { margin: var(--sp-2, 8px) 0; }
+.react-avdb-help { color: var(--muted); font-size: 12px; }
+.react-avdb-help { margin: 8px 0; }
 
 .react-avdb-state,
 .react-avdb-error {
-  margin: 0;
-  padding: var(--sp-3, 12px) var(--sp-4, 16px);
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--muted, #9b9b9b);
-  background: var(--panel-2, #262626);
-  font-size: var(--fs-sm, 13px);
-  line-height: 1.6;
+  margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-xl, 16px);
+  color: var(--muted); background: var(--panel-2); font-size: 13px; line-height: 1.6;
 }
-.react-avdb-state p,
-.react-avdb-error p { margin: 0; }
-.react-avdb-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2, 8px); color: var(--danger-text, #ff6b72); background: var(--danger-soft, rgba(234, 56, 65, .14)); border-color: transparent; }
+.react-avdb-state p, .react-avdb-error p { margin: 0; }
+.react-avdb-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--danger-text); background: var(--danger-soft); border-color: transparent; }
 
-/* Tab：Emby 的下划线指示，不是胶囊 */
-.react-avdb-tabs { display: flex; gap: var(--sp-1, 4px); border-bottom: 1px solid var(--line, #2a2a2a); }
-.react-avdb-tabs button {
+.react-avdb-tabs {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-h, 34px);
-  padding: 0 var(--sp-3, 12px);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--muted, #9b9b9b);
-  background: transparent;
-  font: 400 var(--fs-sm, 13px) var(--font-sans, sans-serif);
-  cursor: pointer;
-  transition: color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius, 10px);
+  background: var(--panel-2);
+}
+.react-avdb-tabs button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px;
+  border: 0; border-radius: var(--radius-xs, 6px); color: var(--muted); background: transparent;
+  font: 500 13px var(--font-sans, sans-serif); cursor: pointer;
 }
 .react-avdb-tabs button:hover { color: var(--text); }
-.react-avdb-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
-.react-avdb-content { min-width: 0; padding-top: var(--sp-3, 12px); }
+.react-avdb-tabs button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: var(--shadow-card); }
+.react-avdb-content { min-width: 0; padding-top: 12px; }
 
-.react-avdb-reviews { display: grid; gap: var(--sp-2, 8px); }
+.react-avdb-reviews { display: grid; gap: 10px; }
 .react-avdb-review {
-  min-width: 0;
-  padding: var(--sp-3, 12px) var(--sp-4, 16px);
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-sm, 4px);
-  background: var(--panel-2, #262626);
+  min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-xl, 16px); background: var(--panel);
 }
-.react-avdb-review-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px var(--sp-2, 8px); color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
-.react-avdb-review-meta strong { color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 600; }
-.react-avdb-review > p { margin: var(--sp-2, 8px) 0 0; color: var(--text-secondary, #bdbdbd); font-size: var(--fs-sm, 13px); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.react-avdb-review-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 12px; }
+.react-avdb-review-meta strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.react-avdb-review > p { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.react-avdb-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2, 8px); margin-top: var(--sp-3, 12px); color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
-.react-avdb-pagination .react-detail-action { min-height: var(--control-h-sm, 28px); border-radius: var(--radius-sm, 4px); }
+.react-avdb-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 
-.react-avdb-lists { display: grid; gap: var(--sp-2, 8px); }
-.react-avdb-list-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--icon-btn, 34px); gap: var(--sp-2, 8px); min-width: 0; }
+.react-avdb-lists { display: grid; gap: 8px; }
+.react-avdb-list-row { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 8px; min-width: 0; }
 .react-avdb-list {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 16px;
-  align-items: center;
-  gap: var(--sp-2, 8px);
-  min-width: 0;
-  min-height: var(--row-h, 44px);
-  padding: 8px 12px;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--muted, #9b9b9b);
-  background: var(--panel-2, #262626);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease);
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) 16px; align-items: center; gap: 8px;
+  min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius, 10px);
+  color: var(--muted); background: var(--panel); text-align: left; cursor: pointer;
 }
-.react-avdb-list:hover { color: var(--text); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-.react-avdb-list.is-selected { border-color: var(--accent-line); color: var(--text); background: var(--accent-soft); }
-.react-avdb-list > svg:first-child { color: var(--accent); }
+.react-avdb-list:hover { color: var(--text); background: var(--hover-fill); }
+.react-avdb-list.is-selected { border-color: var(--accent-fill); color: var(--text); background: var(--panel-2); }
 .react-avdb-list > span { display: grid; gap: 2px; min-width: 0; }
-.react-avdb-list strong,
-.react-avdb-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.react-avdb-list strong { color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 600; }
-.react-avdb-list small { color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
-.react-avdb-list .lucide-chevron-down { transition: transform var(--dur-fast, .14s) var(--ease, ease); }
+.react-avdb-list strong, .react-avdb-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.react-avdb-list strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.react-avdb-list small { color: var(--muted); font-size: 12px; }
 .react-avdb-list[aria-expanded="true"] .lucide-chevron-down { transform: rotate(180deg); }
-.react-avdb-list-favorite { width: var(--icon-btn, 34px); height: var(--icon-btn, 34px); flex-basis: var(--icon-btn, 34px); align-self: center; border-radius: var(--radius-sm, 4px); }
+.react-avdb-list-favorite { width: 32px; height: 32px; align-self: center; border-radius: var(--radius-sm, 8px); }
 
-.react-avdb-movie-list { min-width: 0; margin-top: var(--sp-3, 12px); padding: var(--sp-3, 12px); border: 1px solid var(--line, #2a2a2a); border-radius: var(--radius-sm, 4px); background: var(--panel-2, #262626); }
-.react-avdb-movie-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px var(--sp-2, 8px); margin-bottom: var(--sp-2, 8px); }
-.react-avdb-movie-heading h3 { min-width: 0; margin: 0; color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 600; overflow-wrap: anywhere; }
-.react-avdb-movie-heading > span { color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
+.react-avdb-movie-list { min-width: 0; margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-xl, 16px); background: var(--panel); }
+.react-avdb-movie-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 10px; }
+.react-avdb-movie-heading h3 { min-width: 0; margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.react-avdb-movie-heading > span { color: var(--muted); font-size: 12px; }
 
-.react-avdb-movies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 142px), 1fr)); gap: var(--sp-3, 12px); }
+.react-avdb-movies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 14px; }
 .react-avdb-movie-card { display: grid; align-content: start; gap: 6px; min-width: 0; }
 .react-avdb-movie-link { display: grid; min-width: 0; color: inherit; text-decoration: none; }
 
-/* 封面：2:3、4px 圆角、无静态亮边框；hover 零位移，只淡入遮罩 */
 .react-avdb-cover {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 2 / 3;
-  overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--dim, #7a7a7a);
-  background: var(--panel-2, #262626);
-  box-shadow: none;
-  transition: border-color var(--dur, .2s) var(--ease, ease);
+  position: relative; display: grid; place-items: center; aspect-ratio: 3 / 2; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius-xl, 16px); color: var(--muted); background: var(--panel-2);
 }
-.react-avdb-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--card-veil, rgba(0, 0, 0, .5));
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur, .2s) var(--ease, ease);
-}
-.react-avdb-movie-link:hover .react-avdb-cover { border-color: var(--line-overlay, rgba(255, 255, 255, .14)); }
-.react-avdb-movie-link:hover .react-avdb-cover::after { opacity: 1; }
 .react-avdb-cover img { width: 100%; height: 100%; object-fit: cover; }
 
 .react-avdb-local-badge {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: calc(100% - 12px);
-  min-height: 18px;
-  padding: 0 6px;
-  overflow: hidden;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs, 3px);
-  color: #fff;
-  background: rgba(0, 0, 0, .72);
-  font-size: var(--fs-2xs, 11px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  position: absolute; right: 6px; bottom: 6px; z-index: 1; display: inline-flex; align-items: center; gap: 4px;
+  max-width: calc(100% - 12px); min-height: 20px; padding: 0 8px; border-radius: 9999px;
+  color: #fff; background: rgba(0, 0, 0, 0.72); font-size: 11px; white-space: nowrap;
 }
-.react-avdb-local-badge.is-local { color: #fff; background: var(--accent-dim, #52b54b); }
+.react-avdb-local-badge.is-local { background: var(--library, #7c3aed); }
 
 .react-avdb-movie-copy { display: grid; gap: 2px; min-width: 0; }
-.react-avdb-movie-copy .mono { color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); }
+.react-avdb-movie-copy .mono { color: var(--muted); font-size: 12px; }
 .react-avdb-movie-copy h4 {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: var(--fs-sm, 13px);
-  font-weight: 400;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  transition: color var(--dur-fast, .14s) var(--ease, ease);
+  display: -webkit-box; margin: 0; overflow: hidden; color: var(--text); font-size: 13px; font-weight: 500;
+  line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
-.react-avdb-movie-link:hover h4 { color: var(--accent); }
 
-.react-avdb-local-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1, 4px); }
-.react-avdb-local-actions .react-detail-action { min-height: var(--control-h-sm, 28px); padding-inline: 8px; font-size: var(--fs-xs, 12px); border-radius: var(--radius-sm, 4px); }
-.react-avdb-community .react-tv-load-more { width: 100%; margin-top: var(--sp-2, 8px); }
+.react-avdb-local-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.react-avdb-community .react-tv-load-more { width: 100%; margin-top: 8px; }
 
 @media (max-width: 760px) {
-  .react-avdb-heading { align-items: flex-start; }
-  .react-avdb-heading h2 { font-size: var(--fs-md, 16px); }
-  .react-avdb-heading .react-detail-action { min-height: var(--control-h-sm, 28px); padding-inline: 8px; font-size: var(--fs-xs, 12px); }
-  .react-avdb-movies { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2, 8px); }
-  .react-avdb-movie-list { padding: var(--sp-2, 8px); }
-  .react-avdb-local-actions .react-detail-action { width: 100%; justify-content: center; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .react-avdb-cover,
-  .react-avdb-cover::after,
-  .react-avdb-list .lucide-chevron-down { transition: none; }
+  .react-avdb-movies { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }

@@ -1,295 +1,164 @@
 /* ==========================================================================
-   Emby-go · 登录页（对齐 Emby Web 登录：居中窄卡片 + 深色底 + 轻渐变遮罩）
-   约束：.auth-root / .auth-card / .auth-brand / .auth-form 等 legacy 类名继续沿用，
-   legacy.css 与 theme.css 对它们也有定义，且加载顺序不由本文件决定，
-   因此统一使用 `.auth-root.react-auth-page .auth-card` 这类高特异性选择器。
-   规范：圆角 ≤6px、字重只有 400/600、letter-spacing 全 0、
-   输入框默认无可见边框（--panel-2 底），focus 才出现绿色描边 + 柔光。
+   Emby-go · Miyabi 登录页（AccessGate 居中卡片风格）
    ========================================================================== */
 
 .auth-root.react-auth-page {
-  --auth-card-width: 400px;
+  --auth-card-width: 384px;
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--sp-8, 40px) var(--sp-5, 20px);
+  padding: 40px 16px;
   overflow-x: hidden;
-  background-color: var(--bg, #101010);
+  background: var(--panel-2, #f5f5f5);
 }
 
-/* 深色底 + 顶部单色径向遮罩（不出现彩色渐变） */
 .auth-root.react-auth-page::before {
-  content: '';
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(120% 78% at 50% -12%, rgba(255, 255, 255, 0.055), transparent 62%);
+  display: none;
 }
 
-[data-theme="light"] .auth-root.react-auth-page::before {
-  background: radial-gradient(120% 78% at 50% -12%, rgba(0, 0, 0, 0.045), transparent 62%);
-}
-
-.auth-root.react-auth-page > * { position: relative; z-index: 1; }
-
-/* ------------------------------------------------------------------ 卡片 */
 .auth-root.react-auth-page .auth-card {
   width: min(100%, var(--auth-card-width));
   display: flex;
   flex-direction: column;
-  padding: var(--sp-7, 32px) var(--sp-7, 32px) var(--sp-6, 24px);
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius, 6px);
-  background: var(--bg-elevated, var(--panel, #1a1a1a));
-  box-shadow: var(--shadow-strong, 0 10px 34px rgba(0, 0, 0, .55));
-  animation: auth-card-in var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)) both;
+  gap: 20px;
+  padding: 24px;
+  border: 1px solid var(--line, #e5e5e5);
+  border-radius: var(--radius-xl, 16px);
+  background: var(--panel, #ffffff);
+  box-shadow: var(--shadow-card);
+  animation: auth-card-in 0.2s var(--ease, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
-[data-theme="light"] .auth-root.react-auth-page .auth-card {
-  background: var(--bg-elevated, #ffffff);
-  border-color: var(--line, #dedede);
-  box-shadow: var(--shadow, 0 1px 3px rgba(0, 0, 0, .1));
-}
-
-/* legacy.css / theme.css 给卡片加过顶部高光装饰线，这里统一移除 */
 .auth-root.react-auth-page .auth-card::before,
 .auth-root.react-auth-page .auth-card::after {
   content: none !important;
   display: none !important;
-  background: none !important;
 }
 
-/* ------------------------------------------------------------------ 品牌区 */
-.auth-root.react-auth-page .auth-brand {
+.auth-card-header {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2, 8px);
-  margin: 0 0 var(--sp-5, 20px);
-  color: var(--text, #fff);
-  font: 600 var(--fs-lg, 20px)/1.2 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-}
-
-.auth-root.react-auth-page .auth-brand-mark {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  border-radius: var(--radius-pill, 999px);
-  color: var(--accent-ink, #fff);
-  background: var(--accent-dim, #52b54b);
-  box-shadow: none;
-}
-
-.auth-root.react-auth-page .auth-brand-mark svg { width: 16px; height: 16px; }
-
-/* ------------------------------------------------------------------ 标题 */
-.auth-root.react-auth-page .auth-card h1 {
-  margin: 0 0 var(--sp-5, 20px);
-  color: var(--text, #fff);
-  font: 600 var(--fs-lg, 20px)/1.35 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  flex-direction: column;
+  gap: 6px;
   text-align: center;
 }
 
-/* ------------------------------------------------------------------ 表单 */
+.auth-root.react-auth-page .auth-card h1 {
+  margin: 0;
+  color: var(--text);
+  font: 600 18px/1.35 var(--font-sans, sans-serif);
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.auth-card-description {
+  margin: 0;
+  color: var(--muted);
+  font: 400 13px/1.45 var(--font-sans, sans-serif);
+}
+
 .auth-root.react-auth-page .auth-form {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4, 16px);
+  gap: 14px;
   margin: 0;
 }
 
 .auth-root.react-auth-page .auth-form .field {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1, 4px);
+  gap: 6px;
   min-width: 0;
 }
 
 .auth-root.react-auth-page .auth-form label {
-  color: var(--text-secondary, #bdbdbd);
-  font: 400 var(--fs-sm, 13px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-transform: none;
+  margin: 0;
+  color: var(--text);
+  font: 500 13px/1.35 var(--font-sans, sans-serif);
 }
 
-/* 输入框：默认无可见边框（--panel-2 填充），focus 才显示绿色描边 + 柔光 */
 .auth-root.react-auth-page .auth-form input {
   width: 100%;
-  height: var(--control-h-lg, 40px);
-  min-height: var(--control-h-lg, 40px);
-  padding: 0 var(--sp-3, 12px);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--text, #fff);
-  background: var(--panel-2, #262626);
-  font: 400 var(--fs-base, 14px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  transition: border-color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    box-shadow var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    background-color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1));
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text);
+  background: var(--bg);
+  font: 400 14px/1.4 var(--font-sans, sans-serif);
 }
-
-[data-theme="light"] .auth-root.react-auth-page .auth-form input {
-  border-color: transparent;
-  background: var(--panel-2, #f3f4f6);
-}
-
-.auth-root.react-auth-page .auth-form input::placeholder { color: var(--dim, #7a7a7a); }
 
 .auth-root.react-auth-page .auth-form input:focus,
 .auth-root.react-auth-page .auth-form input:focus-visible {
-  border-color: var(--accent, #6ccf65);
-  box-shadow: 0 0 0 2px var(--accent-soft, rgba(82, 181, 75, .18));
+  border-color: var(--muted);
+  box-shadow: var(--focus-ring);
   outline: none;
 }
 
-.auth-root.react-auth-page .auth-form input:disabled { opacity: .6; cursor: not-allowed; }
-
-/* 错误提示：保留 .auth-error 的 role=alert 与真实文字，只调整外观 */
 .auth-root.react-auth-page .auth-error {
   margin: 0;
-  min-height: 0;
-  padding: var(--sp-2, 8px) var(--sp-3, 12px);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--danger-text, #ff9b9b);
-  background: var(--danger-soft, rgba(234, 56, 65, .16));
-  font: 400 var(--fs-sm, 13px)/1.55 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm, 8px);
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  font: 400 13px/1.5 var(--font-sans, sans-serif);
 }
 
-/* 主按钮：实心品牌绿、全宽、4px 圆角、无投影无位移 */
 .auth-root.react-auth-page .auth-form .btn {
   width: 100%;
-  min-height: var(--control-h-lg, 40px);
+  min-height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-2, 8px);
-  margin: var(--sp-1, 4px) 0 0;
-  padding: 0 var(--sp-4, 16px);
-  border: 1px solid var(--accent-fill, #52b54b);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--accent-ink, #fff);
-  background: var(--accent-fill, #52b54b);
-  font: 600 var(--fs-base, 14px)/1 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  gap: 8px;
+  margin: 2px 0 0;
+  padding: 0 16px;
+  border-radius: var(--radius-sm, 8px);
+  font: 500 14px/1 var(--font-sans, sans-serif);
   cursor: pointer;
-  box-shadow: none;
-  transform: none;
-  transition: background-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    border-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    opacity var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1));
 }
 
-.auth-root.react-auth-page .auth-form .btn:hover:not(:disabled) {
-  background: var(--accent-fill-hover, #5cbe55);
-  border-color: var(--accent-fill-hover, #5cbe55);
-  box-shadow: none;
-  transform: none;
+.auth-root.react-auth-page .auth-form .btn.btn-accent {
+  border: 1px solid transparent;
+  color: var(--accent-ink);
+  background: var(--accent-fill);
 }
 
-.auth-root.react-auth-page .auth-form .btn:active:not(:disabled) { transform: none; }
-
-.auth-root.react-auth-page .auth-form .btn:disabled {
-  opacity: .5;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
+.auth-root.react-auth-page .auth-form .btn.btn-accent:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
 }
 
-.auth-root.react-auth-page .auth-form .btn:focus-visible {
-  outline: 2px solid var(--accent, #6ccf65);
-  outline-offset: 2px;
-}
-
-/* 非主按钮（重试）走中性描边 */
-.auth-root.react-auth-page .auth-form .btn:not(.btn-accent) {
-  color: var(--text-secondary, #bdbdbd);
-  background: transparent;
-  border-color: var(--line-strong, #3d3d3d);
-}
-
-.auth-root.react-auth-page .auth-form .btn:not(.btn-accent):hover:not(:disabled) {
-  color: var(--text, #fff);
-  background: var(--hover-fill, rgba(255, 255, 255, .1));
-  border-color: var(--line-strong, #3d3d3d);
-}
-
-/* ------------------------------------------------------------------ 右上角圆形主题切换 */
 .auth-root.react-auth-page .auth-theme-switch {
   position: fixed;
   z-index: 10;
-  top: max(var(--sp-4, 16px), env(safe-area-inset-top));
-  right: var(--sp-4, 16px);
+  top: max(16px, env(safe-area-inset-top));
+  right: 16px;
 }
 
 .auth-root.react-auth-page .auth-theme-switch .theme-toggle {
-  width: var(--icon-btn, 34px);
-  height: var(--icon-btn, 34px);
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-pill, 999px);
-  color: var(--text-secondary, #bdbdbd);
-  background: var(--panel, #1a1a1a);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text);
+  background: var(--panel);
   cursor: pointer;
-  transform: none;
-  transition: color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    border-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    background-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1));
 }
 
 .auth-root.react-auth-page .auth-theme-switch .theme-toggle:hover {
-  color: var(--text, #fff);
-  border-color: var(--line-strong, #3d3d3d);
-  background: var(--panel, #1a1a1a);
-  transform: none;
-}
-
-.auth-root.react-auth-page .auth-theme-switch .theme-toggle:focus-visible {
-  outline: 2px solid var(--accent, #6ccf65);
-  outline-offset: 2px;
+  background: var(--hover-fill);
 }
 
 @keyframes auth-card-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
 
 @media (max-width: 760px) {
-  .auth-root.react-auth-page {
-    padding: var(--sp-8, 40px) var(--sp-4, 16px) var(--sp-6, 24px);
-    place-items: start center;
-  }
-  .auth-root.react-auth-page .auth-card {
-    width: 100%;
-    margin-top: 8vh;
-    padding: var(--sp-6, 24px) var(--sp-5, 20px);
-  }
-  /* iOS 聚焦输入框时若字号 <16px 会强制放大页面 */
-  .auth-root.react-auth-page .auth-form input { font-size: var(--fs-md, 16px); }
-}
-
-@media (max-height: 560px) and (orientation: landscape) {
-  .auth-root.react-auth-page { padding: var(--sp-4, 16px) var(--sp-4, 16px); place-items: center; }
-  .auth-root.react-auth-page .auth-card { margin-top: 0; padding: var(--sp-5, 20px); }
-  .auth-root.react-auth-page .auth-brand { margin-bottom: var(--sp-3, 12px); }
-  .auth-root.react-auth-page .auth-card h1 { margin-bottom: var(--sp-3, 12px); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .auth-root.react-auth-page .auth-card { animation: none; }
-  .auth-root.react-auth-page .auth-form input,
-  .auth-root.react-auth-page .auth-form .btn,
-  .auth-root.react-auth-page .auth-theme-switch .theme-toggle { transition: none; }
+  .auth-root.react-auth-page .auth-form input { font-size: 16px; }
 }

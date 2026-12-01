@@ -1,128 +1,109 @@
 /* ==========================================================================
-   Emby-go · Emby 视觉体系（设计令牌层）
+   Emby-go · Miyabi 视觉体系（设计令牌层）
    ==========================================================================
 
-   设计基准：Emby Server Web 客户端 + Emby 管理控制台。
-   色值与透明度公式取自 Emby 官方主题文件
-   （app.emby.media/modules/themes/{dark,light}/theme.css），
-   度量与骨架取自同构的 Jellyfin Web 源码（同一套 emby-* / card / videoOsd）。
-   完整的推导与逐组件对照见 docs/EMBY-VISUAL-SPEC.md。
-
-   Emby 的视觉特征可以压缩成 6 条，全站所有组件都应遵守：
-
-   1. 分层靠描边、不靠投影。背景层级只差 5%~12% 明度，
-      边框是「黑白 14% 透明度」而不是实色灰，阴影几乎不可见。
-   2. 只有一个强调色：Emby 绿，且分两档 —— 实心填充 #52b54b，
-      深底上的文字 #6ccf65。绝不把蓝色当主色。
-   3. 小圆角。卡片 / 输入 / 按钮 4px，面板 6px，角标 3px，
-      头像与圆形按钮 50%。弹窗接近 0。
-   4. 字重只有 400 与 600，字距恒为 0。标题不加粗。
-   5. 字号阶梯很短，比例守 1 : .86 : 1.17 : 1.8 : 2。
-   6. hover 零位移。只换底色（白 10%）或淡入遮罩，时长 200ms，无回弹。
-
-   本文件是**唯一的令牌来源**。其余 CSS 只消费变量，不重复定义颜色。
+   参考 ppxb/miyabi (shadcn/ui + Base UI + Neutral/Zinc Monochrome)：
+   - 默认浅色主题：侧栏外框 #fafafa (--sidebar-bg) + 白色圆角 Inset 内容面板 #ffffff
+   - 暗色主题：外框 #171717 (--sidebar-bg) + 深色圆角 Inset 内容面板 #0a0a0a
+   - 强调色：单色中性黑/白（浅色 #171717 / 深色 #fafafa），圆角卡片 16px，控件 8~10px
+   - 语义色：已入库 violet、已浏览/成功 emerald、下载中 cyan、评分 yellow-400、危险 rose
    ========================================================================== */
 
-/* ------------------------------------------------------------------ 暗色主题（Emby Dark，默认） */
 :root,
-[data-theme="dark"],
-.theme-dark {
-  color-scheme: dark;
+[data-theme="light"],
+.theme-light {
+  color-scheme: light;
 
-  /* 背景层级：页面 → 顶栏 → 卡片/面板 → 悬浮/输入 → 选中面 */
-  --bg: #101010;
-  --bg-soft: #161616;
-  --bg-elevated: #1f1f1f;
-  --panel: #1a1a1a;
-  --panel-2: #262626;
-  --panel-3: #333333;
-  --card-bg: rgba(36, 36, 36, 0.7);
+  --bg: #ffffff;
+  --bg-soft: #ffffff;
+  --bg-elevated: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #f5f5f5;
+  --panel-3: #ebebeb;
+  --card-bg: #ffffff;
+  --sidebar-bg: #fafafa;
+  --sidebar-accent: #f5f5f5;
+  --sidebar-border: #e5e5e5;
 
-  /* 描边：默认几乎看不出，只在需要分组时使用 */
-  --line: #2a2a2a;
-  --line-soft: #222222;
-  --line-strong: #3d3d3d;
-  --line-overlay: rgba(255, 255, 255, 0.14);
+  --line: #e5e5e5;
+  --line-soft: #efefef;
+  --line-strong: #d4d4d4;
+  --line-overlay: rgba(0, 0, 0, 0.1);
 
-  /* hover 叠加：全站唯一的两种 hover 底 */
-  --hover-fill: rgba(255, 255, 255, 0.1);
-  --hover-strong: rgba(255, 255, 255, 0.2);
+  --hover-fill: #f5f5f5;
+  --hover-strong: #ebebeb;
 
-  /* 文字四级灰阶 */
-  --text: #ffffff;
-  --text-secondary: #bdbdbd;
-  --muted: #9b9b9b;
-  --dim: #7a7a7a;
+  --text: #171717;
+  --text-secondary: #525252;
+  --muted: #737373;
+  --dim: #737373;
 
-  /* Emby 品牌绿：填充一档、深底文字一档 */
-  --accent: #6ccf65;
-  --accent-strong: #8ade83;
-  --accent-dim: #52b54b;
-  --accent-soft: rgba(82, 181, 75, 0.18);
-  --accent-soft-strong: rgba(82, 181, 75, 0.28);
-  --accent-line: rgba(82, 181, 75, 0.5);
-  --accent-ink: #ffffff;
-  --accent-fill: #52b54b;
-  --accent-fill-hover: #5cbe55;
-  --accent-alt: #00a4dc;
+  --accent: #171717;
+  --accent-strong: #0a0a0a;
+  --accent-dim: #171717;
+  --accent-soft: #f5f5f5;
+  --accent-soft-strong: #e5e5e5;
+  --accent-line: #d4d4d4;
+  --accent-ink: #fafafa;
+  --accent-fill: #171717;
+  --accent-fill-hover: #333333;
+  --accent-alt: #0284c7;
 
-  /* 状态色 */
-  --ok: #6ccf65;
-  --ok-text: #8ade83;
-  --ok-soft: rgba(82, 181, 75, 0.18);
-  --warn: #ffa500;
-  --warn-text: #ffb52e;
-  --warn-soft: rgba(255, 69, 0, 0.14);
-  --danger: #ea3841;
-  --danger-text: #ff6b72;
-  --danger-soft: rgba(234, 56, 65, 0.14);
-  --info: #0288d1;
-  --info-text: #55b8e8;
-  --info-soft: rgba(2, 136, 209, 0.16);
+  --ok: #059669;
+  --ok-text: #047857;
+  --ok-soft: rgba(5, 150, 105, 0.12);
+  --library: #7c3aed;
+  --library-soft: rgba(124, 58, 237, 0.12);
+  --downloading: #0e7490;
+  --warn: #d97706;
+  --warn-text: #b45309;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --danger: #e11d48;
+  --danger-text: #be123c;
+  --danger-soft: rgba(225, 29, 72, 0.1);
+  --info: #0284c7;
+  --info-text: #0369a1;
+  --info-soft: rgba(2, 132, 199, 0.1);
 
-  /* 收藏 / 评分 */
-  --favorite: #ea3841;
-  --favorite-soft: rgba(234, 56, 65, 0.14);
-  --star: #ffa500;
+  --favorite: #e11d48;
+  --favorite-soft: rgba(225, 29, 72, 0.1);
+  --star: #facc15;
 
-  /* 圆角 */
-  --radius: 6px;
-  --radius-sm: 4px;
-  --radius-xs: 3px;
-  --radius-pill: 999px;
-  --radius-dialog: 4px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-pill: 9999px;
+  --radius-dialog: 14px;
 
-  /* 投影：Emby 只在浮层上投影，卡片阴影几乎不可见 */
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.37);
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-strong: 0 10px 34px rgba(0, 0, 0, 0.55);
-  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.6);
-  --shadow-dialog: 0 10px 48px rgba(0, 0, 0, 0.55);
+  --shadow-inset: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  --shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px -1px rgba(0, 0, 0, 0.06);
+  --shadow-strong: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
+  --shadow-overlay: 0 20px 44px -10px rgba(0, 0, 0, 0.18);
+  --shadow-dialog: 0 20px 50px -12px rgba(0, 0, 0, 0.22);
 
-  /* 遮罩/玻璃层 */
-  --overlay: rgba(0, 0, 0, 0.8);
-  --overlay-item: rgba(0, 0, 0, 0.82);
-  --scrim: rgba(0, 0, 0, 0.72);
-  --scrim-strong: rgba(0, 0, 0, 0.86);
-  --glass: rgba(20, 20, 20, 0.92);
-  --card-veil: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --overlay-item: rgba(0, 0, 0, 0.65);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --scrim-strong: rgba(0, 0, 0, 0.72);
+  --glass: rgba(255, 255, 255, 0.8);
+  --card-veil: rgba(0, 0, 0, 0.45);
 
-  /* 字体 */
-  --font-sans: "Noto Sans SC", "Noto Sans", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Geist Variable", "Geist", "Inter", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-serif: var(--font-sans);
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  /* 字号阶梯（比例 1 : .86 : 1.17 : 1.8 : 2） */
   --fs-2xs: 11px;
   --fs-xs: 12px;
   --fs-sm: 13px;
   --fs-base: 14px;
   --fs-md: 16px;
-  --fs-lg: 20px;
-  --fs-xl: 26px;
-  --fs-2xl: 32px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+  --fs-2xl: 36px;
 
-  /* 间距阶梯（4 的倍数） */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -132,27 +113,23 @@
   --sp-7: 32px;
   --sp-8: 40px;
 
-  /* 控件尺寸 */
   --control-h: 34px;
   --control-h-sm: 28px;
-  --control-h-lg: 40px;
-  --icon-btn: 34px;
+  --control-h-lg: 38px;
+  --icon-btn: 32px;
   --avatar: 32px;
-  --row-h: 44px;
+  --row-h: 42px;
   --progress-h: 4px;
 
-  /* 动效 */
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --dur-fast: 0.14s;
   --dur: 0.2s;
   --dur-slow: 0.28s;
 
-  /* 焦点环 */
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line);
-  --focus-outline: 2px solid var(--accent);
+  --focus-ring: 0 0 0 3px rgba(115, 115, 115, 0.28);
+  --focus-outline: 2px solid #a3a3a3;
 
-  /* 层级 */
-  --z-sticky: 10;
+  --z-sticky: 30;
   --z-sidebar: 20;
   --z-nav: 30;
   --z-popover: 50;
@@ -161,91 +138,115 @@
   --z-toast: 100;
   --z-search: 110;
 
-  /* 外壳度量（侧栏/顶栏宽度与高度） */
-  --sidebar-w: 232px;
-  --sidebar-w-collapsed: 68px;
-  --topbar-h: 60px;
-  --nav-item-h: 40px;
-  --content-pad-x: 20px;
-  --content-pad-y: 24px;
+  --sidebar-w: 272px;
+  --sidebar-w-collapsed: 56px;
+  --topbar-h: 48px;
+  --nav-item-h: 34px;
+  --content-pad-x: 16px;
+  --content-pad-y: 16px;
+
+  --scrollbar-thumb: rgba(115, 115, 115, 0.45);
+  --scrollbar-thumb-hover: rgba(82, 82, 82, 0.72);
 }
 
-/* ------------------------------------------------------------------ 浅色主题（Emby Light）
-   Emby 的浅色主题不是另画一套，只是把背景亮度换成 100%、文字亮度换成 0%，
-   并把强调文字压深；填充色 #52b54b 两套主题完全相同。 */
-[data-theme="light"],
-.theme-light {
-  color-scheme: light;
+[data-theme="dark"],
+.theme-dark,
+.dark {
+  color-scheme: dark;
 
-  --bg: #ffffff;
-  --bg-soft: #f7f7f7;
-  --bg-elevated: #ffffff;
-  --panel: #f2f2f7;
-  --panel-2: #f3f4f6;
-  --panel-3: #e6e6e6;
-  --card-bg: rgba(243, 244, 246, 0.7);
+  --bg: #0a0a0a;
+  --bg-soft: #0a0a0a;
+  --bg-elevated: #171717;
+  --panel: #171717;
+  --panel-2: #262626;
+  --panel-3: #333333;
+  --card-bg: #171717;
+  --sidebar-bg: #171717;
+  --sidebar-accent: #262626;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
 
-  --line: #dedede;
-  --line-soft: #e9e9e9;
-  --line-strong: #c4c4c4;
-  --line-overlay: rgba(0, 0, 0, 0.15);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-soft: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --line-overlay: rgba(255, 255, 255, 0.15);
 
-  --hover-fill: rgba(0, 0, 0, 0.1);
-  --hover-strong: rgba(0, 0, 0, 0.2);
+  --hover-fill: rgba(255, 255, 255, 0.08);
+  --hover-strong: rgba(255, 255, 255, 0.14);
 
-  --text: #000000;
-  --text-secondary: #6f6f6f;
-  --muted: #5c5c5c;
+  --text: #fafafa;
+  --text-secondary: #d4d4d4;
+  --muted: #a3a3a3;
   --dim: #8a8a8a;
 
-  --accent: #2f8f27;
-  --accent-strong: #1b5e20;
-  --accent-dim: #52b54b;
-  --accent-soft: rgba(82, 181, 75, 0.16);
-  --accent-soft-strong: rgba(82, 181, 75, 0.24);
-  --accent-line: rgba(82, 181, 75, 0.55);
-  --accent-ink: #ffffff;
-  --accent-fill: #4aa544;
-  --accent-fill-hover: #3f9139;
-  --accent-alt: #00a4dc;
+  --accent: #fafafa;
+  --accent-strong: #ffffff;
+  --accent-dim: #e5e5e5;
+  --accent-soft: #262626;
+  --accent-soft-strong: #333333;
+  --accent-line: rgba(255, 255, 255, 0.22);
+  --accent-ink: #171717;
+  --accent-fill: #e5e5e5;
+  --accent-fill-hover: #d4d4d4;
+  --accent-alt: #38bdf8;
 
-  --ok: #2f8f27;
-  --ok-text: #256c1e;
-  --ok-soft: rgba(82, 181, 75, 0.14);
-  --warn: #ff8c00;
-  --warn-text: #b35f00;
-  --warn-soft: rgba(255, 140, 0, 0.12);
-  --danger: #ea3841;
-  --danger-text: #b4231f;
-  --danger-soft: rgba(234, 56, 65, 0.1);
-  --info: #0288d1;
-  --info-text: #026aa2;
-  --info-soft: rgba(2, 136, 209, 0.1);
+  --ok: #10b981;
+  --ok-text: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.16);
+  --library: #8b5cf6;
+  --library-soft: rgba(139, 92, 246, 0.18);
+  --downloading: #0891b2;
+  --warn: #fbbf24;
+  --warn-text: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f43f5e;
+  --danger-text: #fb7185;
+  --danger-soft: rgba(244, 63, 94, 0.16);
+  --info: #38bdf8;
+  --info-text: #38bdf8;
+  --info-soft: rgba(56, 189, 248, 0.16);
 
-  --favorite: #ea3841;
-  --favorite-soft: rgba(234, 56, 65, 0.1);
-  --star: #ff8c00;
+  --favorite: #fb7185;
+  --favorite-soft: rgba(244, 63, 94, 0.16);
+  --star: #facc15;
 
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.12);
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-  --shadow-strong: 0 8px 26px rgba(0, 0, 0, 0.12);
-  --shadow-overlay: 0 16px 44px rgba(0, 0, 0, 0.16);
-  --shadow-dialog: 0 10px 44px rgba(0, 0, 0, 0.18);
+  --shadow-inset: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-strong: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-overlay: 0 20px 48px rgba(0, 0, 0, 0.65);
+  --shadow-dialog: 0 20px 50px rgba(0, 0, 0, 0.65);
 
-  --overlay: rgba(255, 255, 255, 0.8);
-  --overlay-item: rgba(0, 0, 0, 0.82);
-  --scrim: rgba(0, 0, 0, 0.55);
-  --scrim-strong: rgba(0, 0, 0, 0.72);
-  --glass: rgba(255, 255, 255, 0.94);
-  --card-veil: rgba(0, 0, 0, 0.4);
+  --overlay: rgba(0, 0, 0, 0.72);
+  --overlay-item: rgba(0, 0, 0, 0.78);
+  --scrim: rgba(0, 0, 0, 0.72);
+  --scrim-strong: rgba(0, 0, 0, 0.86);
+  --glass: rgba(10, 10, 10, 0.72);
+  --card-veil: rgba(0, 0, 0, 0.5);
 
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line);
+  --focus-ring: 0 0 0 3px rgba(163, 163, 163, 0.3);
+  --focus-outline: 2px solid #737373;
+
+  --scrollbar-thumb: rgba(163, 163, 163, 0.45);
+  --scrollbar-thumb-hover: rgba(212, 212, 212, 0.7);
 }
 
 /* ------------------------------------------------------------------ 全局基线 */
+* {
+  box-sizing: border-box;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb); border-radius: 4px; border: 0; }
+*::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }
+
 html {
   scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
+  font-family: var(--font-sans);
 }
 
 body {
@@ -253,15 +254,13 @@ body {
   min-height: 100vh;
   font-family: var(--font-sans);
   font-size: var(--fs-base);
-  line-height: 1.35;
+  line-height: 1.5;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color var(--dur) ease, color var(--dur) ease;
 }
 
-/* legacy.css 给 body 铺了渐变与 14px 字体，这里统一收回为 Emby 的纯色底。 */
 body,
 [data-theme="dark"] body,
 [data-theme="light"] body {
@@ -270,19 +269,6 @@ body,
   font-family: var(--font-sans);
 }
 
-/* Emby 的标题不加粗：字重 400，字距 0。 */
-h1, h2, h3, h4 {
-  font-family: var(--font-sans);
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--text);
-}
-
-p { color: var(--muted); line-height: 1.6; }
-
-/* 内容比视口短时（例如总览只有一个媒体库），页面背景要继续铺到底。
-   body 是块级盒、背景只画到内容末尾，这里用一层固定全屏的纯色底补足，
-   避免长截图或底部滚动时露出窗口白底。 */
 body::after {
   content: "";
   position: fixed;
@@ -292,31 +278,44 @@ body::after {
   pointer-events: none;
 }
 
-a {
-  color: var(--accent);
-  text-decoration: none;
-  transition: color var(--dur-fast) ease;
+h1, h2, h3, h4 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 
-a:hover { color: var(--accent-strong); }
+p { color: var(--muted); line-height: 1.6; }
+
+a {
+  color: var(--text);
+  text-decoration: none;
+  transition: color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+
+a:hover { opacity: 0.85; }
 
 ::selection {
   background: var(--accent-soft-strong);
   color: var(--text);
 }
 
-/* 纯文本输入的统一基线：所有页面共用。
-   页面级 CSS 可以覆盖高度/内边距，但底色、描边与聚焦环在这里统一。 */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
 textarea,
 select {
   font-family: var(--font-sans);
   font-size: var(--fs-sm);
   color: var(--text);
-  background: var(--panel-2);
-  border: 1px solid transparent;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+[data-theme="dark"] textarea,
+[data-theme="dark"] select {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
@@ -326,13 +325,13 @@ select {
 
 textarea {
   min-height: calc(var(--control-h) * 2.4);
-  padding: 8px 10px;
+  padding: 8px 12px;
   line-height: 1.6;
   resize: vertical;
 }
 
 input::placeholder,
-textarea::placeholder { color: var(--dim); }
+textarea::placeholder { color: var(--muted); }
 
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):hover,
 textarea:hover,
@@ -342,49 +341,46 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 textarea:focus,
 select:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--muted);
+  box-shadow: var(--focus-ring);
 }
 
 input[disabled],
 textarea[disabled],
 select[disabled] {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: var(--accent);
+  accent-color: var(--accent-fill);
   cursor: pointer;
 }
 
-/* 统一焦点可见性：Emby 用一圈品牌色描边，不做发光扩散。 */
 :where(a, button, [role="button"], summary, [tabindex]):focus-visible {
   outline: var(--focus-outline);
   outline-offset: 2px;
 }
 
-/* ------------------------------------------------------------------ 按钮（全站统一语言）
-   .btn 是历史遗留的通用按钮类，仍在多个页面使用。
-   Emby 的按钮只有三档：中性面、强调面（品牌绿）、危险面。 */
+/* ------------------------------------------------------------------ 按钮（Miyabi Button 风格） */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: var(--control-h);
+  min-height: 32px;
   height: auto;
-  padding: 0 14px;
+  padding: 0 12px;
   font-family: var(--font-sans);
   font-size: var(--fs-sm);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   cursor: pointer;
-  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 
 .btn:disabled,
@@ -393,13 +389,12 @@ input[type="radio"] {
   cursor: not-allowed;
 }
 
-/* 中性面按钮：靠底色而不是靠描边被看见 */
 .btn,
 [data-theme="dark"] .btn,
 [data-theme="light"] .btn {
-  color: var(--text-secondary);
-  background: var(--panel-2);
-  border-color: transparent;
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--line);
   box-shadow: none;
 }
 
@@ -407,39 +402,33 @@ input[type="radio"] {
 [data-theme="dark"] .btn:hover,
 [data-theme="light"] .btn:hover {
   color: var(--text);
-  background: var(--panel-3);
-  border-color: transparent;
+  background: var(--hover-fill);
+  border-color: var(--line);
 }
 
 .btn:active,
 [data-theme="dark"] .btn:active,
 [data-theme="light"] .btn:active {
-  background: var(--line-strong);
+  background: var(--hover-strong);
 }
 
-/* 强调面按钮：Emby 主操作 */
 .btn-accent,
 [data-theme="dark"] .btn-accent,
 [data-theme="light"] .btn-accent {
-  color: #fff;
+  color: var(--accent-ink);
   background: var(--accent-fill);
   border-color: transparent;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .btn-accent:hover,
 [data-theme="dark"] .btn-accent:hover,
 [data-theme="light"] .btn-accent:hover {
-  color: #fff;
+  color: var(--accent-ink);
   background: var(--accent-fill-hover);
   border-color: transparent;
 }
 
-.btn-accent:active {
-  background: var(--accent-dim);
-}
-
-/* 危险面按钮 */
 .btn-danger,
 [data-theme="dark"] .btn-danger,
 [data-theme="light"] .btn-danger {
@@ -457,12 +446,11 @@ input[type="radio"] {
 }
 
 .btn-sm {
-  min-height: var(--control-h-sm);
+  min-height: 28px;
   padding: 0 10px;
   font-size: var(--fs-xs);
 }
 
-/* 图标按钮：全站的「正方形、无边框、hover 提亮」语言 */
 .icon-btn {
   display: inline-grid;
   place-items: center;
@@ -479,13 +467,10 @@ input[type="radio"] {
 
 .icon-btn:hover:not(:disabled) {
   color: var(--text);
-  background: var(--panel-2);
+  background: var(--hover-fill);
 }
 
-.icon-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+.icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .icon-btn.danger:hover:not(:disabled),
 .icon-btn.icon-danger:hover:not(:disabled) {
@@ -493,15 +478,18 @@ input[type="radio"] {
   background: var(--danger-soft);
 }
 
-/* ------------------------------------------------------------------ 面板与卡片 */
-.panel {
-  border-radius: var(--radius);
+/* ------------------------------------------------------------------ 面板与卡片（Miyabi Card 风格） */
+.panel,
+.card {
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
   background: var(--panel);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur) ease, background-color var(--dur) ease;
 }
 
-.panel::before { display: none; }
+.panel::before,
+.card::after { display: none; }
 
 .panel > h2,
 .panel-head h2 {
@@ -511,105 +499,77 @@ input[type="radio"] {
   color: var(--text);
 }
 
-.card {
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--panel);
-  box-shadow: none;
-  transition: border-color var(--dur) ease, background-color var(--dur) ease;
-}
+.card:hover { border-color: var(--line-strong); }
+.card small { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; }
+.card strong { font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
+.card span { color: var(--muted); font-size: var(--fs-xs); }
 
-.card::after { display: none; }
-
-.card:hover {
-  border-color: var(--line-strong);
-}
-
-.card small {
-  color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-}
-
-.card strong {
-  font-family: var(--font-sans);
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.card span {
-  color: var(--muted);
-  font-size: var(--fs-xs);
-}
-
-/* ------------------------------------------------------------------ 胶囊 / 标签 / 徽章 */
+/* ------------------------------------------------------------------ 胶囊 / 徽章（Miyabi 圆形 pill） */
 .pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   min-height: var(--control-h-sm);
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  border: 1px solid transparent;
-  background: var(--panel-2);
-  color: var(--text-secondary);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
   cursor: pointer;
   user-select: none;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 .pill:hover {
-  background: var(--panel-3);
+  background: var(--hover-fill);
   color: var(--text);
 }
 
 .pill.is-active {
-  background: var(--accent-soft) !important;
-  border-color: var(--accent-line) !important;
-  color: var(--accent) !important;
-  font-weight: 600;
+  background: var(--accent-fill) !important;
+  border-color: var(--accent-fill) !important;
+  color: var(--accent-ink) !important;
+  font-weight: 500;
 }
 
 .pill.is-active[data-status="pending"] {
   background: var(--warn-soft) !important;
-  border-color: color-mix(in srgb, var(--warn) 45%, transparent) !important;
+  border-color: var(--warn) !important;
   color: var(--warn-text) !important;
 }
 
 .pill.is-active[data-status="incompatible"] {
   background: var(--danger-soft) !important;
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent) !important;
+  border-color: var(--danger) !important;
   color: var(--danger-text) !important;
 }
 
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
-  padding: 2px 9px;
-  border-radius: var(--radius-xs);
+  min-height: 22px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
   font-family: var(--font-sans);
-  font-size: var(--fs-2xs);
-  background: var(--panel-2);
-  border: 1px solid transparent;
-  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 .tag-chip:hover,
 .tag-chip:focus-visible {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+  background: var(--hover-fill);
+  border-color: var(--line-strong);
 }
 
 .filter-chip {
@@ -618,12 +578,12 @@ input[type="radio"] {
   gap: 6px;
   min-height: 26px;
   padding: 2px 10px;
-  border-radius: var(--radius-xs);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  color: var(--accent);
-  font-size: var(--fs-2xs);
-  font-weight: 400;
+  border-radius: var(--radius-pill);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 
 .badge,
@@ -632,32 +592,29 @@ input[type="radio"] {
   align-items: center;
   gap: 4px;
   min-height: 20px;
-  padding: 1px 7px;
-  border-radius: var(--radius-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
   font-family: var(--font-sans);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  line-height: 1.3;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.2;
   letter-spacing: 0;
   border: 1px solid transparent;
 }
 
-/* legacy.css 给所有徽章加了一个小圆点，Emby 的徽章不加。 */
 .badge::before,
 .status-badge::before { display: none; }
 
 .badge.success,
 .status-badge.success,
 .status-badge.done {
-  background: var(--ok-soft) !important;
-  color: var(--ok-text) !important;
-  border-color: transparent;
+  background: var(--library) !important;
+  color: #fff !important;
 }
 
 .badge.manual {
-  background: var(--info-soft) !important;
-  color: var(--info-text) !important;
-  border-color: transparent;
+  background: var(--ok) !important;
+  color: #fff !important;
 }
 
 .badge.pending,
@@ -665,7 +622,6 @@ input[type="radio"] {
 .status-badge.confirm {
   background: var(--warn-soft) !important;
   color: var(--warn-text) !important;
-  border-color: transparent;
 }
 
 .badge.incompatible,
@@ -673,62 +629,52 @@ input[type="radio"] {
 .status-badge.failed {
   background: var(--danger-soft) !important;
   color: var(--danger-text) !important;
-  border-color: transparent;
 }
 
 .badge.running,
 .status-badge.running {
-  background: var(--accent-soft) !important;
-  color: var(--accent) !important;
-  border-color: transparent;
+  background: var(--info-soft) !important;
+  color: var(--info-text) !important;
 }
 
 .protocol {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 500;
   background: var(--panel-2);
-  border: 1px solid transparent;
-  color: var(--accent);
+  border: 1px solid var(--line);
+  color: var(--text);
 }
 
-.protocol.ed2k {
-  color: var(--danger-text);
-  background: var(--danger-soft);
-}
+.protocol.ed2k { color: var(--danger-text); background: var(--danger-soft); border-color: transparent; }
 
 .config-tag {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 500;
   background: var(--panel-2);
-  border: 1px solid transparent;
-  color: var(--dim);
+  color: var(--muted);
 }
 
-.config-tag.live {
-  background: var(--ok-soft);
-  border-color: transparent;
-  color: var(--ok-text);
-}
+.config-tag.live { background: var(--ok-soft); color: var(--ok-text); }
 
 .source-badge {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius-xs);
-  padding: 2px 9px;
-  font-size: var(--fs-2xs);
-  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 2px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 
-/* ------------------------------------------------------------------ 表格（全站共用基线） */
+/* ------------------------------------------------------------------ 表格 */
 :where(table) {
   width: 100%;
   border-collapse: collapse;
@@ -736,12 +682,12 @@ input[type="radio"] {
 }
 
 :where(thead th) {
-  padding: 9px 12px;
+  padding: 10px 12px;
   background: transparent;
   color: var(--muted);
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--line);
@@ -756,39 +702,33 @@ input[type="radio"] {
 }
 
 :where(tbody tr:last-child td) { border-bottom: 0; }
-
 :where(tbody tr) { transition: background-color var(--dur-fast) ease; }
+:where(tbody tr:hover) { background: var(--hover-fill); }
 
-:where(tbody tr:hover) { background: var(--panel-2); }
-
-/* ------------------------------------------------------------------ 等宽文本 */
-.mono,
-code,
-kbd {
-  font-family: var(--font-mono);
-  font-size: 0.94em;
-}
+/* ------------------------------------------------------------------ 等宽 / Kbd */
+.mono, code, kbd { font-family: var(--font-mono); font-size: 0.92em; }
 
 code {
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: var(--radius-xs);
-  border: 1px solid transparent;
   background: var(--panel-2);
-  color: var(--text-secondary);
+  color: var(--text);
 }
 
 kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--line-strong);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 0;
   background: var(--panel-2);
   color: var(--muted);
-  font-size: var(--fs-2xs);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1;
 }
 
@@ -808,25 +748,11 @@ kbd {
 }
 
 .empty svg,
-.empty-state svg {
-  color: var(--dim);
-  margin-bottom: 4px;
-  opacity: 0.7;
-}
-
+.empty-state svg { color: var(--muted); margin-bottom: 4px; opacity: 0.65; }
 .empty p,
-.empty-state p {
-  margin: 0;
-  font-size: var(--fs-base);
-  font-weight: 600;
-  color: var(--text);
-}
-
+.empty-state p { margin: 0; font-size: var(--fs-base); font-weight: 600; color: var(--text); }
 .empty small,
-.empty-state small {
-  font-size: var(--fs-sm);
-  color: var(--dim);
-}
+.empty-state small { font-size: var(--fs-sm); color: var(--muted); }
 
 /* ------------------------------------------------------------------ 提示 / 警告 */
 .auth-error,
@@ -855,13 +781,13 @@ kbd {
   margin: 12px 0;
 }
 
-/* ------------------------------------------------------------------ 详情页区块（全站共用） */
+/* ------------------------------------------------------------------ 详情页区块 */
 .detail-section {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 18px 20px;
-  margin-bottom: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin-bottom: 24px;
   box-shadow: none;
 }
 
@@ -869,8 +795,8 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
-  font-size: var(--fs-md);
+  margin: 0 0 14px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
 }
@@ -879,17 +805,14 @@ kbd {
   font-size: var(--fs-xs);
   font-family: var(--font-sans);
   font-weight: 400;
-  color: var(--dim);
-  background: none;
-  padding: 0;
-  border: 0;
+  color: var(--muted);
 }
 
 .detail-plot {
   max-width: 76ch;
   font-size: var(--fs-base);
   line-height: 1.75;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
 .plot-toggle,
@@ -898,37 +821,34 @@ kbd {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--text);
   font: 500 var(--fs-sm) var(--font-sans);
   cursor: pointer;
 }
 
 .plot-toggle:hover,
-.react-detail-text-button:hover { color: var(--accent-strong); }
+.react-detail-text-button:hover { text-decoration: underline; }
 
 details summary { cursor: pointer; user-select: none; }
 
-/* ------------------------------------------------------------------ 顶栏面包屑 / 页面标题（历史类名） */
 .crumb {
-  color: var(--accent);
+  color: var(--muted);
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0;
+  font-weight: 500;
 }
 
-/* ------------------------------------------------------------------ 通知 Toast
-   Emby 的 toast 在左下角，用一条圆角 3px 的窄条，不做玻璃模糊。 */
+/* ------------------------------------------------------------------ 通知 Toast（Miyabi Sonner 风格：右上角圆角卡片） */
 .toasts {
   position: fixed;
   z-index: var(--z-toast);
-  bottom: 24px;
-  left: 24px;
+  top: 16px;
+  right: 16px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(380px, calc(100vw - 32px));
   pointer-events: none;
 }
 
@@ -936,67 +856,53 @@ details summary { cursor: pointer; user-select: none; }
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-height: 40px;
   padding: 10px 16px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius);
   font-size: var(--fs-sm);
-  font-weight: 400;
+  font-weight: 500;
   line-height: 1.45;
-  color: #fff;
-  background: rgba(32, 32, 32, 0.94);
-  border: 1px solid var(--line-overlay);
-  box-shadow: var(--shadow-strong);
-  animation: toast-in var(--dur-slow) var(--ease) both;
-}
-
-[data-theme="light"] .toast {
   color: var(--text);
-  background: var(--panel);
-  border-color: var(--line);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-strong);
+  animation: toast-in var(--dur) var(--ease) both;
 }
 
-.toast.ok {
-  border-color: var(--accent-line);
-  color: var(--ok-text);
-}
-
-.toast.error {
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
-  color: var(--danger-text);
-}
-
+.toast.ok { border-color: var(--line); color: var(--text); }
+.toast.error { border-color: rgba(225, 29, 72, 0.35); color: var(--danger-text); }
 .toast.out { animation: toast-out var(--dur) var(--ease) both; }
 
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes toast-out {
-  to { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 0; transform: translateY(-6px); }
 }
 
 /* ------------------------------------------------------------------ 进度条 */
 .scan-progress {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
 }
 
 .scan-progress-head strong { color: var(--text); }
 
 .scan-progress-bar {
-  height: 4px;
+  height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--panel-3);
+  background: var(--panel-2);
   overflow: hidden;
 }
 
 .scan-progress-bar i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
   transition: width var(--dur-slow) var(--ease);
 }
 
@@ -1007,166 +913,10 @@ details summary { cursor: pointer; user-select: none; }
   border-radius: var(--radius-sm);
 }
 
-/* ------------------------------------------------------------------ 登录页 */
-.auth-root,
-[data-theme="light"] .auth-root,
-[data-theme="dark"] .auth-root {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  padding: 24px;
-  background: var(--bg);
-}
-
-.auth-card,
-[data-theme="light"] .auth-card,
-[data-theme="dark"] .auth-card {
-  width: min(400px, 100%);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-strong);
-  padding: 32px 28px;
-}
-
-.auth-card::before { display: none; }
-
-.auth-card h1 {
-  margin: 0 0 6px;
-  font-family: var(--font-sans);
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 24px;
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-.auth-brand-mark {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-pill);
-  color: #fff;
-  background: var(--accent-fill);
-  box-shadow: none;
-}
-
-.auth-card .eyebrow,
-.auth-root .eyebrow {
-  margin: 0 0 10px;
-  color: var(--accent);
-  font-family: var(--font-sans);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
-
-.auth-copy {
-  margin: 0 0 22px;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  line-height: 1.7;
-}
-
-.auth-form {
-  display: grid;
-  gap: 14px;
-}
-
-.auth-form label,
-.auth-root .auth-form label {
-  margin-bottom: 6px;
-  color: var(--muted);
-  font: 500 var(--fs-xs) var(--font-sans);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.auth-form input {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-base);
-}
-
-.auth-form .btn { min-height: 40px; }
-
-.auth-note {
-  margin: 18px 0 0;
-  color: var(--dim);
-  font-size: var(--fs-xs);
-  text-align: center;
-}
-
-.auth-theme-switch {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  z-index: 10;
-}
-
-.auth-theme-switch .theme-toggle {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  background: var(--panel);
-  cursor: pointer;
-  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
-}
-
-.auth-theme-switch .theme-toggle:hover {
-  color: var(--text);
-  border-color: var(--line-strong);
-}
-
-/* ------------------------------------------------------------------ 滚动条（Emby 式的极细滚动条） */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-::-webkit-scrollbar-track { background: transparent; }
-
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border: 3px solid transparent;
-  border-radius: var(--radius-pill);
-  background-clip: padding-box;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--dim);
-  background-clip: padding-box;
-  border: 2px solid transparent;
-}
-
-::-webkit-scrollbar-corner { background: transparent; }
-
-/* ------------------------------------------------------------------ 媒体图片隐藏开关 */
+/* ------------------------------------------------------------------ 隐藏图片开关 */
 .media-image-toggle.is-active {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--text);
+  background: var(--panel-2);
 }
 
 [data-hide-media="true"] .wall-poster img,
@@ -1180,76 +930,122 @@ details summary { cursor: pointer; user-select: none; }
   display: none !important;
 }
 
-/* ------------------------------------------------------------------ 弹层通用（深色高反差） */
+/* ------------------------------------------------------------------ 弹层通用 */
 .scrape-modal,
 [data-theme="light"] .scrape-modal,
 [data-theme="dark"] .scrape-modal {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-xl);
   color: var(--text);
+  box-shadow: var(--shadow-dialog);
 }
 
-.scrape-head {
-  border-bottom: 1px solid var(--line);
-}
+.scrape-head { border-bottom: 1px solid var(--line); }
 
 .scrape-candidate,
 [data-theme="light"] .scrape-candidate,
 [data-theme="dark"] .scrape-candidate {
   background: var(--panel-2);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .scrape-candidate.is-active,
 [data-theme="light"] .scrape-candidate.is-active,
 [data-theme="dark"] .scrape-candidate.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
+  background: var(--bg);
+  border-color: var(--accent-fill);
 }
 
 .scrape-diff-row.is-change,
 [data-theme="light"] .scrape-diff-row.is-change,
 [data-theme="dark"] .scrape-diff-row.is-change {
-  background: var(--accent-soft);
+  background: var(--panel-2);
   border-radius: var(--radius-xs);
 }
 
-/* ------------------------------------------------------------------ 层叠顺序（统一入口）
-   Emby 的全屏层是「不透明深色 + 纯色遮罩」，不做毛玻璃模糊。 */
 :where(.player-overlay, .react-player-overlay, .artwork-overlay, .scrape-overlay) {
   background: var(--scrim-strong);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
-/* ------------------------------------------------------------------ 组件历史类名的兜底修正 */
-/* theme.css 在 main.tsx 最后引入，因此这里的规则会覆盖 legacy.css 的同名规则。
-   下面几条专门修掉 legacy.css 中与 Emby 冲突的「装饰性」写法。 */
 .panel::before,
 .card::after,
 .auth-card::before,
-.item-hero::after { display: none; }
-
+.item-hero::after,
 .nav-item.is-active::before { display: none; }
 
-/* legacy.css 把首屏按钮做成上浮 + 渐变，Emby 不做位移 */
 .btn:hover { transform: none; }
 
-/* legacy.css 的 .pill.is-active 用实心强调色，统一改为低饱和选中态 */
-.pill.is-active,
-.pill.is-active[data-status="incompatible"],
-.pill.is-active[data-status="pending"] {
-  box-shadow: none;
+/* ------------------------------------------------------------------ Miyabi 共享 PageHeader（页面内大标题） */
+.miyabi-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  width: 100%;
 }
 
-/* ------------------------------------------------------------------ 响应式与偏好 */
+.miyabi-page-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+@media (min-width: 640px) {
+  .miyabi-page-header {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+}
+
+.miyabi-page-header.is-inline {
+  flex-direction: row;
+}
+
+.miyabi-page-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.miyabi-page-header-copy h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.miyabi-page-header-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.miyabi-page-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
 @media (max-width: 760px) {
+  .miyabi-page { gap: 18px; }
+  .miyabi-page-header-copy h1 { font-size: 28px; }
   :root {
     --content-pad-x: 14px;
-    --content-pad-y: 16px;
-    --topbar-h: 54px;
+    --content-pad-y: 14px;
   }
 }
 

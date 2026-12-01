@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Moon, Play, RefreshCw, Sun } from 'lucide-react'
+import { Moon, RefreshCw, Sun } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { resolveLoginTarget } from '../router/legacy-url'
 import { useReactAuthStore } from './auth-store'
@@ -105,15 +105,16 @@ export function LoginPage() {
           aria-label={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
           onClick={toggleTheme}
         >
-          {theme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+          {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
         </button>
       </div>
       <section className="auth-card">
-        <div className="auth-brand" aria-hidden="true">
-          <span className="auth-brand-mark"><Play size={16} fill="currentColor" /></span>
-          <span>Emby-go</span>
+        <div className="auth-card-header">
+          <h1>{initializing ? '建立管理员账户' : '欢迎回来'}</h1>
+          <p className="auth-card-description">
+            {initializing ? '请创建首个管理员账户' : '请输入您的账号和密码继续访问'}
+          </p>
         </div>
-        <h1>{initializing ? '建立管理员账户' : '欢迎回来'}</h1>
         <form id="auth-form" className="auth-form" onSubmit={submit}>
           <div className="field">
             <label htmlFor="auth-user">{initializing ? '管理员账号' : '用户名'}</label>

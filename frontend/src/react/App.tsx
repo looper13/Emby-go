@@ -11,6 +11,7 @@ import { useReactMediaWallStore } from './media-wall-store'
 import { useReactPlayerStore } from './player-store'
 import { useReactScheduledStore } from './scheduled-store'
 import { useReactScrapePreviewStore } from './scrape-preview-store'
+import { SettingsShell } from './pages/SettingsShell'
 
 const MediaWallPage = lazy(() => import('./media/MediaWallPage').then(module => ({ default: module.MediaWallPage })))
 const ItemDetailPage = lazy(() => import('./media/ItemDetailPage').then(module => ({ default: module.ItemDetailPage })))
@@ -98,21 +99,26 @@ const routes = [{
       children: [
         { path: 'overview', element: <AdminOnlyPage><OverviewPage /></AdminOnlyPage> },
         { path: 'favorites', element: <FavoritesPage /> },
-        { path: 'manual', element: <AdminOnlyPage><ManualPage /></AdminOnlyPage> },
-        { path: 'tasks', element: <AdminOnlyPage><TasksPage /></AdminOnlyPage> },
-        { path: 'probe', element: <AdminOnlyPage><ProbePage /></AdminOnlyPage> },
-        { path: 'apikeys', element: <AdminOnlyPage><ApiKeysPage /></AdminOnlyPage> },
-        { path: 'account', element: <AccountPage /> },
-        { path: 'users', element: <AdminOnlyPage><UsersPage /></AdminOnlyPage> },
-        { path: 'libraries', element: <AdminOnlyPage><LibrariesPage /></AdminOnlyPage> },
-        { path: 'settings', element: <AdminOnlyPage><SettingsPage /></AdminOnlyPage> },
         { path: 'actors', element: <AdminOnlyPage><ActorsPage /></AdminOnlyPage> },
-        { path: 'scrape', element: <AdminOnlyPage><ScrapePage /></AdminOnlyPage> },
-        { path: 'scheduled', element: <AdminOnlyPage><ScheduledPage /></AdminOnlyPage> },
         { path: 'r18', element: <R18CatalogPage /> },
         { path: 'r18/:libraryId/item/:id', element: <R18DetailPage /> },
         { path: 'items', element: <MediaWallPage /> },
         { path: 'item/:id', element: <ItemDetailPage /> },
+        {
+          element: <SettingsShell />,
+          children: [
+            { path: 'settings', element: <AdminOnlyPage><SettingsPage /></AdminOnlyPage> },
+            { path: 'libraries', element: <AdminOnlyPage><LibrariesPage /></AdminOnlyPage> },
+            { path: 'manual', element: <AdminOnlyPage><ManualPage /></AdminOnlyPage> },
+            { path: 'scrape', element: <AdminOnlyPage><ScrapePage /></AdminOnlyPage> },
+            { path: 'scheduled', element: <AdminOnlyPage><ScheduledPage /></AdminOnlyPage> },
+            { path: 'tasks', element: <AdminOnlyPage><TasksPage /></AdminOnlyPage> },
+            { path: 'probe', element: <AdminOnlyPage><ProbePage /></AdminOnlyPage> },
+            { path: 'apikeys', element: <AdminOnlyPage><ApiKeysPage /></AdminOnlyPage> },
+            { path: 'users', element: <AdminOnlyPage><UsersPage /></AdminOnlyPage> },
+            { path: 'account', element: <AccountPage /> },
+          ],
+        },
         { path: '*', element: <Navigate replace to="/overview" /> },
       ],
     },

@@ -1,169 +1,140 @@
 /* ==========================================================================
-   Emby-go · 全局搜索（顶栏搜索框触发器 + Ctrl/⌘+K 弹窗）
-   规范：圆角 ≤4px、字重只有 400/600、letter-spacing 全 0、hover 零位移，
-   过渡只列具体属性并用 var(--dur) / var(--ease)。
+   Emby-go · Miyabi 全局搜索（顶栏 SearchTrigger + cmdk CommandDialog）
    ========================================================================== */
 
-/* 顶栏搜索触发器：真实的输入框外观（4px 直角胶囊、--panel-2 底、无可见边框），
-   hover 只把底色换成 --hover-fill，不做描边加亮、不做位移。 */
-.react-console-search {
-  flex: 0 1 320px;
-  min-width: 0;
-  max-width: 320px;
-  margin-inline: auto;
-}
-
 .react-console-search-trigger {
-  width: 100%;
-  height: var(--control-h, 34px);
-  display: flex;
+  height: 32px;
+  display: inline-flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
-  padding: 0 var(--sp-2, 8px) 0 var(--sp-3, 12px);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--text-secondary, #bdbdbd);
-  background: var(--panel-2, #262626);
+  gap: 8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm, 8px);
+  color: var(--muted, #737373);
+  background: var(--panel-2, #f5f5f5);
+  font: 400 13px/1 var(--font-sans, sans-serif);
   cursor: pointer;
-  text-align: left;
-  font: inherit;
-  letter-spacing: 0;
-  transition: background-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    border-color var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1));
+  white-space: nowrap;
+  transition: background-color var(--dur-fast, 0.14s) ease, color var(--dur-fast, 0.14s) ease;
 }
-
-.react-console-search-trigger svg { flex: 0 0 auto; width: 16px; height: 16px; }
 
 .react-console-search-trigger:hover {
-  color: var(--text, #fff);
-  background: var(--hover-fill, rgba(255, 255, 255, .1));
-  border-color: transparent;
+  color: var(--text, #171717);
+  background: var(--panel-3, #ebebeb);
 }
 
 .react-console-search-trigger:focus-visible {
-  outline: 2px solid var(--accent, #6ccf65);
-  outline-offset: 1px;
-  border-color: var(--accent, #6ccf65);
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
-.react-console-search-trigger span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 400 var(--fs-base, 14px)/1 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+.react-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
 }
 
-.react-console-search-trigger kbd,
-.search-close-btn kbd {
-  flex: 0 0 auto;
-  padding: 2px var(--sp-1, 4px);
-  border: 1px solid var(--line-overlay, #2a2a2a);
-  border-radius: var(--radius-xs, 3px);
-  color: var(--dim, #7a7a7a);
-  background: transparent;
-  font: 400 var(--fs-2xs, 11px)/1.2 var(--font-mono, monospace);
-  letter-spacing: 0;
-  white-space: nowrap;
+.react-search-kbd kbd {
+  height: 18px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--line, #e5e5e5);
+  color: var(--muted, #737373);
+  font: 500 11px/1 var(--font-sans, sans-serif);
 }
 
 /* ------------------------------------------------------------------ 弹窗 */
 .search-backdrop {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-search, 110);
   inset: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: clamp(40px, 10vh, 96px) var(--sp-4, 16px) var(--sp-6, 24px);
-  background: rgba(0, 0, 0, .68);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
-  animation: search-fade-in var(--dur-fast, .14s) linear;
+  padding: clamp(48px, 12vh, 108px) 16px 24px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: search-fade-in 0.14s ease;
 }
 
 .search-modal {
   width: min(640px, 100%);
-  max-height: min(78dvh, 700px);
+  max-height: min(76dvh, 620px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--text, #fff);
-  background: var(--bg-elevated, var(--panel, #1a1a1a));
-  box-shadow: var(--shadow-dialog, 0 10px 48px rgba(0, 0, 0, .55));
-  animation: search-pop-in var(--dur, .2s) var(--ease, cubic-bezier(.2, 0, 0, 1));
+  border: 1px solid var(--line, #e5e5e5);
+  border-radius: var(--radius-lg, 14px);
+  color: var(--text, #171717);
+  background: var(--bg-elevated, #ffffff);
+  box-shadow: var(--shadow-dialog);
+  animation: search-pop-in 0.16s var(--ease, cubic-bezier(0.2, 0, 0, 1));
 }
 
 .search-header {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
-  min-height: 56px;
-  padding: 0 var(--sp-3, 12px) 0 var(--sp-4, 16px);
-  border-bottom: 1px solid var(--line, #2a2a2a);
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--line, #e5e5e5);
 }
 
-.search-header-icon { flex: 0 0 auto; color: var(--text-secondary, #bdbdbd); }
+.search-header-icon {
+  flex: 0 0 auto;
+  color: var(--muted, #737373);
+}
 
-.search-input {
+.search-input,
+.search-header input.search-input {
   min-width: 0;
   flex: 1;
   height: 40px;
-  border: 0;
-  outline: 0;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
   border-radius: 0;
-  color: var(--text, #fff);
-  background: transparent;
-  font: 400 var(--fs-md, 16px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  color: var(--text, #171717);
+  background: transparent !important;
+  font: 400 14px/1.4 var(--font-sans, sans-serif);
 }
 
-.search-input:focus { border: 0; box-shadow: none; }
-.search-input::placeholder { color: var(--dim, #7a7a7a); }
+.search-input::placeholder { color: var(--muted, #737373); }
 
 .search-clear-btn {
-  width: var(--control-h-sm, 28px);
-  height: var(--control-h-sm, 28px);
+  width: 26px;
+  height: 26px;
   display: grid;
   flex: 0 0 auto;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-pill, 999px);
-  color: var(--text-secondary, #bdbdbd);
+  border-radius: 9999px;
+  color: var(--muted);
   background: transparent;
   cursor: pointer;
-  transition: color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1)),
-    background-color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1));
 }
-.search-clear-btn:hover { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
+.search-clear-btn:hover { color: var(--text); background: var(--hover-fill); }
 
 .search-close-btn {
-  min-height: var(--control-h-sm, 28px);
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1, 4px);
+  gap: 4px;
   flex: 0 0 auto;
-  padding: 0 var(--sp-1, 4px);
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-xs, 3px);
-  color: var(--text-secondary, #bdbdbd);
+  border-radius: 6px;
+  color: var(--muted);
   background: transparent;
   cursor: pointer;
-  transition: color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1));
 }
-.search-close-btn:hover { color: var(--text, #fff); }
-.search-close-btn:focus-visible,
-.search-clear-btn:focus-visible {
-  outline: 2px solid var(--accent, #6ccf65);
-  outline-offset: 1px;
-}
+.search-close-btn:hover { color: var(--text); background: var(--hover-fill); }
 
 .search-loading-bar {
   position: relative;
@@ -173,13 +144,13 @@
   overflow: hidden;
   background: transparent;
 }
-.search-loading-bar.is-loading { background: var(--line, #2a2a2a); }
+.search-loading-bar.is-loading { background: var(--panel-2); }
 .search-loading-bar.is-loading::after {
   position: absolute;
   inset: 0 auto 0 0;
   width: 35%;
   content: '';
-  background: var(--accent-fill, #52b54b);
+  background: var(--accent-fill);
   animation: search-loading 1s infinite linear;
 }
 
@@ -188,61 +159,59 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2, 8px);
+  gap: 8px;
   overflow-y: auto;
-  padding: var(--sp-1, 4px) var(--sp-2, 8px) var(--sp-3, 12px);
+  padding: 8px;
   overscroll-behavior: contain;
 }
 
-.search-group { display: flex; flex-direction: column; gap: 1px; }
+.search-group { display: flex; flex-direction: column; gap: 2px; }
 
 .search-group-title {
   display: flex;
   align-items: center;
-  gap: var(--sp-1, 4px);
-  padding: var(--sp-3, 12px) var(--sp-2, 8px) var(--sp-1, 4px);
-  color: var(--text-secondary, #bdbdbd);
-  font: 400 var(--fs-sm, 13px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-transform: none;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  color: var(--muted);
+  font: 500 12px/1.3 var(--font-sans, sans-serif);
 }
 
 .search-dialog-item {
   width: 100%;
-  min-height: var(--row-h, 44px);
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: var(--sp-3, 12px);
-  padding: var(--sp-1, 4px) var(--sp-2, 8px);
+  gap: 12px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: var(--radius-xs, 3px);
+  border-radius: var(--radius-sm, 8px);
   color: inherit;
   background: transparent;
   cursor: pointer;
   text-align: left;
   font: inherit;
-  transition: background-color var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1));
+  transition: background-color 0.12s ease;
 }
 
 .search-dialog-item:hover,
-.search-dialog-item.is-selected { background: var(--hover-strong, rgba(255, 255, 255, .2)); }
-.search-dialog-item:focus-visible { outline: 2px solid var(--accent, #6ccf65); outline-offset: -2px; }
+.search-dialog-item.is-selected {
+  background: var(--panel-2, #f5f5f5);
+}
 
 .search-item-thumb {
-  width: 32px;
-  height: 46px;
+  width: 72px;
+  height: 48px;
   display: grid;
-  flex: 0 0 32px;
+  flex: 0 0 72px;
   place-items: center;
   overflow: hidden;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-xs, 3px);
-  background: var(--panel-2, #262626);
+  border-radius: 6px;
+  background: var(--panel-2);
 }
 
 .search-item-thumb img,
 .search-item-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.thumb-icon-fallback { color: var(--dim, #7a7a7a); }
+.thumb-icon-fallback { color: var(--muted); }
 
 .search-item-avatar {
   width: 38px;
@@ -251,128 +220,81 @@
   flex: 0 0 38px;
   place-items: center;
   overflow: hidden;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--panel-2, #262626);
+  border-radius: 9999px;
+  background: var(--panel-2);
 }
 
-.avatar-letter { color: var(--text-secondary, #bdbdbd); font: 400 var(--fs-md, 16px)/1 var(--font-sans, sans-serif); }
+.avatar-letter { color: var(--muted); font: 500 14px/1 var(--font-sans, sans-serif); }
 
 .search-item-icon-box {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   display: grid;
-  flex: 0 0 38px;
+  flex: 0 0 36px;
   place-items: center;
-  border: 1px solid var(--line, #2a2a2a);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--accent, #6ccf65);
-  background: var(--panel-2, #262626);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-2);
 }
 
-.search-item-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.search-item-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .search-item-title {
   overflow: hidden;
-  color: var(--text, #fff);
-  font: 400 var(--fs-base, 14px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  color: var(--text);
+  font: 500 14px/1.35 var(--font-sans, sans-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .search-item-sub {
   overflow: hidden;
-  color: var(--text-secondary, #bdbdbd);
-  font: 400 var(--fs-xs, 12px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  color: var(--muted);
+  font: 400 12px/1.35 var(--font-sans, sans-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .item-enter-icon {
   flex: 0 0 auto;
-  color: var(--accent, #6ccf65);
+  color: var(--muted);
   opacity: 0;
-  transition: opacity var(--dur-fast, .14s) var(--ease, cubic-bezier(.2, 0, 0, 1));
+  transition: opacity 0.12s ease;
 }
 .search-dialog-item.is-selected .item-enter-icon { opacity: 1; }
 
 .search-empty {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1, 4px);
-  padding: var(--sp-8, 40px) var(--sp-5, 20px);
-  color: var(--text-secondary, #bdbdbd);
+  gap: 4px;
+  padding: 40px 20px;
+  color: var(--muted);
   text-align: center;
 }
-.search-empty p { margin: 0; font: 400 var(--fs-base, 14px)/1.5 var(--font-sans, sans-serif); }
-.search-empty small { color: var(--dim, #7a7a7a); font: 400 var(--fs-xs, 12px)/1.5 var(--font-sans, sans-serif); }
+.search-empty p { margin: 0; font: 500 14px/1.5 var(--font-sans, sans-serif); color: var(--text); }
+.search-empty small { color: var(--muted); font: 400 12px/1.5 var(--font-sans, sans-serif); }
 
 .search-footer {
   display: flex;
   align-items: center;
-  gap: var(--sp-4, 16px);
-  padding: var(--sp-2, 8px) var(--sp-4, 16px);
-  border-top: 1px solid var(--line, #2a2a2a);
-  background: transparent;
+  gap: 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--sidebar-bg, #fafafa);
 }
+
 .search-shortcut {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1, 4px);
-  color: var(--dim, #7a7a7a);
-  font: 400 var(--fs-xs, 12px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-}
-.search-shortcut kbd {
-  padding: 1px var(--sp-1, 4px);
-  border: 1px solid var(--line-overlay, #2a2a2a);
-  border-radius: var(--radius-xs, 3px);
-  color: var(--text-secondary, #bdbdbd);
-  background: transparent;
-  font: 400 var(--fs-2xs, 11px)/1.3 var(--font-mono, monospace);
+  gap: 4px;
+  color: var(--muted);
+  font: 400 12px/1.4 var(--font-sans, sans-serif);
 }
 
-/* 平板：搜索框收窄，隐藏快捷键提示（保留文字） */
-@media (max-width: 1100px) {
-  .react-console-search { flex: 0 1 240px; max-width: 240px; }
-  .react-console-search-trigger kbd { display: none; }
-}
-
-/* 手机：搜索退化为与顶栏图标按钮同尺寸的方形按钮 */
 @media (max-width: 760px) {
-  .react-console-search { flex: 0 0 var(--control-h, 34px); width: var(--control-h, 34px); max-width: var(--control-h, 34px); margin: 0; }
-  .react-console-search-trigger {
-    width: var(--control-h, 34px);
-    height: var(--control-h, 34px);
-    justify-content: center;
-    padding: 0;
-    border-radius: var(--radius-sm, 4px);
-    background: transparent;
-  }
-  .react-console-search-trigger span,
-  .react-console-search-trigger kbd { display: none; }
-  .react-console-search-trigger:hover { background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-
-  .search-backdrop { padding: max(12px, env(safe-area-inset-top)) var(--sp-2, 8px) var(--sp-3, 12px); }
-  .search-modal { max-height: min(84dvh, 720px); }
-  .search-header { gap: var(--sp-2, 8px); min-height: 52px; padding: 0 var(--sp-2, 8px) 0 var(--sp-3, 12px); }
-  .search-input { font-size: 16px; } /* iOS 聚焦时避免页面强制放大 */
-  .search-dialog-item { min-height: var(--row-h, 44px); gap: var(--sp-2, 8px); }
-  .search-footer { justify-content: space-between; gap: var(--sp-1, 4px); padding: var(--sp-2, 8px) var(--sp-2, 8px); }
-  .search-shortcut { font-size: var(--fs-2xs, 11px); }
-  .search-item-thumb { flex-basis: 28px; width: 28px; height: 40px; }
+  .react-search-kbd { display: none; }
+  .search-backdrop { padding: max(12px, env(safe-area-inset-top)) 10px 16px; }
+  .search-input { font-size: 16px !important; }
 }
 
 @keyframes search-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes search-pop-in { from { transform: translateY(-6px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes search-pop-in { from { transform: scale(0.98); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes search-loading { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .search-backdrop,
-  .search-modal,
-  .search-loading-bar.is-loading::after { animation: none; }
-  .search-dialog-item,
-  .search-clear-btn,
-  .search-close-btn,
-  .item-enter-icon,
-  .react-console-search-trigger { transition: none; }
-}

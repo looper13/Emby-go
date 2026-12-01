@@ -1,290 +1,558 @@
 /* ==========================================================================
-   媒体海报墙 · 对齐 Emby Web（docs/EMBY-VISUAL-SPEC.md §5.4 / §6.2）
-   - 行/列：横距 --sp-3(12px)、纵距 --sp-6(24px)；列宽走断点 3→4→5→6→8→10
-   - 海报：2:3、圆角 --radius-sm(4px)、无静态描边、阴影 --shadow-card
-   - hover：零位移、图片不缩放，只淡入 rgba(0,0,0,.5) 遮罩（--card-veil）+ 播放入口
-   - 字重只用 400/600，字距恒 0，过渡只用 --dur/--ease
+   Emby-go · Miyabi 3:2 横版媒体卡片与 4 列网格
+   参考 ScreenShot_2026-09-19_131853_357.png + movie-card.tsx + movie-grid-layout.tsx：
+   - 网格：1 -> sm:2 -> lg:3 -> xl:4 列，gap 12px / sm:16px / lg:24px
+   - 卡片：3:2 横版，圆角 16px，1px --line 描边，模糊封面垫底 + object-contain 前景
+   - 徽章：左上角毛玻璃胶囊（番号/状态），右上角黑底毛玻璃评分胶囊（★ 9.0）
+   - 标题：卡片内左下角渐变黑遮罩 + 白色标题 & 副标题，hover 显示中央 48px 播放圆钮
    ========================================================================== */
 
 .react-media-wall {
   min-width: 0;
-  --wall-card-columns: 5;
-  --wall-col-gap: var(--sp-3, 12px);
-  --wall-row-gap: var(--sp-6, 24px);
-  --card-veil: rgba(0, 0, 0, .5);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-/* Emby 的栅格是百分比列宽（各列等宽、gap 最小），断点来自 §5.4 */
 .react-wall-grid {
   display: grid;
-  grid-template-columns: repeat(var(--wall-card-columns, 5), minmax(0, 1fr));
+  grid-template-columns: repeat(1, minmax(0, 1fr));
   align-items: start;
-  column-gap: var(--wall-col-gap, 12px);
-  row-gap: var(--wall-row-gap, 24px);
+  gap: 12px;
 }
 
-.react-wall-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 640px) {
+  .react-wall-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
 
-/* ---------------------------------------------------------------- 页头一行 */
-.react-wall-heading { display: flex; align-items: center; gap: var(--sp-3, 12px); min-height: var(--control-h, 34px); margin: 0 0 var(--sp-3, 12px); }
-.react-wall-count {
-  flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden;
-  color: var(--dim, #7a7a7a); font-size: var(--fs-sm, 13px); font-weight: 400; line-height: 1.4;
-  text-overflow: ellipsis; white-space: nowrap;
+@media (min-width: 1024px) {
+  .react-wall-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
 }
-.react-wall-heading-actions { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-2, 8px); }
-.react-wall-heading-actions .react-primary-button {
-  height: var(--control-h, 34px); padding: 0 var(--sp-3, 12px);
-  border-color: var(--line-overlay, rgba(255, 255, 255, .14));
-  border-radius: var(--radius-sm, 4px); color: var(--text, #fff);
-  background: transparent; font: 600 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif);
-}
-.react-wall-heading-actions .react-primary-button:hover:not(:disabled) {
-  border-color: var(--line-overlay, rgba(255, 255, 255, .14));
-  background: var(--hover-fill, rgba(255, 255, 255, .1));
-}
-.react-wall-heading-actions .react-primary-button:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 2px; }
 
-/* ---------------------------------------------------------------- 分段控件：无面板，只有底线 + 2px 指示条 */
-.react-wall-controls { position: relative; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+@media (min-width: 1280px) {
+  .react-wall-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.react-wall-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- 分段控件（Miyabi TabsList） */
+.react-wall-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
 .react-wall-type-tabs {
-  display: flex; align-items: center; gap: 0; width: 100%; min-height: var(--control-h, 34px); margin: 0;
-  padding: 0; border: 0; border-bottom: 1px solid var(--line-soft, var(--line, #2a2a2a));
-  background: transparent; overflow-x: auto; scrollbar-width: none;
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius, 10px);
+  background: var(--panel-2, #f5f5f5);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+
 .react-wall-type-tabs::-webkit-scrollbar { height: 0; }
+
 .react-wall-type-tabs button {
-  position: relative; height: var(--control-h, 34px); display: inline-flex; align-items: center; gap: var(--sp-2, 8px);
-  padding: 0 var(--sp-3, 12px); border: 0; border-radius: 0;
-  color: var(--text-secondary, #bdbdbd); background: transparent;
-  font: 600 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif); letter-spacing: 0; white-space: nowrap;
-  cursor: pointer; transition: color var(--dur, .2s) var(--ease, ease);
+  position: relative;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-xs, 6px);
+  color: var(--muted);
+  background: transparent;
+  font: 500 13px/1 var(--font-sans, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
-.react-wall-type-tabs button::after {
-  content: ''; position: absolute; inset: auto 0 -1px; height: 2px;
-  background: var(--accent-dim, #52b54b); opacity: 0;
-  transition: opacity var(--dur, .2s) var(--ease, ease);
-}
-.react-wall-type-tabs button svg { width: 16px; height: 16px; color: inherit; }
-.react-wall-type-tabs button:hover { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-.react-wall-type-tabs button[aria-pressed="true"] { color: var(--text, #fff); }
-.react-wall-type-tabs button[aria-pressed="true"]::after { opacity: 1; }
-.react-wall-type-tabs button:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: -2px; }
-.react-wall-type-tabs small { color: var(--dim, #7a7a7a); font: 400 var(--fs-2xs, 11px)/1 var(--font-sans, sans-serif); font-variant-numeric: tabular-nums; }
-.react-wall-type-tabs button[aria-pressed="true"] small { color: var(--muted, #9b9b9b); }
 
-/* ---------------------------------------------------------------- 卡片 */
+.react-wall-type-tabs button svg { width: 14px; height: 14px; color: inherit; }
+
+.react-wall-type-tabs button:hover { color: var(--text); }
+
+.react-wall-type-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: var(--shadow-card);
+}
+
+.react-wall-type-tabs small {
+  color: var(--muted);
+  font: 400 11px/1 var(--font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- Miyabi 3:2 影片卡片 */
 .react-wall-card {
-  position: relative; min-width: 0; display: grid; align-content: start; gap: var(--sp-1, 4px);
-  outline: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  position: relative;
+  min-width: 0;
+  display: block;
+  border-radius: var(--radius-xl, 16px);
+  outline: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.react-wall-card:focus-visible { border-radius: var(--radius-sm, 4px); outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 2px; }
 
-/* 海报：无静态描边，靠 --shadow-card 分层；只有 hover/focus 才出现极细 overlay 描边 */
+.react-wall-card:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
 .react-wall-poster {
-  position: relative; aspect-ratio: 2 / 3; overflow: hidden;
-  border: 0; border-radius: var(--radius-sm, 4px); background: var(--panel-2, #262626);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, .37)); isolation: isolate;
-  transition: box-shadow var(--dur, .2s) var(--ease, ease);
+  position: relative;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl, 16px);
+  background: var(--panel-2, #f5f5f5);
+  box-shadow: var(--shadow-card);
+  isolation: isolate;
 }
-.react-wall-card:hover .react-wall-poster { box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, .37)), 0 0 0 1px var(--line-overlay, rgba(255, 255, 255, .14)); }
-.react-wall-card:focus-visible .react-wall-poster { box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, .37)), 0 0 0 1px var(--accent-dim, #52b54b); }
 
-/* 海报图层必须在遮罩/角标之下：否则它会盖住播放钮，导致鼠标点到图层而不是按钮。 */
-.wall-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
-.react-wall-poster > .wall-art > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wall-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
 
-/* hover 遮罩：纯淡入，不位移、不缩放 */
-.wall-shade { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: var(--card-veil, rgba(0, 0, 0, .5)); opacity: 0; transition: opacity var(--dur, .2s) var(--ease, ease); }
+.wall-art-blur {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  transform: scale(1.25);
+  background-size: cover;
+  background-position: center;
+  filter: blur(24px) brightness(0.75);
+}
+
+.react-wall-poster > .wall-art > img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wall-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
 .react-wall-card:hover .wall-shade,
-.react-wall-card:focus-within .wall-shade,
-.react-wall-card:focus-visible .wall-shade { opacity: 1; }
+.react-wall-card:focus-within .wall-shade { opacity: 1; }
 
-.react-wall-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2, 8px); padding: var(--sp-4, 16px); color: var(--dim, #7a7a7a); background: var(--panel-2, #262626); text-align: center; }
-.react-wall-placeholder svg { opacity: .7; }
-.react-wall-placeholder span { display: -webkit-box; max-width: 100%; overflow: hidden; color: var(--muted, #9b9b9b); font-size: var(--fs-xs, 12px); line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow-wrap: anywhere; }
-.react-wall-placeholder.is-hidden { background: var(--panel-2, #262626); }
-.wall-noart { position: absolute; z-index: 2; bottom: var(--sp-2, 8px); left: 0; right: 0; color: rgba(255, 255, 255, .45); font-size: var(--fs-2xs, 11px); text-align: center; pointer-events: none; }
+.react-wall-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--muted);
+  background: var(--panel-2, #f5f5f5);
+  text-align: center;
+}
 
-/* hover 浮出标题条（Emby 卡片底部信息） */
-.wall-card-overlay { position: absolute; z-index: 2; inset: auto 0 0; display: flex; align-items: flex-end; gap: var(--sp-2, 8px); padding: var(--sp-2, 8px); color: #fff; pointer-events: none; opacity: 0; transition: opacity var(--dur, .2s) var(--ease, ease); }
-.react-wall-card:hover .wall-card-overlay,
-.react-wall-card:focus-within .wall-card-overlay,
-.react-wall-card:focus-visible .wall-card-overlay { opacity: 1; }
-.wall-card-overlay strong { flex: 1 1 auto; min-width: 0; overflow: hidden; font: 400 var(--fs-sm, 13px)/1.35 var(--font-sans, sans-serif); text-overflow: ellipsis; white-space: nowrap; }
-.wall-card-rating { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; color: #fff; font: 400 var(--fs-sm, 13px)/1.35 var(--font-sans, sans-serif); font-variant-numeric: tabular-nums; }
-.wall-card-rating svg { width: 12px; height: 12px; color: var(--star, #ffa500); }
+.react-wall-placeholder svg { opacity: 0.55; }
+.react-wall-placeholder span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
 
-/* ---------------------------------------------------------------- 角标：直角小方块 --radius-xs */
-.wall-badges { position: absolute; top: var(--sp-1, 4px); left: var(--sp-1, 4px); z-index: 6; display: flex; flex-wrap: wrap; gap: var(--sp-1, 4px); max-width: calc(100% - var(--sp-2, 8px)); pointer-events: none; }
+.wall-noart {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, 18px);
+  color: var(--muted);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- 左上角毛玻璃角标 */
+.wall-badges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 4.5rem);
+  pointer-events: none;
+}
+
 .wall-badge {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 var(--sp-1, 4px);
-  border: 0; border-radius: var(--radius-xs, 3px); color: #fff;
-  background: rgba(0, 0, 0, .7); font-size: var(--fs-2xs, 11px); font-weight: 600; line-height: 1;
-  letter-spacing: 0; white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9999px;
+  color: #171717;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+
+[data-theme="dark"] .wall-badge {
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #fafafa;
+  background: rgba(23, 23, 23, 0.82);
+}
+
 .wall-badge.played,
-.wall-badge.success { background: var(--accent-dim, #52b54b); }
-.wall-badge.manual { background: rgba(0, 0, 0, .7); }
-.wall-badge.fav { padding: 0 3px; background: var(--favorite, #ea3841); }
-.wall-badge.multi { background: rgba(0, 0, 0, .7); }
-.wall-badge.pending,
-.wall-badge.confirm { background: var(--warn, #ffa500); color: #101010; }
-.wall-badge.failed,
-.wall-badge.incompatible { background: var(--danger, #ea3841); }
-
-/* ---------------------------------------------------------------- 进度条：贴底全宽、4px、无圆角 */
-.wall-progress { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; height: var(--progress-h, 4px); overflow: hidden; background: rgba(255, 255, 255, .3); }
-.wall-progress i { display: block; height: 100%; border-radius: 0; background: var(--accent-dim, #52b54b); }
-
-/* ---------------------------------------------------------------- 中央播放钮：60px、rgba(0,0,0,.7)、无 blur */
-.wall-play {
-  position: absolute; top: 50%; left: 50%; z-index: 7; width: 60px; height: 60px;
-  display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
-  color: #fff; background: rgba(0, 0, 0, .7);
-  cursor: pointer; opacity: 0; pointer-events: none;
-  transform: translate(-50%, -50%);
-  transition: opacity var(--dur, .2s) var(--ease, ease), transform var(--dur, .2s) var(--ease, ease), background-color var(--dur-fast, .14s) ease;
+.wall-badge.success {
+  border-color: transparent;
+  color: #fff;
+  background: var(--ok, #059669);
 }
-.wall-play svg { width: 26px; height: 26px; margin-left: 2px; color: #fff; }
-/* 指针悬停在卡片上即视为可用（键盘用 focus-within / focus-visible）。
-   :has(.wall-play:hover) 让播放钮自身 hover 时保持可见——否则光标一移进按钮，
-   :hover 可能瞬间不再命中卡片层，按钮会「闪掉」，自动化点击因此判定元素不稳定。 */
+
+.wall-badge.fav {
+  border-color: transparent;
+  padding: 0 6px;
+  color: #fff;
+  background: var(--favorite, #e11d48);
+}
+
+.wall-badge.pending,
+.wall-badge.confirm {
+  border-color: transparent;
+  color: #fff;
+  background: var(--warn, #d97706);
+}
+
+.wall-badge.failed,
+.wall-badge.incompatible {
+  border-color: transparent;
+  color: #fff;
+  background: var(--danger, #e11d48);
+}
+
+/* ---------------------------------------------------------------- 右上角评分胶囊 */
+.wall-rating-pill {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.wall-rating-pill svg {
+  width: 13px;
+  height: 13px;
+  color: #facc15;
+}
+
+.react-wall-card:has(.wall-actions):hover .wall-rating-pill,
+.react-wall-card:has(.wall-actions):focus-within .wall-rating-pill {
+  opacity: 0;
+}
+
+/* ---------------------------------------------------------------- 底部渐变叠层标题 */
+.wall-cover-caption {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 4;
+  padding: 32px 12px 12px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.45) 55%, transparent);
+  pointer-events: none;
+}
+
+.wall-cover-caption strong,
+.wall-cover-caption h3 {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.wall-cover-caption p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 进度条：内嵌于底部说明下 */
+.wall-progress {
+  margin-top: 6px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.wall-progress i {
+  display: block;
+  height: 100%;
+  background: var(--ok, #059669);
+}
+
+/* ---------------------------------------------------------------- 中央播放圆钮（48px 毛玻璃） */
+.wall-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 7;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.16s ease, background-color 0.14s ease, transform 0.14s ease;
+}
+
+.wall-play svg { width: 22px; height: 22px; margin-left: 2px; color: #fff; }
+
 .react-wall-card:hover .wall-play,
 .react-wall-card:focus-within .wall-play,
 .react-wall-card:focus-visible .wall-play,
 .react-wall-card:has(.wall-play:hover) .wall-play,
-.wall-play:hover { opacity: 1; pointer-events: auto; }
-.wall-play:hover { transform: translate(-50%, -50%) scale(1.4); background: rgba(0, 0, 0, .8); }
-.wall-play:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 3px; }
+.wall-play:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
 
-/* ---------------------------------------------------------------- 角落操作钮：hover/focus 浮现、圆形黑底 */
-.wall-actions { position: absolute; top: var(--sp-1, 4px); right: var(--sp-1, 4px); z-index: 8; display: flex; align-items: center; gap: var(--sp-1, 4px); opacity: 0; pointer-events: none; transition: opacity var(--dur, .2s) var(--ease, ease); }
+.wall-play:hover {
+  background: rgba(0, 0, 0, 0.75);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+/* ---------------------------------------------------------------- 管理角落操作钮 */
+.wall-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
 .react-wall-card:hover .wall-actions,
 .react-wall-card:focus-within .wall-actions,
-.react-wall-card:focus-visible .wall-actions { opacity: 1; pointer-events: auto; }
+.react-wall-card:focus-visible .wall-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .wall-actions .icon-btn {
-  width: 32px; height: 32px; display: grid; place-items: center; padding: 0;
-  border: 0; border-radius: 50%; color: #fff; background: rgba(0, 0, 0, .7);
-  cursor: pointer; transition: background-color var(--dur-fast, .14s) ease, color var(--dur-fast, .14s) ease;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
 }
-.wall-actions .icon-btn svg { width: 16px; height: 16px; }
-.wall-actions .icon-btn:hover:not(:disabled) { background: rgba(0, 0, 0, .9); }
-.wall-actions .icon-btn:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 1px; }
-.wall-actions .icon-btn:disabled { opacity: .5; cursor: progress; }
-.wall-actions .icon-btn.danger:hover:not(:disabled) { color: var(--danger-text, #ff6b72); }
 
-/* ---------------------------------------------------------------- 标题 / 副标题：400 字重、单行截断 */
-.react-wall-meta { display: grid; gap: 2px; min-width: 0; }
-.react-wall-meta strong {
-  overflow: hidden; color: var(--text, #fff);
-  font-size: var(--fs-base, 14px); font-weight: 400; line-height: 1.35; letter-spacing: 0;
-  text-overflow: ellipsis; white-space: nowrap;
-  transition: color var(--dur-fast, .14s) ease;
+.wall-actions .icon-btn svg { width: 14px; height: 14px; }
+.wall-actions .icon-btn:hover:not(:disabled) { background: rgba(0, 0, 0, 0.82); color: #fff; }
+.wall-actions .icon-btn.danger:hover:not(:disabled) { color: #fda4af; }
+
+/* ---------------------------------------------------------------- 骨架屏 */
+.react-wall-skeleton { min-width: 0; }
+.react-wall-skeleton-poster {
+  aspect-ratio: 3 / 2;
+  border-radius: var(--radius-xl, 16px);
+  background: var(--panel-2);
 }
-.react-wall-card:hover .react-wall-meta strong { color: var(--accent, #6ccf65); }
-.react-wall-meta small { min-height: 18px; display: flex; align-items: center; gap: 0; overflow: hidden; color: var(--dim, #7a7a7a); font-size: var(--fs-sm, 13px); font-weight: 400; line-height: 1.35; white-space: nowrap; }
-.react-wall-meta small > span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
-.react-wall-meta small > span + span::before { content: '·'; flex: 0 0 auto; margin: 0 var(--sp-1, 4px); color: var(--dim, #7a7a7a); }
-.react-wall-meta .meta-tag { flex: 0 1 auto; overflow: hidden; color: var(--muted, #9b9b9b); text-overflow: ellipsis; white-space: nowrap; }
-.react-wall-meta .meta-tag.mono { font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
-.react-wall-meta .meta-year,
-.react-wall-meta .meta-rating,
-.react-wall-meta .meta-protocol { flex: 0 0 auto; }
-.react-wall-meta .meta-rating { color: var(--muted, #9b9b9b); font-variant-numeric: tabular-nums; }
-.react-wall-meta .meta-rating svg { flex: 0 0 auto; width: 12px; height: 12px; color: var(--star, #ffa500); }
-.react-wall-meta .meta-orig { display: none; }
+.react-wall-skeleton-line,
+.react-wall-skeleton-line.is-short { display: none; }
 
-/* ---------------------------------------------------------------- 骨架：纯色占位，无动画 */
-.react-wall-skeleton { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1, 4px); }
-.react-wall-skeleton-poster { aspect-ratio: 2 / 3; border-radius: var(--radius-sm, 4px); background: var(--panel-2, #262626); }
-.react-wall-skeleton-line { height: 12px; border-radius: 2px; background: var(--panel-2, #262626); }
-.react-wall-skeleton-line.is-short { width: 52%; height: 10px; opacity: .7; }
-
-/* ---------------------------------------------------------------- 空态 / 错误 / 更多 */
+/* ---------------------------------------------------------------- 空态 / 错误 / 加载更多 */
 .react-wall-empty,
-.react-wall-error { display: grid; justify-items: center; place-content: center; gap: var(--sp-2, 8px); min-height: 220px; padding: var(--sp-6, 24px); border: 1px solid var(--line-soft, var(--line, #2a2a2a)); border-radius: var(--radius, 6px); background: var(--card-bg, rgba(36, 36, 36, .7)); text-align: center; }
-.react-wall-empty svg { color: var(--dim, #7a7a7a); }
-.react-wall-empty strong { color: var(--text, #fff); font-size: var(--fs-md, 16px); font-weight: 400; }
+.react-wall-error {
+  display: grid;
+  justify-items: center;
+  place-content: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl, 16px);
+  background: var(--panel);
+  text-align: center;
+}
+
+.react-wall-empty svg { color: var(--muted); opacity: 0.6; }
+.react-wall-empty strong { color: var(--text); font-size: 15px; font-weight: 600; }
 .react-wall-empty p,
-.react-wall-error p { max-width: 46ch; margin: 0; color: var(--dim, #7a7a7a); font-size: var(--fs-sm, 13px); line-height: 1.5; }
-.react-wall-error { border-color: var(--danger-soft, rgba(234, 56, 65, .14)); color: var(--danger-text, #ff6b72); }
+.react-wall-error p { max-width: 46ch; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.react-wall-error { border-color: rgba(225, 29, 72, 0.25); color: var(--danger-text); }
+
 .react-wall-error button,
-.react-tv-error button {
-  min-height: var(--control-h-sm, 28px); display: inline-flex; align-items: center; gap: var(--sp-1, 4px); padding: 0 var(--sp-3, 12px);
-  border: 1px solid var(--line-overlay, rgba(255, 255, 255, .14)); border-radius: var(--radius-sm, 4px);
-  color: var(--text-secondary, #bdbdbd); background: transparent; font: 400 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif);
-  cursor: pointer; transition: color var(--dur-fast, .14s) ease, background-color var(--dur-fast, .14s) ease;
+.react-tv-error button,
+.react-wall-more button {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  color: var(--text);
+  background: var(--bg);
+  font: 500 13px/1 var(--font-sans, sans-serif);
+  cursor: pointer;
 }
+
 .react-wall-error button:hover,
-.react-tv-error button:hover { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-
-.react-wall-more { min-height: 52px; display: grid; place-items: center; color: var(--dim, #7a7a7a); font-size: var(--fs-sm, 13px); }
-.react-wall-more button { height: var(--control-h, 34px); padding: 0 var(--sp-4, 16px); border: 1px solid var(--line-overlay, rgba(255, 255, 255, .14)); border-radius: var(--radius-sm, 4px); color: var(--text-secondary, #bdbdbd); background: transparent; font: 400 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif); cursor: pointer; transition: color var(--dur-fast, .14s) ease, background-color var(--dur-fast, .14s) ease; }
-.react-wall-more button:hover { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-.react-wall-more button:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: 2px; }
-
-.react-wall-task { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2, 8px); margin: 0 0 var(--sp-3, 12px); padding: var(--sp-2, 8px) var(--sp-3, 12px); border: 0; border-radius: var(--radius-sm, 4px); color: var(--text-secondary, #bdbdbd); background: var(--card-bg, rgba(36, 36, 36, .7)); font-size: var(--fs-sm, 13px); }
-.react-wall-task button { padding: 2px var(--sp-2, 8px); border: 0; border-radius: var(--radius-sm, 4px); color: var(--text-secondary, #bdbdbd); background: transparent; font: 400 var(--fs-sm, 13px) var(--font-sans, sans-serif); cursor: pointer; }
-.react-wall-task button:hover:not(:disabled) { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-.react-wall-task button:disabled { opacity: .55; cursor: progress; }
-
-/* 电视库视图切换：轻量分段，无边框 */
-.react-tv-view-tabs { width: fit-content; max-width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 0; margin: var(--sp-3, 12px) 0 var(--sp-1, 4px); padding: 0; border: 0; border-bottom: 1px solid var(--line-soft, var(--line, #2a2a2a)); border-radius: 0; background: transparent; }
-.react-tv-view-tabs button { position: relative; height: var(--control-h, 34px); padding: 0 var(--sp-3, 12px); border: 0; border-radius: 0; color: var(--text-secondary, #bdbdbd); background: transparent; font: 600 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif); cursor: pointer; transition: color var(--dur, .2s) var(--ease, ease); }
-.react-tv-view-tabs button::after { content: ''; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent-dim, #52b54b); opacity: 0; transition: opacity var(--dur, .2s) var(--ease, ease); }
-.react-tv-view-tabs button:hover { color: var(--text, #fff); background: var(--hover-fill, rgba(255, 255, 255, .1)); }
-.react-tv-view-tabs button[aria-selected="true"] { color: var(--text, #fff); background: transparent; }
-.react-tv-view-tabs button[aria-selected="true"]::after { opacity: 1; }
-.react-tv-view-tabs button:focus-visible { outline: var(--focus-outline, 2px solid var(--accent, #6ccf65)); outline-offset: -2px; }
-.react-tv-movie-label { margin: var(--sp-3, 12px) 0 var(--sp-2, 8px); color: var(--text, #fff); font: 600 var(--fs-md, 16px)/1.35 var(--font-sans, sans-serif); }
-
-/* ---------------------------------------------------------------- 海报栅格断点（§5.4） */
-@media (min-width: 500px) { .react-media-wall { --wall-card-columns: 3; } }
-@media (min-width: 700px) { .react-media-wall { --wall-card-columns: 4; } }
-@media (min-width: 800px) { .react-media-wall { --wall-card-columns: 5; } }
-@media (min-width: 1200px) { .react-media-wall { --wall-card-columns: 6; } }
-@media (min-width: 1400px) { .react-media-wall { --wall-card-columns: 7; } }
-@media (min-width: 1600px) { .react-media-wall { --wall-card-columns: 8; } }
-@media (min-width: 1920px) { .react-media-wall { --wall-card-columns: 9; } }
-@media (min-width: 2100px) { .react-media-wall { --wall-card-columns: 10; } }
-
-/* 窄屏：Emby 固定 3 列，播放钮常驻画面右下 */
-@media (max-width: 760px) {
-  .react-media-wall { --wall-card-columns: 3; --wall-col-gap: var(--sp-2, 8px); --wall-row-gap: var(--sp-4, 16px); }
-  .react-wall-heading { gap: var(--sp-2, 8px); margin-bottom: var(--sp-2, 8px); }
-  .react-wall-heading-actions { gap: var(--sp-1, 4px); }
-  .react-wall-heading-actions .react-primary-button { padding: 0 var(--sp-2, 8px); }
-  .react-wall-heading-actions .react-primary-button span { display: none; }
-  .react-wall-type-tabs button { padding: 0 var(--sp-2, 8px); }
-  .react-wall-meta strong { font-size: var(--fs-sm, 13px); }
-  .react-wall-meta small { font-size: var(--fs-xs, 12px); min-height: 16px; }
-  .wall-card-overlay { display: none; }
-  .wall-shade { opacity: .35; }
-  .wall-play { top: auto; right: var(--sp-1, 4px); bottom: var(--sp-1, 4px); left: auto; width: 36px; height: 36px; transform: none; opacity: .95; }
-  .wall-play svg { width: 18px; height: 18px; }
-  .react-wall-card:hover .wall-play,
-  .wall-play:hover { transform: none; }
-  .wall-actions { display: none; }
-  .wall-badges { top: var(--sp-1, 4px); left: var(--sp-1, 4px); gap: 2px; }
-  .wall-badge { height: 16px; padding: 0 3px; font-size: var(--fs-2xs, 11px); }
-  .wall-progress { height: var(--progress-h, 4px); }
+.react-tv-error button:hover,
+.react-wall-more button:hover {
+  background: var(--hover-fill);
 }
 
-/* 触摸设备：没有 hover，播放钮常驻 */
-@media (hover: none) {
-  .wall-play { opacity: .95; pointer-events: auto; }
-  .wall-actions { opacity: 1; pointer-events: auto; }
-  .wall-shade { opacity: .35; }
+.react-wall-more {
+  min-height: 52px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 13px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wall-play,
-  .wall-shade,
-  .wall-actions,
-  .wall-card-overlay,
-  .react-wall-type-tabs button::after,
-  .react-tv-view-tabs button::after { transition: none; }
-  .wall-play:hover { transform: translate(-50%, -50%); }
-  .react-wall-skeleton-poster { animation: none; }
+.react-wall-task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 10px);
+  color: var(--text);
+  background: var(--panel-2);
+  font-size: 13px;
+}
+
+.react-wall-task button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs, 6px);
+  color: var(--text);
+  background: var(--bg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 电视库视图切换 */
+.react-tv-view-tabs {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius, 10px);
+  background: var(--panel-2);
+}
+
+.react-tv-view-tabs button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-xs, 6px);
+  color: var(--muted);
+  background: transparent;
+  font: 500 13px/1 var(--font-sans, sans-serif);
+  cursor: pointer;
+}
+
+.react-tv-view-tabs button[aria-selected="true"] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: var(--shadow-card);
+}
+
+.react-tv-movie-label {
+  margin: 12px 0 8px;
+  color: var(--text);
+  font: 600 18px/1.35 var(--font-sans, sans-serif);
 }

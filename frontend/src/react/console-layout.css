@@ -1,55 +1,45 @@
 /* ==========================================================================
-   Emby-go · React 控制台外壳（侧栏 / 顶栏 / 抽屉 / 移动端导航）
-   按 Emby Web Dashboard 的官方范式实现（见 docs/EMBY-VISUAL-SPEC.md §6.1）：
-   - 侧栏常驻固定（--sidebar-w 232px / 收起 --sidebar-w-collapsed 68px），
-     --panel 底 + 1px --line 右描边，无圆角、无阴影
-   - 导航项 40px 高、14px 字号、字重 400、直角、无左侧装饰条；
-     选中 = 实心 --accent-dim(#52b54b) + 白字
-   - hover 只换底色（--hover-fill / --hover-strong），零位移零投影
-   - 顶栏 60px，--bg-soft 底，只留 1px --line 下边线（无毛玻璃、无阴影）
-   - 字重只有 400 / 600，letter-spacing 一律 0，过渡只列具体属性
-   所有 --console-* 都转指 theme.css 令牌并带 fallback，不依赖加载顺序。
+   Emby-go · Miyabi 控制台外壳（Sidebar variant="inset" + Sticky Blur Header）
    ========================================================================== */
 
 :root {
-  --console-bg: var(--bg, #101010);
-  --console-bg-soft: var(--bg-soft, #161616);
-  --console-panel: var(--panel, #1a1a1a);
-  --console-panel-raised: var(--panel-2, #262626);
-  --console-panel-high: var(--panel-3, #333333);
-  --console-line: var(--line, #2a2a2a);
-  --console-line-strong: var(--line-strong, #3d3d3d);
-  --console-text: var(--text, #ffffff);
-  --console-text-secondary: var(--text-secondary, var(--muted, #9b9b9b));
-  --console-muted: var(--muted, #9b9b9b);
-  --console-dim: var(--dim, #7a7a7a);
-  --console-accent: var(--accent, #6ccf65);
-  --console-accent-soft: var(--accent-soft, rgba(82, 181, 75, 0.18));
-  --console-accent-fill: var(--accent-fill, #52b54b);
-  --console-accent-fill-hover: var(--accent-fill-hover, #5cbe55);
-  --console-accent-dim: var(--accent-dim, #52b54b);
+  --console-bg: var(--bg, #ffffff);
+  --console-bg-soft: var(--bg-soft, #ffffff);
+  --console-panel: var(--panel, #ffffff);
+  --console-panel-raised: var(--panel-2, #f5f5f5);
+  --console-panel-high: var(--panel-3, #ebebeb);
+  --console-line: var(--line, #e5e5e5);
+  --console-line-strong: var(--line-strong, #d4d4d4);
+  --console-text: var(--text, #171717);
+  --console-text-secondary: var(--text-secondary, #525252);
+  --console-muted: var(--muted, #737373);
+  --console-dim: var(--dim, #737373);
+  --console-accent: var(--accent, #171717);
+  --console-accent-soft: var(--accent-soft, #f5f5f5);
+  --console-accent-fill: var(--accent-fill, #171717);
+  --console-accent-fill-hover: var(--accent-fill-hover, #333333);
+  --console-accent-dim: var(--accent-dim, #171717);
 
-  /* 外壳度量：直接消费共享令牌，缺省时退回 Emby 官方量级 */
-  --console-sidebar-width: var(--sidebar-w, 232px);
-  --console-sidebar-rail: var(--sidebar-w-collapsed, 68px);
-  --console-topbar-height: var(--topbar-h, 60px);
-  --console-nav-row: var(--nav-item-h, 40px);
-  --console-radius: var(--radius-sm, 4px);
-  --console-hover: var(--hover-fill, rgba(255, 255, 255, .1));
-  --console-hover-strong: var(--hover-strong, rgba(255, 255, 255, .2));
-  --console-dur: var(--dur, .2s);
-  --console-ease: var(--ease, cubic-bezier(.2, 0, 0, 1));
+  --console-sidebar-width: var(--sidebar-w, 272px);
+  --console-sidebar-rail: var(--sidebar-w-collapsed, 56px);
+  --console-topbar-height: var(--topbar-h, 48px);
+  --console-nav-row: var(--nav-item-h, 34px);
+  --console-radius: var(--radius-sm, 8px);
+  --console-hover: var(--hover-fill, #f5f5f5);
+  --console-hover-strong: var(--hover-strong, #ebebeb);
+  --console-dur: var(--dur-fast, 0.14s);
+  --console-ease: var(--ease, cubic-bezier(0.2, 0, 0, 1));
 }
 
-/* 外壳本身不铺底色：侧栏是 fixed 定位，若这里铺了不透明底色，
-   侧栏列就会被内容画布覆盖（内容比视口短时尤其明显）。 */
 .react-console {
+  display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
   color: var(--console-text);
-  background: transparent;
+  background: var(--sidebar-bg, #fafafa);
 }
 
-/* 仅供弹层补齐 token；不要给任意元素铺整块背景。 */
 .react-theme-scope {
   color: var(--console-text);
 }
@@ -57,256 +47,269 @@
 .react-console,
 .react-console *,
 .react-theme-scope,
-.react-theme-scope * { box-sizing: border-box; }
+.react-theme-scope * {
+  box-sizing: border-box;
+}
 
-/* ------------------------------------------------------------------ 侧栏 */
+/* ------------------------------------------------------------------ 侧栏（Miyabi Sidebar Inset） */
 .react-console-sidebar {
-  position: fixed;
+  position: sticky;
+  top: 0;
   z-index: var(--z-sidebar, 20);
-  /* 上下同时拉满视口：内容比视口短时侧栏不能只画出内容高度。 */
-  inset: 0 auto 0 0;
+  flex: 0 0 var(--console-sidebar-width);
+  width: var(--console-sidebar-width);
   height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  width: var(--console-sidebar-width);
-  padding: 0 var(--sp-3, 12px) var(--sp-2, 8px);
+  padding: 8px;
   overflow: hidden;
-  background: var(--console-panel);
-  border-right: 1px solid var(--console-line);
-  border-radius: 0;
-  box-shadow: none;
-  transition: width var(--console-dur) var(--console-ease), padding var(--console-dur) var(--console-ease);
+  background: var(--sidebar-bg, #fafafa);
+  color: var(--console-text);
+  transition: width var(--dur, 0.2s) var(--console-ease),
+    flex-basis var(--dur, 0.2s) var(--console-ease);
 }
 
 .react-console-brand {
-  min-height: var(--console-topbar-height);
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
   flex: 0 0 auto;
-  padding: 0 var(--sp-1, 4px);
-  border-bottom: 1px solid var(--console-line);
 }
 
-.react-console-mark {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  color: var(--accent-ink, #fff);
-  background: var(--console-accent-dim);
-  border-radius: var(--radius-pill, 999px);
-  box-shadow: none;
-}
-
-.react-console-brand-copy,
-.react-user-copy { min-width: 0; display: flex; flex: 1; flex-direction: column; gap: 1px; }
-
-.react-console-brand-copy strong {
-  display: block;
-  overflow: hidden;
+.react-console-brand-link {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--console-radius);
   color: var(--console-text);
-  font: 600 var(--fs-md, 16px)/1.25 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color var(--console-dur) var(--console-ease);
 }
 
-.react-console-brand-copy small {
-  display: block;
+.react-console-brand-link:hover {
+  opacity: 1;
+  background: var(--sidebar-accent, #f5f5f5);
+}
+
+.react-console-brand-title {
   overflow: hidden;
-  color: var(--console-dim);
-  font: 400 var(--fs-2xs, 11px)/1.3 var(--font-sans, sans-serif);
-  letter-spacing: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .react-console-nav {
   flex: 1;
   min-height: 0;
-  margin: 0 calc(-1 * var(--sp-2, 8px));
-  padding: var(--sp-2, 8px) 0 var(--sp-3, 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
-/* 分组标题：与正文同字号、字重 400、不做大写、无字距，靠上下留白分组 */
-.react-nav-group {
-  margin: var(--sp-4, 16px) 0 var(--sp-2, 8px);
-  padding: 0 var(--sp-4, 16px);
-  overflow: hidden;
-  color: var(--console-text-secondary);
-  font: 400 var(--fs-base, 14px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-overflow: ellipsis;
-  text-transform: none;
-  white-space: nowrap;
-  user-select: none;
-}
-
-.react-console-nav > div:first-child .react-nav-group { margin-top: var(--sp-1, 4px); }
-.react-nav-section { display: block; }
-
-/* 导航项：直角、400 字重、40px 行高 */
 .react-nav-link {
   position: relative;
-  min-height: var(--console-nav-row);
   display: flex;
   align-items: center;
-  gap: var(--sp-3, 12px);
-  padding: 0 var(--sp-4, 16px);
+  gap: 10px;
+  height: var(--console-nav-row);
+  min-height: var(--console-nav-row);
+  padding: 0 10px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--console-radius);
   color: var(--console-text-secondary);
   background: transparent;
   text-decoration: none;
-  font: 400 var(--fs-base, 14px)/1.4 var(--font-sans, sans-serif);
+  font: 400 14px/1.4 var(--font-sans, sans-serif);
   letter-spacing: 0;
   transition: color var(--console-dur) var(--console-ease),
     background-color var(--console-dur) var(--console-ease);
 }
 
-.react-nav-link svg { flex: 0 0 18px; width: 18px; height: 18px; color: currentColor; opacity: .9; }
+.react-nav-link svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+}
+
 .react-nav-link span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.react-nav-link:hover { color: var(--console-text); background: var(--console-hover); }
-.react-nav-link:active { background: var(--console-hover-strong); }
 
-/* 选中：实心品牌绿 + 白字，无阴影 / 无圆角 / 无左侧装饰条 */
+.react-nav-link:hover {
+  opacity: 1;
+  color: var(--console-text);
+  background: var(--sidebar-accent, #f5f5f5);
+}
+
 .react-nav-link.is-active,
 .react-nav-link.is-active:hover {
-  color: var(--accent-ink, #fff);
-  background: var(--console-accent-dim);
-  font-weight: 400;
+  opacity: 1;
+  color: var(--console-text);
+  background: var(--sidebar-accent, #f5f5f5);
+  font-weight: 500;
 }
-.react-nav-link.is-active svg { color: var(--accent-ink, #fff); opacity: 1; }
 
 .react-nav-link:focus-visible,
 .react-icon-button:focus-visible,
-.react-primary-button:focus-visible,
-.react-sidebar-expand:focus-visible {
-  outline: 2px solid var(--console-accent);
-  outline-offset: -2px;
+.react-outline-icon-button:focus-visible,
+.react-primary-button:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
+/* ------------------------------------------------------------------ 侧栏底部用户区 */
 .react-console-user {
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
+  justify-content: space-between;
+  gap: 6px;
   flex: 0 0 auto;
-  min-height: 56px;
-  margin: 0 calc(-1 * var(--sp-3, 12px));
-  padding: var(--sp-2, 8px) var(--sp-3, 12px);
-  border-top: 1px solid var(--console-line);
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--sidebar-border, #e5e5e5);
+}
+
+.react-user-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 6px;
+  border-radius: var(--console-radius);
+  color: var(--console-text);
+  text-decoration: none;
+  transition: background-color var(--console-dur) var(--console-ease);
+}
+
+.react-user-profile:hover {
+  opacity: 1;
+  background: var(--sidebar-accent, #f5f5f5);
 }
 
 .react-user-avatar {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   display: grid;
-  flex: 0 0 30px;
+  flex: 0 0 28px;
   place-items: center;
-  border-radius: var(--radius-pill, 999px);
-  color: var(--accent-ink, #fff);
-  background: var(--console-line-strong);
-  font: 600 var(--fs-xs, 12px)/1 var(--font-sans, sans-serif);
+  border-radius: var(--radius-pill, 9999px);
+  color: var(--accent-ink);
+  background: var(--accent-fill);
+  font: 600 12px/1 var(--font-sans, sans-serif);
   text-transform: uppercase;
+}
+
+.react-user-copy {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .react-user-copy strong {
   overflow: hidden;
   color: var(--console-text);
-  font: 400 var(--fs-sm, 13px)/1.35 var(--font-sans, sans-serif);
+  font: 500 13px/1.3 var(--font-sans, sans-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .react-user-copy small {
-  color: var(--console-dim);
-  font: 400 var(--fs-2xs, 11px)/1.35 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  color: var(--console-muted);
+  font: 400 11px/1.3 var(--font-sans, sans-serif);
 }
 
-/* ------------------------------------------------------------------ 主体与顶栏 */
-/* 主体宽度用 auto margin 之外的显式 calc 兜底：只依赖 margin-left 时，
-   一旦 legacy.css 的布局规则介入，窄屏会出现「主体被挤成窄条、顶栏推出视口」的塌缩。
-   width + max-width 双写，保证主体永远是「视口 − 侧栏」的整宽。 */
-.react-console-body {
+/* ------------------------------------------------------------------ 主体 Inset 容器 + 顶栏 */
+.react-console-inset {
+  flex: 1;
   min-width: 0;
-  min-height: 100vh;
-  width: auto;
-  margin-left: var(--console-sidebar-width);
-  transition: margin-left var(--console-dur) var(--console-ease);
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 8px 0;
+}
+
+.react-console-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--console-line);
+  border-radius: 14px;
+  background: var(--console-bg);
+  box-shadow: var(--shadow-inset);
 }
 
 .react-console-topbar {
-  min-height: var(--console-topbar-height);
   position: sticky;
-  z-index: var(--z-sticky, 10);
   top: 0;
+  z-index: var(--z-sticky, 30);
+  height: var(--console-topbar-height);
+  min-height: var(--console-topbar-height);
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-4, 16px);
-  padding: 0 var(--sp-6, 24px);
-  background: var(--console-bg-soft);
+  gap: 12px;
+  padding: 0 16px;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
   border-bottom: 1px solid var(--console-line);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--glass, rgba(255, 255, 255, 0.8));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.react-console-heading { display: flex; align-items: center; gap: var(--sp-2, 8px); min-width: 0; flex: 1 1 auto; }
+@media (min-width: 1024px) {
+  .react-console-topbar {
+    padding: 0 24px;
+  }
+}
 
-.react-console-heading > div {
-  min-width: 0;
-  /* 标题列必须可收缩，否则窄屏会把整个顶栏推出视口。 */
-  flex: 1 1 auto;
+.react-console-topbar-left {
   display: flex;
-  flex-direction: column;
-  gap: 0;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-/* 次级说明行：中性小字，非等宽标签、无字距 */
-.react-console-heading p {
-  margin: 0;
-  overflow: hidden;
-  color: var(--console-dim);
-  font: 400 var(--fs-2xs, 11px)/1.35 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-overflow: ellipsis;
-  text-transform: none;
-  white-space: nowrap;
+.react-topbar-separator {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--console-line);
+  flex-shrink: 0;
 }
 
-.react-console-heading h1 {
-  margin: 0;
-  overflow: hidden;
-  color: var(--console-text);
-  font: 400 var(--fs-lg, 20px)/1.3 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.react-console-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
-/* 动作组必须可收缩：窄屏下标题与按钮争夺宽度时，若这里 flex 不可压缩，
-   整条顶栏会推出视口（390px 下实测溢出 10px）。 */
-.react-console-actions { display: flex; align-items: center; gap: var(--sp-1, 4px); flex: 0 1 auto; min-width: 0; }
-
-/* 图标按钮：34px 方形（圆角同控制件），悬停只换底色 */
+/* 按钮语言（Miyabi Button） */
 .react-icon-button {
-  width: var(--icon-btn, 34px);
-  height: var(--icon-btn, 34px);
+  width: 28px;
+  height: 28px;
   display: inline-grid;
-  flex: 0 0 var(--icon-btn, 34px);
+  flex: 0 0 28px;
   place-items: center;
   padding: 0;
   border: 1px solid transparent;
@@ -315,304 +318,285 @@
   background: transparent;
   cursor: pointer;
   transition: color var(--console-dur) var(--console-ease),
-    background-color var(--console-dur) var(--console-ease),
-    border-color var(--console-dur) var(--console-ease);
+    background-color var(--console-dur) var(--console-ease);
 }
 
-.react-icon-button svg { width: 18px; height: 18px; }
-.react-icon-button:hover { color: var(--console-text); background: var(--console-hover); }
-.react-icon-button:active { background: var(--console-hover-strong); }
+.react-icon-button:hover:not(:disabled) {
+  color: var(--console-text);
+  background: var(--console-hover);
+}
+
 .react-icon-button.is-selected {
-  color: var(--console-accent);
-  background: var(--console-accent-soft);
-  border-color: transparent;
+  color: var(--console-text);
+  background: var(--console-panel-raised);
 }
-.react-icon-button:disabled { opacity: .45; cursor: not-allowed; background: transparent; }
 
-/* 主按钮：实心品牌绿、4px 圆角、字重 600、无投影无位移 */
-.react-primary-button {
-  min-height: var(--control-h, 34px);
-  height: var(--control-h, 34px);
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  justify-content: center;
-  gap: var(--sp-2, 8px);
-  padding: 0 var(--sp-4, 16px);
-  border: 1px solid var(--console-accent-fill);
+.react-icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.react-outline-icon-button {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  flex: 0 0 28px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--console-line);
   border-radius: var(--console-radius);
-  color: var(--accent-ink, #fff);
-  background: var(--console-accent-fill);
-  font: 600 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  white-space: nowrap;
+  color: var(--console-text);
+  background: var(--console-bg);
   cursor: pointer;
-  box-shadow: none;
   transition: background-color var(--console-dur) var(--console-ease),
     border-color var(--console-dur) var(--console-ease);
 }
-.react-primary-button svg { width: 16px; height: 16px; }
-.react-primary-button:hover:not(:disabled) {
-  background: var(--console-accent-fill-hover);
-  border-color: var(--console-accent-fill-hover);
-}
-.react-primary-button:disabled { opacity: .5; cursor: not-allowed; }
 
-.react-detail-action {
-  min-height: var(--control-h, 34px);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1, 4px);
-  padding: 0 var(--sp-3, 12px);
-  border: 1px solid var(--console-line);
-  border-radius: var(--console-radius);
-  color: var(--console-text-secondary);
-  background: var(--console-panel-raised);
-  font: 400 var(--fs-sm, 13px)/1 var(--font-sans, sans-serif);
-  letter-spacing: 0;
-  cursor: pointer;
-  transition: color var(--console-dur) var(--console-ease),
-    border-color var(--console-dur) var(--console-ease),
-    background-color var(--console-dur) var(--console-ease);
-}
-.react-detail-action:hover:not(:disabled) {
-  color: var(--console-text);
-  border-color: var(--console-line-strong);
+.react-outline-icon-button:hover:not(:disabled) {
   background: var(--console-hover);
 }
-.react-detail-action:focus-visible { outline: 2px solid var(--console-accent); outline-offset: 2px; }
-.react-detail-action:disabled { opacity: .5; cursor: not-allowed; }
 
-/* Emby 风格表单：中性填充、透明描边、绿色聚焦环 */
-.react-console input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-.react-console textarea,
-.react-console select {
+.react-outline-icon-button.is-selected {
   background: var(--console-panel-raised);
+  border-color: var(--console-line-strong);
+}
+
+.react-primary-button {
+  min-height: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--console-radius);
+  color: var(--accent-ink);
+  background: var(--console-accent-fill);
+  font: 500 13px/1 var(--font-sans, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--console-dur) var(--console-ease),
+    opacity var(--console-dur) var(--console-ease);
+}
+
+.react-primary-button svg { width: 15px; height: 15px; }
+
+.react-primary-button:hover:not(:disabled) {
+  background: var(--console-accent-fill-hover);
+}
+
+.react-primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.react-detail-action {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--console-line);
+  border-radius: var(--console-radius);
   color: var(--console-text);
+  background: var(--console-bg);
+  font: 500 13px/1 var(--font-sans, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--console-dur) var(--console-ease),
+    border-color var(--console-dur) var(--console-ease);
 }
-.react-console input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
-.react-console textarea:focus,
-.react-console select:focus {
-  border-color: var(--console-accent);
-  box-shadow: 0 0 0 2px var(--console-accent-soft);
-  outline: none;
+
+.react-detail-action:hover:not(:disabled) {
+  background: var(--console-hover);
 }
-.react-console input::placeholder,
-.react-console textarea::placeholder { color: var(--console-dim); }
+
+.react-detail-action.danger {
+  color: var(--danger-text);
+  border-color: transparent;
+  background: var(--danger-soft);
+}
+
+.react-detail-action.danger:hover:not(:disabled) {
+  color: #fff;
+  background: var(--danger);
+}
+
+.react-detail-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 /* ------------------------------------------------------------------ 内容区 */
-.react-console-content { min-width: 0; padding: var(--sp-6, 24px) var(--sp-6, 24px) var(--sp-8, 40px); }
-.react-console-content > .react-page-loading { min-height: 40vh; }
-.react-page-panel { scroll-margin-top: calc(var(--console-topbar-height) + var(--sp-4, 16px)); }
+.react-console-content {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 16px 32px;
+}
 
-/* ------------------------------------------------------------------ 收起态（图标栏 68px） */
-.react-sidebar-expand { display: none; }
-.react-sidebar-expand.is-visible { display: inline-grid; }
-.react-mobile-menu { display: none; }
-.react-mobile-nav { display: none; }
+@media (min-width: 1024px) {
+  .react-console-content {
+    padding: 20px 24px 40px;
+  }
+}
+
+.react-console-content > .react-page-loading { min-height: 40vh; }
+
+/* ------------------------------------------------------------------ 收起态（Icon Rail 56px） */
+.react-mobile-menu,
+.react-mobile-nav {
+  display: none;
+}
 
 .react-console[data-sidebar-collapsed="true"] .react-console-sidebar {
+  flex-basis: var(--console-sidebar-rail);
   width: var(--console-sidebar-rail);
-  padding-inline: var(--sp-2, 8px);
+  padding: 8px 6px;
 }
-.react-console[data-sidebar-collapsed="true"] .react-console-body { margin-left: var(--console-sidebar-rail); }
-.react-console[data-sidebar-collapsed="true"] .react-console-brand {
-  justify-content: center;
-  padding-inline: 0;
-}
-.react-console[data-sidebar-collapsed="true"] .react-console-brand-copy,
-.react-console[data-sidebar-collapsed="true"] .react-sidebar-collapse,
-.react-console[data-sidebar-collapsed="true"] .react-user-copy { display: none; }
 
-/* 收起后分组标题退化为细分隔线，保留分组节奏但不出现文字 */
-.react-console[data-sidebar-collapsed="true"] .react-nav-group {
-  height: 1px;
-  margin: var(--sp-3, 12px) var(--sp-2, 8px);
+.react-console[data-sidebar-collapsed="true"] .react-console-brand-link {
+  justify-content: center;
   padding: 0;
-  overflow: hidden;
-  background: var(--console-line);
-  color: transparent;
-  font-size: 0;
+}
+
+.react-console[data-sidebar-collapsed="true"] .react-console-brand-title {
+  font-size: 12px;
 }
 
 .react-console[data-sidebar-collapsed="true"] .react-nav-link {
   justify-content: center;
-  gap: 0;
   padding: 0;
+  gap: 0;
 }
-.react-console[data-sidebar-collapsed="true"] .react-nav-link svg { width: 20px; height: 20px; flex-basis: 20px; }
-.react-console[data-sidebar-collapsed="true"] .react-nav-link span { display: none; }
-.react-console[data-sidebar-collapsed="true"] .react-console-nav { margin: 0; }
+
+.react-console[data-sidebar-collapsed="true"] .react-nav-link span {
+  display: none;
+}
+
 .react-console[data-sidebar-collapsed="true"] .react-console-user {
   justify-content: center;
-  margin: 0 calc(-1 * var(--sp-2, 8px));
-  padding: var(--sp-2, 8px) var(--sp-2, 8px);
+  padding: 6px 0 2px;
 }
-.react-console[data-sidebar-collapsed="true"] .react-console-user .react-icon-button { display: none; }
 
-/* ------------------------------------------------------------------ 移动端抽屉 */
-.react-mobile-drawer { position: fixed; z-index: var(--z-modal, 80); inset: 0; }
-.react-mobile-drawer-scrim {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: var(--overlay, rgba(0, 0, 0, .8));
-  cursor: default;
+.react-console[data-sidebar-collapsed="true"] .react-user-profile {
+  justify-content: center;
+  padding: 4px;
 }
-.react-mobile-drawer-panel {
-  position: relative;
-  z-index: 1;
-  width: min(300px, 86vw);
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  padding: 0 var(--sp-3, 12px) var(--sp-2, 8px);
-  border-right: 1px solid var(--console-line);
-  border-radius: 0;
-  background: var(--console-panel);
-  box-shadow: var(--shadow-strong, 0 10px 34px rgba(0, 0, 0, .55));
-  animation: react-mobile-drawer-in var(--console-dur) var(--console-ease);
-  overscroll-behavior: contain;
-}
-.react-mobile-drawer-panel .react-console-brand { padding: 0 var(--sp-1, 4px); }
-.react-mobile-drawer-panel .react-console-nav { flex: 1; min-height: 0; overflow: auto; padding-top: var(--sp-2, 8px); }
-.react-mobile-drawer-panel .react-console-user { margin: 0 calc(-1 * var(--sp-3, 12px)); }
 
-/* 抽屉内始终展开：不受收起偏好影响 */
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-console-brand-copy,
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-user-copy { display: flex; }
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-nav-group {
-  height: auto;
-  margin: var(--sp-4, 16px) 0 var(--sp-2, 8px);
-  padding: 0 var(--sp-4, 16px);
-  overflow: hidden;
-  background: transparent;
-  color: var(--console-text-secondary);
-  font: 400 var(--fs-base, 14px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+.react-console[data-sidebar-collapsed="true"] .react-user-copy,
+.react-console[data-sidebar-collapsed="true"] .react-console-user .react-icon-button {
+  display: none;
 }
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-nav-group:first-child { margin-top: var(--sp-1, 4px); }
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-nav-link,
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-console-user {
-  justify-content: flex-start;
-  gap: var(--sp-3, 12px);
-  padding: 0 var(--sp-4, 16px);
-}
-.react-console[data-sidebar-collapsed="true"] .react-mobile-drawer-panel .react-nav-link span { display: block; }
-@keyframes react-mobile-drawer-in { from { transform: translateX(-100%); } }
 
-/* ------------------------------------------------------------------ 平板：自动收成图标栏 */
+/* ------------------------------------------------------------------ 平板：默认较紧凑 */
 @media (min-width: 761px) and (max-width: 1024px) {
-  .react-console .react-console-sidebar { width: var(--console-sidebar-rail); padding-inline: var(--sp-2, 8px); }
-  .react-console .react-console-body { margin-left: var(--console-sidebar-rail); }
-  .react-console .react-console-brand { justify-content: center; padding-inline: 0; }
-  .react-console .react-console-brand-copy,
-  .react-console .react-sidebar-collapse,
-  .react-console .react-sidebar-expand,
-  .react-console .react-user-copy { display: none; }
-  .react-console .react-nav-group {
-    height: 1px;
-    margin: var(--sp-3, 12px) var(--sp-2, 8px);
-    padding: 0;
-    overflow: hidden;
-    background: var(--console-line);
-    color: transparent;
-    font-size: 0;
+  .react-console-sidebar {
+    flex-basis: 220px;
+    width: 220px;
   }
-  .react-console .react-nav-link { justify-content: center; gap: 0; padding: 0; }
-  .react-console .react-nav-link svg { width: 20px; height: 20px; flex-basis: 20px; }
-  .react-console .react-nav-link span { display: none; }
-  .react-console .react-console-nav { margin: 0; }
-  .react-console .react-console-user { justify-content: center; margin: 0 calc(-1 * var(--sp-2, 8px)); padding: var(--sp-2, 8px); }
-  .react-console .react-console-user .react-icon-button { display: none; }
-  .react-console .react-console-topbar { gap: var(--sp-3, 12px); padding-inline: var(--sp-4, 16px); }
-  .react-console .react-console-heading p { display: none; }
-  .react-console .react-console-content { padding: var(--sp-4, 16px) var(--sp-4, 16px) var(--sp-7, 32px); }
 }
 
-/* ------------------------------------------------------------------ 手机：隐藏侧栏，抽屉 + 底部 3 项导航 */
+/* ------------------------------------------------------------------ 手机：全宽 + 抽屉 + 底部导航 */
 @media (max-width: 760px) {
   .react-console-sidebar,
-  .react-console[data-sidebar-collapsed="true"] .react-console-sidebar { display: none; }
-  /* 手机端主体必须显式占满视口宽度。
-     两个坑：① 只写 margin-left:0 会被上面 [data-sidebar-collapsed="true"]
-     那条更高特异性的规则覆盖（用户收起过侧栏后，手机上仍留 232px 左边距，
-     主体塌到 148px、顶栏推出视口 10px）；② 必须用 !important 级别的
-     成组选择器同时命中，才不依赖规则顺序。 */
-  .react-console-body,
-  .react-console[data-sidebar-collapsed="true"] .react-console-body {
-    width: 100%;
-    max-width: 100%;
-    margin-left: 0 !important;
+  .react-sidebar-toggle {
+    display: none;
+  }
+
+  .react-mobile-menu {
+    display: inline-grid;
+  }
+
+  .react-console-inset {
+    padding: 0;
+  }
+
+  .react-console-body {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
     padding-bottom: calc(60px + env(safe-area-inset-bottom));
-    /* 手机端没有侧栏，不做 margin-left 过渡：否则从桌面宽度切到手机宽度时，
-       会有一帧停在 232px 左边距，主体被压成 148px、顶栏瞬时溢出视口。 */
-    transition: none;
   }
+
   .react-console-topbar {
-    min-height: 56px;
-    padding: 0 var(--sp-3, 12px);
-    gap: var(--sp-2, 8px);
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    padding: 0 12px;
   }
-  /* flex-basis 不能为 0：子项是百分比尺寸，会在「测量-回填」两轮里塌成 0 宽，
-     再触发窄屏横向溢出。给一个肯定能容纳图标的基准宽度即可。 */
-  .react-console-heading { gap: var(--sp-1, 4px); flex: 1 1 132px; min-width: 0; }
-  .react-console-heading > div { min-width: 0; overflow: hidden; }
-  .react-console-heading h1 { font-size: var(--fs-md, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .react-console-heading p { display: none; }
-  .react-mobile-menu { display: inline-grid; }
-  .react-icon-button { width: var(--control-h, 34px); height: var(--control-h, 34px); flex-basis: var(--control-h, 34px); }
-  /* 动作组按内容宽度只缩不涨，保证窗口变窄时不把顶栏推出视口。 */
-  .react-console-actions { gap: 2px; flex: 0 1 auto; min-width: 0; }
-  .react-console-actions .react-primary-button { height: var(--control-h-sm, 28px); min-height: var(--control-h-sm, 28px); padding: 0 var(--sp-2, 8px); }
-  .react-console-actions .react-primary-button span { display: none; }
-  .react-console-content { padding: var(--sp-3, 12px) var(--sp-3, 12px) var(--sp-6, 24px); }
+
+  .react-console-content {
+    padding: 14px 14px 28px;
+  }
+
+  .react-mobile-drawer {
+    position: fixed;
+    z-index: var(--z-modal, 80);
+    inset: 0;
+  }
+
+  .react-mobile-drawer-scrim {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--overlay, rgba(0, 0, 0, 0.5));
+    cursor: default;
+  }
+
+  .react-mobile-drawer-panel {
+    position: relative;
+    z-index: 1;
+    width: min(280px, 84vw);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    border-right: 1px solid var(--console-line);
+    background: var(--sidebar-bg);
+    box-shadow: var(--shadow-strong);
+    animation: react-mobile-drawer-in 0.2s var(--console-ease);
+  }
+
   .react-mobile-nav {
     position: fixed;
     z-index: var(--z-nav, 30);
     inset: auto 0 0;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: var(--sp-1, 4px) var(--sp-2, 8px) calc(var(--sp-1, 4px) + env(safe-area-inset-bottom));
-    background: var(--console-panel);
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    background: var(--bg);
     border-top: 1px solid var(--console-line);
-    box-shadow: none;
-    /* 底部固定条：把 body 背景向下延长一整屏，避免内容比视口短时露出下方空白。 */
-    box-shadow: none;
   }
+
   .react-mobile-nav a {
-    min-height: 48px;
+    min-height: 46px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 3px;
-    border-radius: 0;
-    color: var(--console-text-secondary);
+    border-radius: var(--console-radius);
+    color: var(--console-muted);
     text-decoration: none;
-    font: 400 var(--fs-2xs, 11px)/1.2 var(--font-sans, sans-serif);
-    letter-spacing: 0;
-    transition: color var(--console-dur) var(--console-ease),
-      background-color var(--console-dur) var(--console-ease);
+    font: 500 11px/1.2 var(--font-sans, sans-serif);
   }
-  .react-mobile-nav a svg { width: 20px; height: 20px; }
-  .react-mobile-nav a:active { background: var(--console-hover); }
-  .react-mobile-nav a[aria-current="page"] { color: var(--console-accent); }
-  .react-mobile-nav a:focus-visible { outline: 2px solid var(--console-accent); outline-offset: -2px; }
+
+  .react-mobile-nav a svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .react-mobile-nav a[aria-current="page"] {
+    color: var(--console-text);
+    background: var(--console-hover);
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .react-console-sidebar,
-  .react-console-body,
-  .react-nav-link,
-  .react-icon-button,
-  .react-primary-button,
-  .react-detail-action,
-  .react-mobile-nav a { transition: none; }
-  .react-mobile-drawer-panel { animation: none; }
+@keyframes react-mobile-drawer-in {
+  from { transform: translateX(-100%); }
 }

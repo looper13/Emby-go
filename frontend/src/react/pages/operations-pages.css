@@ -1,128 +1,196 @@
 /* ==========================================================================
-   Emby-go · 演员 / 刮削 / 计划任务页面
-   卡片与媒体墙同语言：--radius-sm、hover 只淡入遮罩不位移；
-   调度行是扁平行分隔（--line-soft），不做卡片套卡片。
+   Emby-go · Miyabi 演员 / 刮削 / 计划任务页面
+   演员卡片完全对齐 Miyabi ActorsCatalogPage：
+   - 5 列响应式网格 (1 -> 2 -> 3 -> 5)
+   - 横向圆角卡片 (rounded-2xl border p-3 hover:bg-muted)
+   - 左侧 64px 圆形头像 + 右侧姓名与作品数 + 右上角收藏按钮
    ========================================================================== */
 
-.react-actor-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-3, 12px); margin: var(--sp-3, 12px) 0; }
+.react-actor-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
 .react-actor-controls .react-page-field { flex: 1 1 220px; max-width: 360px; }
-.react-actor-stats { margin: var(--sp-3, 12px) 0 0; }
+.react-actor-stats { margin: 12px 0 0; }
 
 /* ------------------------------------------------------------------ 折叠的「头像来源与存储」 */
-.react-actor-config { margin: 0 0 var(--sp-4, 16px); }
+.react-actor-config { margin: 0 0 20px; }
 .react-actor-config > summary {
-  min-height: var(--row-h, 44px);
+  min-height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 var(--sp-4, 16px);
+  padding: 0 16px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius, 6px);
+  border-radius: var(--radius-xl, 16px);
   color: var(--console-text);
   background: var(--console-panel);
-  font-size: var(--fs-base, 14px);
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0;
   list-style: none;
   cursor: pointer;
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
+  transition: background-color 0.14s ease;
 }
-.react-actor-config > summary:hover { background: var(--hover-fill, var(--console-hover)); }
+.react-actor-config > summary:hover { background: var(--console-hover); }
 .react-actor-config > summary::-webkit-details-marker { display: none; }
 .react-actor-config > summary::after {
   content: "▾";
   margin-left: auto;
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
-  transition: transform var(--dur-fast, .14s) var(--ease, ease);
+  font-size: 12px;
+  transition: transform 0.14s ease;
 }
 .react-actor-config[open] > summary::after { transform: rotate(180deg); }
-.react-actor-config[open] > summary { border-radius: var(--radius, 6px) var(--radius, 6px) 0 0; border-bottom-color: transparent; }
+.react-actor-config[open] > summary { border-radius: var(--radius-xl) var(--radius-xl) 0 0; border-bottom-color: transparent; }
 .react-actor-config-body {
-  padding: var(--sp-3, 12px);
+  padding: 16px;
   border: 1px solid var(--console-line);
   border-top: 0;
-  border-radius: 0 0 var(--radius, 6px) var(--radius, 6px);
-  background: var(--console-bg-soft, transparent);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--console-panel);
 }
-.react-actor-config-body .react-page-panel { padding: var(--sp-3, 12px); box-shadow: none; }
+.react-actor-config-body .react-page-panel { padding: 16px; box-shadow: none; }
 .react-actor-config-body .react-page-panel:last-child { margin-bottom: 0; }
-.react-actor-config-body ul { margin: var(--sp-1, 4px) 0; padding-left: var(--sp-5, 20px); color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.6; overflow-wrap: anywhere; }
+.react-actor-config-body ul { margin: 4px 0; padding-left: 20px; color: var(--console-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 
-.react-actor-search { flex: 1 1 240px; max-width: 380px; }
-.react-actor-toolbar { justify-content: flex-start; align-items: flex-end; }
-.react-actor-toolbar .react-actor-search { flex: 1 1 280px; max-width: 380px; }
-.react-actor-toolbar > .react-page-field:not(.react-actor-search) { flex: 0 1 180px; }
+.react-actor-toolbar { justify-content: flex-start; align-items: flex-end; gap: 10px; }
+.react-actor-toolbar .react-actor-search { flex: 1 1 240px; max-width: 280px; }
+.react-actor-toolbar > .react-page-field:not(.react-actor-search) { flex: 0 1 160px; }
 .react-actor-toolbar .react-page-check { flex: 0 0 auto; }
 
-/* ------------------------------------------------------------------ 演员卡 */
+/* ------------------------------------------------------------------ Miyabi 横向圆角演员卡 */
 .react-actor-grid {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
-  gap: var(--sp-6, 24px) var(--sp-3, 12px);
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 12px;
 }
-.react-actor-card { position: relative; min-width: 0; }
-.react-actor-card > a { display: flex; min-width: 0; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+
+@media (min-width: 640px) {
+  .react-actor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 768px) {
+  .react-actor-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1024px) {
+  .react-actor-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+.react-actor-card {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--console-line);
+  border-radius: var(--radius-xl, 16px);
+  background: var(--console-panel);
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.react-actor-card:hover {
+  background: var(--console-panel-raised);
+}
+
+.react-actor-card > a {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
 .react-actor-art {
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 3 / 4;
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
   overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--console-dim);
+  border-radius: 9999px;
+  color: var(--console-muted);
   background: var(--console-panel-raised);
-  box-shadow: var(--shadow-card, none);
 }
-.react-actor-art img { width: 100%; height: 100%; object-fit: cover; transition: opacity var(--dur, .2s) var(--ease, ease); }
-.react-actor-card:hover .react-actor-art img { opacity: .88; }
-.react-actor-art > span { display: grid; place-items: center; width: 100%; height: 100%; }
+
+.react-actor-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.react-actor-art > span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* 隐藏头像角标以贴合 Miyabi 极简头像圈（保留无障碍文本或紧凑指示） */
 .react-actor-art small {
-  position: absolute;
-  z-index: 1;
-  bottom: var(--sp-1, 4px);
-  left: var(--sp-1, 4px);
-  padding: 2px 6px;
-  border: 0;
-  border-radius: var(--radius-xs, 3px);
-  color: var(--accent-ink, #fff);
-  background: var(--overlay, rgba(0, 0, 0, .8));
-  font-size: var(--fs-2xs, 11px);
-  font-weight: 600;
-  letter-spacing: 0;
+  display: none;
+}
+
+.react-actor-card > a > strong,
+.react-actor-card-copy strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--console-text);
+  font-size: 14px;
+  font-weight: 500;
   line-height: 1.4;
 }
-.react-actor-art small.missing { color: var(--warn-text); background: var(--overlay, rgba(0, 0, 0, .8)); }
-.react-actor-art small.count { inset: var(--sp-1, 4px) var(--sp-1, 4px) auto auto; color: var(--accent-ink, #fff); }
-.react-actor-card strong {
-  color: var(--console-text);
-  font-size: var(--fs-sm, 13px);
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+
+.react-actor-card-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 20px;
 }
-.react-actor-card > a > span { color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.45; }
-.react-actor-card > button { position: absolute; top: var(--sp-1, 4px); right: var(--sp-1, 4px); }
+
+.react-actor-card > a > span,
+.react-actor-card-copy > span {
+  color: var(--console-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.react-actor-card > button,
+.react-actor-card > .favorite-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  flex-basis: 26px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.react-actor-card > .favorite-button svg {
+  width: 15px;
+  height: 15px;
+}
 
 /* ------------------------------------------------------------------ 后台任务进度 */
 .react-background-progress {
   display: grid;
-  gap: var(--sp-2, 8px);
-  margin-top: var(--sp-3, 12px);
-  padding: var(--sp-3, 12px) var(--sp-4, 16px);
+  gap: 8px;
+  margin-top: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--console-line);
-  border-left: 3px solid var(--console-accent-dim, var(--console-accent));
-  border-radius: var(--radius-sm, 4px);
+  border-radius: var(--radius-xl, 16px);
   background: var(--console-panel-raised);
 }
-.react-background-progress header { display: flex; justify-content: space-between; gap: var(--sp-3, 12px); color: var(--console-text); font-size: var(--fs-sm, 13px); }
+.react-background-progress header { display: flex; justify-content: space-between; gap: 12px; color: var(--console-text); font-size: 13px; }
 .react-background-progress header strong { font-weight: 600; }
-.react-background-progress header span { color: var(--console-muted); font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
-.react-background-progress progress { width: 100%; height: var(--progress-h, 4px); accent-color: var(--console-accent-dim, var(--console-accent)); }
-.react-background-progress p { margin: 0; color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.55; overflow-wrap: anywhere; }
-.react-background-progress ul { margin: 0; padding-left: var(--sp-5, 20px); color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.55; overflow-wrap: anywhere; }
+.react-background-progress header span { color: var(--console-muted); font-family: var(--font-mono, monospace); font-size: 12px; }
+.react-background-progress progress { width: 100%; height: 6px; accent-color: var(--console-accent-fill); }
+.react-background-progress p { margin: 0; color: var(--console-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.react-background-progress ul { margin: 0; padding-left: 20px; color: var(--console-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .react-background-progress .react-detail-action { justify-self: start; }
 
 /* ------------------------------------------------------------------ 计划任务行 */
@@ -130,29 +198,21 @@
   display: grid;
   grid-template-columns: minmax(200px, 1fr) auto auto;
   align-items: center;
-  gap: var(--sp-2, 8px) var(--sp-4, 16px);
-  padding: var(--sp-3, 12px) var(--sp-2, 8px);
-  border-top: 1px solid var(--line-soft, var(--console-line));
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
+  gap: 8px 16px;
+  padding: 12px 8px;
+  border-top: 1px solid var(--line-soft);
+  transition: background-color 0.14s ease;
 }
-.react-scheduled-row:hover { background: var(--hover-fill, var(--console-hover)); }
+.react-scheduled-row:hover { background: var(--console-hover); }
 .react-scheduled-row:first-of-type { border-top: 1px solid var(--console-line); }
 .react-scheduled-row > div:first-child { min-width: 0; display: grid; gap: 2px; }
-.react-scheduled-row strong { color: var(--console-text); font-size: var(--fs-sm, 13px); font-weight: 600; letter-spacing: 0; }
+.react-scheduled-row strong { color: var(--console-text); font-size: 13px; font-weight: 600; }
 .react-scheduled-row span,
-.react-scheduled-row small { color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.5; overflow-wrap: anywhere; }
-.react-scheduled-row code { font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
+.react-scheduled-row small { color: var(--console-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.react-scheduled-row code { font-family: var(--font-mono, monospace); font-size: 12px; }
 
 @media (max-width: 760px) {
-  .react-actor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4, 16px) var(--sp-3, 12px); }
   .react-actor-controls .react-page-field { max-width: none; }
   .react-scheduled-row { grid-template-columns: minmax(0, 1fr) auto; }
   .react-scheduled-row .react-page-actions { grid-column: 1 / -1; justify-content: flex-end; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .react-actor-config > summary,
-  .react-actor-config > summary::after,
-  .react-actor-art img,
-  .react-scheduled-row { transition: none; }
 }

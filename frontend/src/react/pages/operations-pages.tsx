@@ -182,8 +182,13 @@ export function ActorsPage() {
     finally { setImportLoading(false) }
   }
 
-  return <div>
-    <PageHeading title="演员" description="演员头像来源、批量补齐与作品入口。" />
+  return <div className="miyabi-page">
+    <header className="miyabi-page-header">
+      <div className="miyabi-page-header-copy">
+        <h1>演员</h1>
+        <p>浏览演员详细信息、头像来源与作品</p>
+      </div>
+    </header>
     <section className="react-page-panel"><PageHeading title="演员头像管理" description={`头像来源：${sourceName} · 批量任务按所选媒体库筛选候选，不受搜索或分页影响。`} action={<button className="react-primary-button actor-avatar-start" type="button" disabled={tasks.mutationBusy || avatarDirty || avatarSaving || !settingsRead.data?.settings.avatar_configured || !actorData?.stats.total} onClick={() => void tasks.scrape.run({ library_id: libraryId }, true)}><Sparkles size={14} /><span>{tasks.scrape.submitting ? '正在启动…' : '一键补齐头像'}</span></button>} />
       <PageState loading={settingsRead.loading} error={settingsRead.error} empty={false} retry={() => void settingsRead.load()} label="头像设置" />
       {!settingsRead.data?.settings.avatar_configured && settingsRead.data && <p className="react-page-banner warning">请先保存可用的头像来源配置。GFriends 无需 MetaTube Token。</p>}
@@ -225,7 +230,11 @@ export function ActorsPage() {
                 ? <img src={imageURL(id, 'Primary', 260, actor.image_tag)} alt={`${actor.name} 头像`} loading="lazy" />
                 : <span aria-label={hideImages ? '媒体图片已隐藏' : '缺少头像'}>{hideImages ? <ImageOff size={26} /> : <Users size={26} />}</span>}
                 <small className={actor.has_image ? 'ready' : 'missing'}>{actor.has_image ? '已有头像' : '缺少头像'}</small><small className="count">{actor.movie_count} 部</small>
-              </div><strong>{actor.name}</strong><span>{actor.movie_count} 部影片 · 查看作品</span>
+              </div>
+              <div className="react-actor-card-copy">
+                <strong>{actor.name}</strong>
+                <span>{actor.movie_count} 部影片</span>
+              </div>
             </Link>
             <FavoriteToggleButton itemId={id} favorite={actor.favorite === true} label={actor.name} />
           </article>

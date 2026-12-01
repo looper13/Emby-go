@@ -8,11 +8,10 @@ function preferredTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved === 'dark' || saved === 'light') return saved
-    if (window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light'
   } catch {
-    // Keep the dark theme when browser preferences cannot be read.
+    // Keep the light theme when browser preferences cannot be read.
   }
-  return 'dark'
+  return 'light'
 }
 
 function applyTheme(theme: ThemeMode) {
@@ -20,6 +19,7 @@ function applyTheme(theme: ThemeMode) {
   document.documentElement.style.colorScheme = theme
   document.documentElement.classList.toggle('theme-light', theme === 'light')
   document.documentElement.classList.toggle('theme-dark', theme === 'dark')
+  document.documentElement.classList.toggle('dark', theme === 'dark')
   try {
     localStorage.setItem(STORAGE_KEY, theme)
   } catch {

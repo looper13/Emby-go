@@ -1,57 +1,47 @@
 /* ==========================================================================
-   Emby-go · 管理后台通用页面（控制台组件语言）
-   对照 docs/EMBY-VISUAL-SPEC.md §6.5：
-   - 面板：--radius 6px、无阴影、无装饰线、--panel 底 + --line 描边
-   - 标题：页面 h2 --fs-lg 20/400；区块标题 --fs-md 16/600，副标题 --fs-xs 12
-   - 表格：行高 --row-h 44px、表头 --fs-xs 12/600（不大写、零字距）、
-     行线 --line-soft、hover --hover-fill、外层无厚边框
-   - 统计卡：数字 --fs-xl 26/400 用 --font-sans，标签 --fs-xs
-   - 徽章：--radius-xs、--fs-2xs、600 字重、同色字 + 低饱和底
-   - 空态：居中图标 opacity .6 + 一行说明，padding 走 --sp-6 / --sp-8
-   字重只有 400/600，字距 0，hover 零位移，过渡只列具体属性。
+   Emby-go · Miyabi 通用管理与卡片样式
    ========================================================================== */
 
-/* ------------------------------------------------------------------ 加载 / 错误 / 空态 */
 .react-page-state {
-  min-height: var(--control-h, 34px);
+  min-height: 36px;
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
-  padding: var(--sp-3, 12px) 0;
+  gap: 8px;
+  padding: 12px 0;
   color: var(--console-muted);
-  font-size: var(--fs-sm, 13px);
+  font-size: 13px;
 }
 .react-page-state svg { flex: 0 0 auto; }
-.react-page-state-empty { justify-content: center; padding: var(--sp-6, 24px) 0; color: var(--console-muted); }
+.react-page-state-empty { justify-content: center; padding: 32px 0; color: var(--console-muted); }
 .react-page-state[role="status"] svg { animation: react-page-spin 1s linear infinite; }
 .react-page-error { color: var(--danger-text); }
 .react-page-error span { min-width: 0; overflow-wrap: anywhere; }
 
-/* ------------------------------------------------------------------ 页面头（标题左 / 操作右 / 细分隔线） */
+/* ------------------------------------------------------------------ 区块标题 */
 .react-page-heading {
   min-width: 0;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--sp-3, 12px);
-  margin: 0 0 var(--sp-4, 16px);
-  padding-bottom: var(--sp-3, 12px);
+  gap: 12px;
+  margin: 0 0 16px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--console-line);
 }
 .react-page-heading > div { min-width: 0; }
 .react-page-heading h2 {
   margin: 0;
   color: var(--console-text);
-  font: 400 var(--fs-lg, 20px)/1.3 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  font: 600 18px/1.3 var(--font-sans, sans-serif);
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 .react-page-heading p {
-  margin: var(--sp-1, 4px) 0 0;
+  margin: 4px 0 0;
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
+  font-size: 13px;
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 .react-page-heading > .react-page-actions,
 .react-page-heading > .react-primary-button,
@@ -60,33 +50,29 @@
 .react-page-eyebrow {
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
+  gap: 8px;
   margin: 0 0 2px;
   color: var(--console-muted);
-  font-size: var(--fs-2xs, 11px);
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0;
 }
 
-/* ------------------------------------------------------------------ 面板 */
+/* ------------------------------------------------------------------ Miyabi Card 面板 */
 .react-page-panel {
   min-width: 0;
-  margin: 0 0 var(--sp-4, 16px);
-  padding: var(--sp-4, 16px);
+  margin: 0 0 20px;
+  padding: 20px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius, 6px);
+  border-radius: var(--radius-xl, 16px);
   background: var(--console-panel);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .react-page-panel > :last-child { margin-bottom: 0; }
-
-/* 区块标题：与 PageHeading 不同层级，用于面板内的二级分组 */
 .react-page-panel > h3,
 .react-page-panel > h2:not(.react-page-heading h2) {
-  margin: 0 0 var(--sp-3, 12px);
+  margin: 0 0 14px;
   color: var(--console-text);
-  font: 600 var(--fs-md, 16px)/1.35 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  font: 600 16px/1.35 var(--font-sans, sans-serif);
 }
 
 /* ------------------------------------------------------------------ 工具条 / 操作组 */
@@ -96,14 +82,14 @@
   align-items: flex-end;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--sp-3, 12px);
-  margin: 0 0 var(--sp-3, 12px);
+  gap: 12px;
+  margin: 0 0 16px;
 }
 .react-page-actions,
 .react-page-row-actions {
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -113,21 +99,21 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: var(--sp-3, 12px) var(--sp-4, 16px);
+  gap: 14px 16px;
 }
 .react-page-field {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
-  font-weight: 400;
-  line-height: 1.5;
+  color: var(--console-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 .react-page-field > span,
-.react-page-field > label { color: var(--console-muted); font-size: var(--fs-xs, 12px); }
-.react-page-field > small { color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.5; overflow-wrap: anywhere; }
+.react-page-field > label { color: var(--console-text); font-size: 13px; font-weight: 500; }
+.react-page-field > small { color: var(--console-muted); font-size: 12px; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
 .react-page-field.full { grid-column: 1 / -1; }
 .react-page-field input,
 .react-page-field select,
@@ -135,36 +121,37 @@
   width: 100%;
   min-width: 0;
   color: var(--console-text);
-  font-size: var(--fs-sm, 13px);
+  font-size: 13px;
+  font-weight: 400;
 }
 .react-page-field input:not([type="checkbox"]):not([type="radio"]),
-.react-page-field select { height: var(--control-h, 34px); }
-.react-page-field textarea { min-height: calc(var(--control-h, 34px) * 2.4); padding: 8px 10px; line-height: 1.6; }
+.react-page-field select { height: 36px; padding: 0 10px; }
+.react-page-field textarea { min-height: 84px; padding: 8px 12px; line-height: 1.6; }
 .react-page-field input::placeholder,
-.react-page-field textarea::placeholder { color: var(--console-dim); }
+.react-page-field textarea::placeholder { color: var(--console-muted); }
 
 .react-page-check {
   min-width: 0;
-  min-height: var(--control-h, 34px);
+  min-height: 32px;
   display: flex;
   align-items: center;
-  gap: var(--sp-2, 8px);
-  color: var(--console-muted);
-  font-size: var(--fs-sm, 13px);
+  gap: 8px;
+  color: var(--console-text);
+  font-size: 13px;
   line-height: 1.45;
 }
-.react-page-check input { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; accent-color: var(--console-accent); }
+.react-page-check input { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; accent-color: var(--console-accent-fill); }
 .react-page-footer {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--sp-2, 8px);
-  margin-top: var(--sp-1, 4px);
-  padding-top: var(--sp-3, 12px);
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 14px;
   border-top: 1px solid var(--console-line);
 }
-.react-page-footer > .react-page-muted { font-size: var(--fs-xs, 12px); }
+.react-page-footer > .react-page-muted { font-size: 12px; }
 
 /* ------------------------------------------------------------------ 表格 */
 .react-page-table-wrap {
@@ -172,65 +159,57 @@
   max-width: 100%;
   margin: 0;
   overflow-x: auto;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
 }
 .react-page-table-wrap table {
   width: 100%;
   border-collapse: collapse;
   color: var(--console-text);
-  font-size: var(--fs-sm, 13px);
+  font-size: 13px;
   text-align: left;
 }
 .react-page-table-wrap th,
 .react-page-table-wrap td {
-  height: var(--row-h, 44px);
-  padding: var(--sp-2, 8px) var(--sp-3, 12px);
+  height: 42px;
+  padding: 8px 12px;
   border: 0;
-  border-bottom: 1px solid var(--line-soft, var(--console-line));
+  border-bottom: 1px solid var(--line-soft);
   text-align: left;
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
 .react-page-table-wrap th {
   height: auto;
-  padding-top: var(--sp-2, 8px);
-  padding-bottom: var(--sp-2, 8px);
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   border-bottom-color: var(--console-line);
 }
-.react-page-table-wrap tbody tr:hover td { background: var(--hover-fill, var(--console-hover)); }
+.react-page-table-wrap tbody tr:hover td { background: var(--console-hover); }
 .react-page-table-wrap tr:last-child td { border-bottom: 0; }
-.react-page-table-wrap td code,
-.react-page-table-wrap td .react-page-mono,
 .react-page-mono {
   font-family: var(--font-mono, monospace);
-  font-size: var(--fs-xs, 12px);
-  letter-spacing: 0;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .react-page-table-wrap td[data-private-path],
 .react-page-table-wrap td.react-page-mono { color: var(--console-muted); }
 .react-page-table-wrap td strong { font-weight: 600; }
-.react-page-table-wrap td small { color: var(--console-muted); font-size: var(--fs-xs, 12px); }
+.react-page-table-wrap td small { color: var(--console-muted); font-size: 12px; }
 
 /* ------------------------------------------------------------------ 任务错误明细 */
-.react-task-error { min-width: 0; max-width: 560px; white-space: normal; overflow-wrap: anywhere; color: var(--console-muted); font-size: var(--fs-xs, 12px); }
-.react-task-error details { margin-top: var(--sp-2, 8px); }
-.react-task-error summary { color: var(--console-accent); cursor: pointer; }
+.react-task-error { min-width: 0; max-width: 560px; white-space: normal; overflow-wrap: anywhere; color: var(--console-muted); font-size: 12px; }
+.react-task-error details { margin-top: 8px; }
+.react-task-error summary { color: var(--console-text); font-weight: 500; cursor: pointer; }
 .react-task-error pre {
   max-height: min(360px, 50vh);
-  margin: var(--sp-2, 8px) 0 0;
-  padding-right: var(--sp-2, 8px);
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--console-panel-raised);
   overflow: auto;
   color: var(--console-muted);
-  font: 400 var(--fs-xs, 12px)/1.65 var(--font-mono, monospace);
+  font: 400 12px/1.6 var(--font-mono, monospace);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -241,26 +220,25 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: var(--sp-3, 12px);
-  padding-top: var(--sp-4, 16px);
+  gap: 10px;
+  padding-top: 16px;
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
+  font-size: 13px;
 }
 
 /* ------------------------------------------------------------------ 状态徽章 */
 .react-page-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1, 4px);
+  gap: 4px;
   min-height: 20px;
-  padding: 2px var(--sp-2, 8px);
-  border-radius: var(--radius-xs, 3px);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill, 9999px);
   color: var(--console-muted);
-  background: var(--hover-fill, var(--console-hover));
-  font-size: var(--fs-2xs, 11px);
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1.4;
+  background: var(--console-panel-raised);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
   white-space: nowrap;
 }
 .react-page-status.success,
@@ -271,217 +249,267 @@
 .react-page-status.pending { color: var(--warn-text); background: var(--warn-soft); }
 
 /* ------------------------------------------------------------------ 说明文字 / 横幅 */
-.react-page-muted { margin: 0; color: var(--console-muted); font-size: var(--fs-xs, 12px); font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
-.react-page-muted code { font-family: var(--font-mono, monospace); font-size: var(--fs-xs, 12px); }
+.react-page-muted { margin: 0; color: var(--console-muted); font-size: 12px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
+.react-page-muted code { font-family: var(--font-mono, monospace); font-size: 12px; }
 .react-page-banner {
-  margin: 0 0 var(--sp-3, 12px);
-  padding: var(--sp-2, 8px) var(--sp-3, 12px);
-  border: 0;
-  border-left: 3px solid var(--console-line-strong);
-  border-radius: var(--radius-sm, 4px);
-  color: var(--console-text-secondary, var(--console-muted));
-  background: var(--hover-fill, var(--console-hover));
-  font-size: var(--fs-xs, 12px);
-  line-height: 1.6;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--console-line);
+  border-radius: var(--radius, 10px);
+  color: var(--console-text-secondary);
+  background: var(--console-panel-raised);
+  font-size: 13px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .react-page-banner:last-child { margin-bottom: 0; }
 .react-page-banner.danger {
-  border-left-color: var(--danger);
+  border-color: rgba(225, 29, 72, 0.25);
   color: var(--danger-text);
   background: var(--danger-soft);
 }
 .react-page-banner.warning {
-  border-left-color: var(--warn);
+  border-color: rgba(217, 119, 6, 0.25);
   color: var(--warn-text);
   background: var(--warn-soft);
 }
 
-/* ------------------------------------------------------------------ 统计卡（大数字 + 小标签） */
+/* ------------------------------------------------------------------ 统计卡（Miyabi Card 风格） */
 .react-page-stats {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: var(--sp-3, 12px);
-  margin: 0 0 var(--sp-4, 16px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
 }
 .react-page-stat {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1, 4px);
-  padding: var(--sp-3, 12px) var(--sp-4, 16px);
+  gap: 4px;
+  padding: 16px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius, 6px);
+  border-radius: var(--radius-xl, 16px);
   background: var(--console-panel);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
-.react-page-stat::before {
-  content: "";
-  width: var(--sp-7, 32px);
-  height: 3px;
-  margin-bottom: var(--sp-1, 4px);
-  border-radius: var(--radius-xs, 3px);
-  background: var(--console-accent-dim, var(--console-accent));
-}
+.react-page-stat::before { display: none; }
 .react-page-stat span,
 .react-page-stat small {
   display: block;
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
+  font-size: 12px;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .react-page-stat strong {
   display: block;
+  margin: 2px 0;
+  color: var(--console-text);
+  font: 700 24px/1.2 var(--font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ 媒体库货架 / 收藏页 */
+.miyabi-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.miyabi-shelf-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.miyabi-shelf-head h2 {
   margin: 0;
   color: var(--console-text);
-  font: 400 var(--fs-xl, 26px)/1.2 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  font: 600 18px/1.3 var(--font-sans, sans-serif);
 }
-.react-page-stat small { color: var(--console-dim); }
 
-/* ------------------------------------------------------------------ 收藏页 / 总览货架 */
+.miyabi-shelf-head h2 small {
+  color: var(--console-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
 .react-overview-empty {
   min-height: 200px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-2, 8px);
-  padding: var(--sp-5, 20px) var(--sp-4, 16px);
+  gap: 8px;
+  padding: 24px 16px;
   color: var(--console-muted);
   text-align: center;
 }
-.react-overview-empty svg { color: var(--console-muted); opacity: .6; }
-.react-overview-empty strong { color: var(--console-text); font-size: var(--fs-base, 14px); font-weight: 600; }
-.react-overview-empty small { color: var(--console-muted); font-size: var(--fs-xs, 12px); }
+.react-overview-empty svg { color: var(--console-muted); opacity: 0.6; }
+.react-overview-empty strong { color: var(--console-text); font-size: 14px; font-weight: 600; }
+.react-overview-empty small { color: var(--console-muted); font-size: 12px; }
 
+/* Miyabi 4 列横版卡片网格 */
 .react-overview-shelf,
 .react-favorites-grid {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--wall-card-min-width, 176px)), 1fr));
+  grid-template-columns: repeat(1, minmax(0, 1fr));
   align-items: start;
-  gap: var(--sp-6, 24px) var(--sp-3, 12px);
+  gap: 16px;
 }
 
+@media (min-width: 640px) {
+  .react-overview-shelf,
+  .react-favorites-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .react-overview-shelf,
+  .react-favorites-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .react-overview-shelf,
+  .react-favorites-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+
+/* Miyabi Tabs（分段胶囊） */
 .react-favorites-tabs {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 0 var(--sp-4, 16px);
-  margin: 0 0 var(--sp-4, 16px);
-  border-bottom: 1px solid var(--console-line);
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 4px;
+  border-radius: var(--radius, 10px);
+  background: var(--console-panel-raised);
 }
 .react-favorites-tabs button {
-  min-height: var(--control-h, 34px);
-  padding: 0 0 2px;
+  min-height: 28px;
+  padding: 4px 12px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-xs, 6px);
   color: var(--console-muted);
   background: transparent;
-  font: 400 var(--fs-sm, 13px)/1.4 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  font: 500 13px/1.3 var(--font-sans, sans-serif);
   cursor: pointer;
-  transition: color var(--dur-fast, .14s) var(--ease, ease), border-color var(--dur-fast, .14s) var(--ease, ease);
+  transition: color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 .react-favorites-tabs button:hover { color: var(--console-text); }
 .react-favorites-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--console-accent-dim, var(--console-accent));
   color: var(--console-text);
-  font-weight: 600;
+  background: var(--console-bg);
+  box-shadow: var(--shadow-card);
 }
 
 .react-card-sizes {
-  height: var(--control-h, 34px);
+  height: 32px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   margin: 0;
-  padding: 2px;
+  padding: 3px;
   border: 0;
-  border-radius: var(--radius-sm, 4px);
-  background: var(--hover-fill, var(--console-hover));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--console-panel-raised);
 }
 .react-card-sizes legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .react-card-sizes button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs, 3px);
+  border-radius: 6px;
   color: var(--console-muted);
   background: transparent;
-  font: 600 var(--fs-2xs, 11px)/1 var(--font-sans, sans-serif);
-  letter-spacing: 0;
+  font: 500 11px/1 var(--font-sans, sans-serif);
   cursor: pointer;
-  transition: color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
-.react-card-sizes button:hover { color: var(--console-text); background: var(--hover-strong, var(--console-hover-strong)); }
+.react-card-sizes button:hover { color: var(--console-text); }
 .react-card-sizes button[aria-pressed="true"] {
-  color: var(--accent-ink, #fff);
-  background: var(--console-accent-dim, var(--console-accent-fill));
+  color: var(--console-text);
+  background: var(--console-bg);
+  box-shadow: var(--shadow-card);
 }
 
-.react-favorite-card { position: relative; min-width: 0; }
+/* 收藏卡片（3:2 Miyabi 风格） */
+.react-favorite-card {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-xl, 16px);
+  border: 1px solid var(--console-line);
+  background: var(--console-panel);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
 .react-favorite-card a { display: flex; min-width: 0; flex-direction: column; color: inherit; text-decoration: none; }
 .react-favorite-art {
+  position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 2 / 3;
+  aspect-ratio: 3 / 2;
   overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-sm, 4px);
-  color: var(--console-dim);
+  color: var(--console-muted);
   background: var(--console-panel-raised);
-  box-shadow: var(--shadow-card, none);
 }
 .react-favorite-art img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: opacity var(--dur, .2s) var(--ease, ease);
+  transition: opacity 0.2s ease;
 }
-.react-favorite-card:hover .react-favorite-art img { opacity: .88; }
-.react-favorite-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2, 8px) 0 0; }
+.react-favorite-card:hover .react-favorite-art img { opacity: 0.9; }
+.react-favorite-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 12px; }
 .react-favorite-copy strong {
   overflow: hidden;
   color: var(--console-text);
-  font-size: var(--fs-sm, 13px);
-  font-weight: 400;
-  letter-spacing: 0;
+  font-size: 14px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .react-favorite-copy small {
   overflow: hidden;
   color: var(--console-muted);
-  font-size: var(--fs-xs, 12px);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .react-favorite-remove {
   position: absolute;
   z-index: 2;
-  top: var(--sp-2, 8px);
-  right: var(--sp-2, 8px);
+  top: 8px;
+  right: 8px;
   width: 28px;
   height: 28px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-pill, 999px);
-  color: var(--danger-text);
-  background: var(--overlay, rgba(0, 0, 0, .8));
+  border-radius: 9999px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
   cursor: pointer;
   opacity: 0;
-  transition: opacity var(--dur, .2s) var(--ease, ease);
+  transition: opacity 0.16s ease, background-color 0.16s ease;
 }
 .react-favorite-card:hover .react-favorite-remove,
 .react-favorite-remove:focus-visible { opacity: 1; }
-.react-favorite-remove:hover { color: var(--danger-text); background: var(--scrim-strong, rgba(0, 0, 0, .86)); }
+.react-favorite-remove:hover { color: #fda4af; background: rgba(0, 0, 0, 0.78); }
 
 .react-page-auth-sections { min-width: 0; max-width: 900px; }
 
@@ -492,41 +520,26 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-2, 8px);
-  padding: var(--sp-8, 40px) var(--sp-5, 20px);
+  gap: 8px;
+  padding: 40px 20px;
   border: 1px solid var(--console-line);
-  border-radius: var(--radius, 6px);
+  border-radius: var(--radius-xl, 16px);
   background: var(--console-panel);
   text-align: center;
 }
-.react-empty-panel svg { color: var(--console-muted); opacity: .6; }
-.react-empty-panel strong { color: var(--console-text); font-size: var(--fs-base, 14px); font-weight: 600; }
-.react-empty-panel p { max-width: 420px; margin: 0; color: var(--console-muted); font-size: var(--fs-xs, 12px); line-height: 1.6; }
+.react-empty-panel svg { color: var(--console-muted); opacity: 0.6; }
+.react-empty-panel strong { color: var(--console-text); font-size: 14px; font-weight: 600; }
+.react-empty-panel p { max-width: 420px; margin: 0; color: var(--console-muted); font-size: 12px; line-height: 1.6; }
 
 @keyframes react-page-spin { to { transform: rotate(360deg); } }
 
-/* ------------------------------------------------------------------ 响应式 */
 @media (max-width: 760px) {
-  .react-page-panel { padding: var(--sp-3, 12px); }
-  .react-page-heading { flex-wrap: wrap; align-items: flex-start; gap: var(--sp-2, 8px); }
-  .react-page-heading h2 { font-size: var(--fs-md, 16px); }
+  .react-page-panel { padding: 16px; }
+  .react-page-heading { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
   .react-page-form { grid-template-columns: minmax(0, 1fr); }
   .react-page-field.full,
   .react-page-footer { grid-column: 1; }
   .react-page-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .react-page-stat { padding: var(--sp-3, 12px); }
-  .react-page-stat strong { font-size: var(--fs-lg, 20px); }
-  .react-overview-shelf,
-  .react-favorites-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4, 16px) var(--sp-2, 8px); }
   .react-page-table-wrap th,
-  .react-page-table-wrap td { padding-inline: var(--sp-2, 8px); }
+  .react-page-table-wrap td { padding-inline: 8px; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .react-page-state[role="status"] svg { animation: none; }
-  .react-favorites-tabs button,
-  .react-card-sizes button,
-  .react-favorite-art img,
-  .react-favorite-remove { transition: none; }
-}
-

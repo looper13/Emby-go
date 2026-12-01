@@ -36,23 +36,35 @@ function queryObject(search: string) {
 
 function CatalogCover({ src, alt, hideImages }: { src: string; alt: string; hideImages: boolean }) {
   const image = useImageRetry(hideImages ? '' : safeR18ImageURL(src), '', hideImages)
-  if (hideImages) return <span role="img" aria-label="媒体图片已隐藏"><ImageOff size={27} aria-hidden="true" /></span>
+  if (hideImages) return <span role="img" aria-label="媒体图片已隐藏"><ImageOff size={24} aria-hidden="true" /></span>
   if (!image.current) return <span className="react-r18-cover-status">{image.retrying ? '正在重试…' : image.failed ? '图片加载失败' : '暂无图片'}</span>
-  return <img key={image.revision} src={image.current} alt={alt} loading="lazy"
-    onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+  return <>
+    <div className="wall-art-blur" aria-hidden="true" style={{ backgroundImage: `url("${image.current}")` }} />
+    <img key={image.revision} src={image.current} alt={alt} loading="lazy"
+      onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+  </>
 }
 
 function CatalogCard({ video, libraryId, from, hideImages, coverReload }: { video: R18Video; libraryId: number; from: string; hideImages: boolean; coverReload: number }) {
+  const code = video.number || video.content_id
+  const title = video.title || video.original_title || code
+  const subtitle = [video.release_date || '日期未知', video.duration ? `${video.duration} 分钟` : '', `${video.magnets_count} 条磁力`].filter(Boolean).join(' · ')
   return <article className="react-r18-card" data-r18-id={video.id} tabIndex={-1}>
-    <Link to={`/r18/${libraryId}/item/${encodeURIComponent(video.id)}?from=${encodeURIComponent(from)}`} aria-label={`打开 ${video.number || video.content_id} ${video.title}`}>
+    <Link to={`/r18/${libraryId}/item/${encodeURIComponent(video.id)}?from=${encodeURIComponent(from)}`} aria-label={`打开 ${code} ${video.title}`}>
       <div className="react-r18-art">
-        <CatalogCover key={coverReload} src={video.cover_url} alt={`${video.number || video.content_id} 封面`} hideImages={hideImages} />
-        <div className="react-r18-badges">{video.has_local && <small className="local">本地 STRM 可播放</small>}{video.has_preview && <small className="preview">预告</small>}</div>
-        {video.score > 0 && <small className="score"><Star size={11} fill="currentColor" />{video.score.toFixed(1)}</small>}
-        {video.rank ? <small className="r18-rank" data-rank={video.rank} title={`榜单第 ${video.rank} 名`}>#{video.rank}</small> : null}
+        <CatalogCover key={coverReload} src={video.cover_url} alt={`${code} 封面`} hideImages={hideImages} />
+        <div className="react-r18-top-badges">
+          {video.rank ? <small className="r18-rank" data-rank={video.rank} title={`榜单第 ${video.rank} 名`}>#{video.rank}</small> : null}
+          {code && <small className="r18-code">{code}</small>}
+          {video.has_local && <small className="local">本地 STRM 可播放</small>}
+          {video.has_preview && <small className="preview">预告</small>}
+        </div>
+        {video.score > 0 && <small className="score"><Star size={12} fill="currentColor" /><span>{video.score.toFixed(1)}</span></small>}
+        <div className="react-r18-card-copy">
+          <strong title={title}>{title}</strong>
+          <small>{subtitle}</small>
+        </div>
       </div>
-      <div className="react-r18-card-copy"><strong title={video.title}>{video.title || video.original_title || video.number || video.content_id}</strong><small>{video.number || video.content_id} · {video.release_date || '日期未知'}</small>
-        <small>{video.duration ? `${video.duration} 分钟` : '时长未知'} · {video.magnets_count} 条磁力</small></div>
     </Link>
   </article>
 }
@@ -312,8 +324,16 @@ export function R18CatalogPage() {
         : draft.mode === 'categories' ? '题材、基础条件和发行信息会组合为一次查询。'
           : '最新影片默认按发行日期从新到旧。'
 
-  return <div className="react-r18-catalog">
-    <PageHeading eyebrow={<><Database size={13} aria-hidden="true" /> AVDB-ONLY API / ONLINE CATALOG</>} title={currentLibrary?.Name || 'AVdb 在线资料库'} description="通过 AVdb-Only API 浏览在线影片。匹配到本地 STRM 时会显示可播放标记并优先使用本地来源。" action={<button className="react-detail-action" type="button" disabled={loading} onClick={() => { setRefreshing(true); void load(true) }}><RefreshCw size={14} />刷新</button>} />
+  return <div className="react-r18-catalog miyabi-page">
+    <header className="miyabi-page-header">
+      <div className="miyabi-page-header-copy">
+        <h1>{currentLibrary?.Name || 'AVdb 资料库'}</h1>
+        <p>浏览最新发行、排行榜与分类内容，匹配到本地 STRM 时可优先直接播放</p>
+      </div>
+      <div className="miyabi-page-header-actions">
+        <button className="react-detail-action" type="button" disabled={loading} onClick={() => { setRefreshing(true); void load(true) }}><RefreshCw size={14} />刷新</button>
+      </div>
+    </header>
     {libraries.length > 0 && <nav className="react-r18-modes" aria-label="AVdb 浏览模式">{r18Modes.map(choice => <button key={choice.value} type="button" id={`r18-mode-${choice.value}`} aria-pressed={draft.mode === choice.value} className={draft.mode === choice.value ? 'selected' : ''} onClick={() => changeMode(choice.value)}>{choice.label}</button>)}</nav>}
     {libraries.length > 0 && <section className="react-page-panel react-r18-filter-panel">
       <form className="react-r18-filters" aria-label="AVdb 查询条件" onSubmit={event => submit(event)}>
@@ -383,9 +403,12 @@ export function R18CatalogPage() {
 
 function R18Cover({ src, alt, hideImages }: { src: string; alt: string; hideImages: boolean }) {
   const image = useImageRetry(hideImages ? '' : safeR18ImageURL(src), '', hideImages)
-  return <div className="react-r18-detail-cover-box r18-detail-cover">{!hideImages && image.current
-    ? <img key={image.revision} className="react-r18-detail-cover" src={image.current} alt={alt}
-      onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+  return <div className="react-r18-detail-cover-box r18-detail-cover" style={{ position: 'relative' }}>{!hideImages && image.current
+    ? <>
+      <div className="wall-art-blur" aria-hidden="true" style={{ backgroundImage: `url("${image.current}")` }} />
+      <img key={image.revision} className="react-r18-detail-cover" style={{ position: 'relative', zIndex: 1 }} src={image.current} alt={alt}
+        onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+    </>
     : <span className="react-r18-detail-cover placeholder" role="img" aria-label={hideImages ? '媒体图片已隐藏' : '影片封面不可用'}>
       {hideImages ? <ImageOff size={29} aria-hidden="true" /> : image.failed ? '图片加载失败' : <Film size={29} aria-hidden="true" />}
     </span>}</div>

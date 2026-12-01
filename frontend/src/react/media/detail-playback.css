@@ -1,34 +1,27 @@
-/* ==========================================================================
-   详情页播放选项（音轨 / 字幕 / 外部播放）
-   位于 hero 信息列底部：深底浅字，控件高 34px，聚焦环用品牌绿。
-   ========================================================================== */
-
-.react-detail-playback { position: relative; z-index: 10; min-width: 0; margin: var(--sp-2, 8px) 0 2px; }
-.react-detail-track-fields { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-2, 8px); }
-.react-detail-track-fields label { min-width: 0; max-width: 240px; flex: 1 1 160px; display: grid; gap: 5px; color: var(--text-secondary); font-size: var(--fs-2xs, 11px); font-weight: 400; }
+.react-detail-playback { position: relative; z-index: 10; min-width: 0; margin: 4px 0 2px; }
+.react-detail-track-fields { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.react-detail-track-fields label { min-width: 0; max-width: 240px; flex: 1 1 160px; display: grid; gap: 5px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .react-detail-track-fields select {
   width: 100%;
   min-width: 0;
-  height: var(--control-h, 34px);
+  height: 34px;
   padding: 0 26px 0 10px;
-  border: 1px solid var(--line-overlay);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
   color: var(--text);
-  background-color: var(--hover-fill);
-  font: 400 var(--fs-xs, 12px) var(--font-sans, sans-serif);
+  background-color: var(--bg);
+  font: 400 12px var(--font-sans, sans-serif);
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: border-color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease);
 }
-.react-detail-track-fields select:hover { border-color: var(--line-overlay); background-color: var(--hover-strong); }
-.react-detail-track-fields select:focus-visible { border-color: var(--accent-line); outline: 2px solid var(--accent); outline-offset: 1px; }
-.react-detail-track-fields select:disabled { opacity: .55; cursor: not-allowed; }
+.react-detail-track-fields select:hover { background-color: var(--hover-fill); }
+.react-detail-track-fields select:disabled { opacity: 0.55; cursor: not-allowed; }
 .react-detail-track-fields select option { color: var(--text); background: var(--panel); }
 
 .react-external-player { position: relative; flex: 0 0 auto; }
 .react-external-player button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
-.react-external-player button svg:last-child { transition: transform var(--dur-fast, .14s) var(--ease, ease); }
-.react-external-player > button { min-height: var(--control-h, 34px); }
+.react-external-player button svg:last-child { transition: transform 0.14s ease; }
+.react-external-player > button { min-height: 34px; }
 
 .react-external-player-menu {
   position: absolute;
@@ -39,34 +32,21 @@
   max-width: calc(100vw - 32px);
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius, 10px);
   color: var(--text);
-  background: var(--panel);
+  background: var(--bg-elevated);
   box-shadow: var(--shadow-dialog);
 }
-.react-external-player-menu a { min-height: var(--control-h, 34px); display: flex; align-items: center; gap: var(--sp-2, 8px); padding: 0 10px; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-size: var(--fs-xs, 12px); transition: color var(--dur-fast, .14s) var(--ease, ease), background-color var(--dur-fast, .14s) var(--ease, ease); }
-.react-external-player-menu a:hover { color: var(--accent); background: var(--hover-fill); }
-.react-external-player-menu a:focus-visible { color: var(--accent); background: var(--hover-fill); outline: 2px solid var(--accent); outline-offset: -2px; }
+.react-external-player-menu a { min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: var(--radius-xs, 6px); color: var(--text); text-decoration: none; font-size: 12px; }
+.react-external-player-menu a:hover { background: var(--hover-fill); }
 
-.react-detail-playback-error { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--danger-text); font-size: var(--fs-2xs, 11px); overflow-wrap: anywhere; }
-.react-detail-playback-error .react-icon-button { width: 26px; height: 26px; border-radius: 50%; color: var(--danger-text); }
-
-/* 浅色主题：hero 是浅底，控件回到浅色表面 */
-[data-theme="light"] .react-detail-track-fields label { color: var(--text-secondary); }
-[data-theme="light"] .react-detail-track-fields select { color: var(--text); background-color: var(--panel-2); }
-[data-theme="light"] .react-detail-track-fields select:hover { background-color: var(--panel-3); }
+.react-detail-playback-error { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--danger-text); font-size: 12px; overflow-wrap: anywhere; }
+.react-detail-playback-error .react-icon-button { width: 26px; height: 26px; border-radius: 9999px; color: var(--danger-text); }
 
 @media (max-width: 760px) {
   .react-external-player-menu { left: 0; right: auto; }
   .react-detail-track-fields { gap: 6px; }
   .react-detail-track-fields label { flex-basis: calc(50% - 3px); }
-  .react-detail-track-fields select { height: 32px; }
   .react-external-player { flex: 1 1 100%; }
   .react-external-player > button { width: 100%; justify-content: center; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .react-detail-track-fields select,
-  .react-external-player button svg:last-child,
-  .react-external-player-menu a { transition: none; }
 }

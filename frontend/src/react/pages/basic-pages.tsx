@@ -53,8 +53,11 @@ function Shelf({ title, count, movies, tags, userdata, to }: {
   const navigate = useNavigate()
   const play = useReactPlayerStore((state) => state.media)
   const administrator = useReactAuthStore((state) => state.user?.Policy.IsAdministrator === true)
-  return <section className="react-page-panel" aria-label={title}>
-    <PageHeading title={title} description={`${count} 部`} action={to ? <Link className="react-text-link" to={to}>查看全部 →</Link> : undefined} />
+  return <section className="miyabi-shelf" aria-label={title}>
+    <div className="miyabi-shelf-head">
+      <h2>{title} <small>({count})</small></h2>
+      {to ? <Link className="react-primary-button" to={to}>查看全部</Link> : null}
+    </div>
     <div className="react-overview-shelf">{movies.map((movie, index) => <MediaCard key={movie.id} movie={movie}
       tags={tags?.[movie.id]} userdata={userdata?.[index]} canManage={administrator}
       onOpen={(id) => navigate(`/item/${id}`)} onQuickPlay={() => play(movie)} onAction={() => {}} />)}</div>
@@ -90,8 +93,13 @@ export function OverviewPage() {
     ['待补录', data.status.pending, 'pending'], ['不兼容源', data.status.incompatible, 'incompatible'],
   ] as const).filter(([, count]) => count > 0) : [], [data])
 
-  return <div>
-    <PageHeading title="总览" description="媒体库、入库状态与最近加入的影片。" />
+  return <div className="miyabi-page">
+    <header className="miyabi-page-header is-inline">
+      <div className="miyabi-page-header-copy">
+        <h1>媒体库</h1>
+        <p>最近加入、正在观看与档案入库总览</p>
+      </div>
+    </header>
     {data && <div className="react-page-stats">
       <div className="react-page-stat"><span>媒体库</span><strong>{data.libraryCount}</strong><small>Emby 媒体库</small></div>
       <div className="react-page-stat"><span>已入库影片</span><strong>{data.successTotal}</strong><small>NFO 真源 · 可见于 Emby</small></div>
@@ -284,7 +292,13 @@ export function FavoritesPage() {
     finally { setBusy(undefined) }
   }
 
-  return <div>
+  return <div className="miyabi-page">
+    <header className="miyabi-page-header">
+      <div className="miyabi-page-header-copy">
+        <h1>收藏</h1>
+        <p>已收藏的影片、剧集、演员与 AVdb 清单</p>
+      </div>
+    </header>
     <nav className="react-favorites-tabs" role="tablist" aria-label="收藏类型">{favoriteTabs.map(([id, label]) =>
       <button key={id} type="button" role="tab" aria-selected={type === id} onClick={() => updateQuery({ type: id, offset: undefined })}>{label}</button>)}</nav>
     <form className="react-page-toolbar" onSubmit={(event) => { event.preventDefault(); updateQuery({ search: search.trim(), offset: undefined }) }}>
