@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -27,8 +28,9 @@ import (
 // ErrBusy 由 Runner 返回，表示同类任务有上一轮仍在执行——本次跳过而非失败。
 var ErrBusy = errors.New("任务正在进行中")
 
-// 执行结果状态，与 store.ScheduledTask.LastStatus 一致。
+// 执行状态。运行中状态由服务端在列表响应中提供，结束状态写入 store.ScheduledTask.LastStatus。
 const (
+	StatusRunning   = "running"
 	StatusSuccess   = "success"
 	StatusFailed    = "failed"
 	StatusSkipped   = "skipped"
@@ -64,8 +66,10 @@ type Scheduler struct {
 
 	// running 记录正在执行的任务 id：调度器层保证同一任务永不重入，
 	// 即使 Runner 内部的互斥检查存在 TOCTOU 窗口（到点与「立即执行」并发）。
-	runMu   sync.Mutex
-	running map[int64]bool
+	runMu      sync.Mutex
+	running    map[int64]bool
+	stopping   bool
+	activeRuns sync.WaitGroup
 }
 
 // New 创建调度器。ctx 为常驻根 context，进程退出时取消。
@@ -97,8 +101,20 @@ func (l slogCronLogger) Error(err error, msg string, keysAndValues ...any) {
 // Start 启动调度循环（不等任务，立即返回）。
 func (s *Scheduler) Start() { s.cron.Start() }
 
-// Stop 停止调度并等待正在执行的任务结束（受 ctx 取消驱动）。
-func (s *Scheduler) Stop() context.Context { return s.cron.Stop() }
+// Stop 停止接收任务并等待 cron 与手动触发的任务结束。上层取消根 context 后，运行中的任务可提前收尾。
+func (s *Scheduler) Stop() context.Context {
+	s.runMu.Lock()
+	s.stopping = true
+	s.runMu.Unlock()
+	cronStopped := s.cron.Stop()
+	stopped, done := context.WithCancel(context.Background())
+	go func() {
+		<-cronStopped.Done()
+		s.activeRuns.Wait()
+		done()
+	}()
+	return stopped
+}
 
 // Reload 从 DB 重新装载全部计划任务并重建调度表（增删改后调用，立即生效）。
 func (s *Scheduler) Reload() error {
@@ -139,26 +155,41 @@ func (s *Scheduler) registerLocked(t store.ScheduledTask) error {
 	return nil
 }
 
-// acquire 标记任务开始执行；同一任务已在跑时返回 false。
-func (s *Scheduler) acquire(id int64) bool {
+// acquire 为任务保留运行名额，并将其计入停机等待。
+func (s *Scheduler) acquire(id int64) error {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
+	if s.stopping {
+		return context.Canceled
+	}
 	if s.running[id] {
-		return false
+		return ErrBusy
 	}
 	s.running[id] = true
-	return true
+	s.activeRuns.Add(1)
+	return nil
 }
 
 func (s *Scheduler) release(id int64) {
 	s.runMu.Lock()
 	delete(s.running, id)
 	s.runMu.Unlock()
+	s.activeRuns.Done()
+}
+
+// RunningTasks 返回当前运行任务的快照。
+func (s *Scheduler) RunningTasks() map[int64]bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return maps.Clone(s.running)
 }
 
 // fire 到点执行：调 Runner 并把结果写回任务行。
 func (s *Scheduler) fire(task Task) {
-	if !s.acquire(task.ID) {
+	if err := s.acquire(task.ID); err != nil {
+		if !errors.Is(err, ErrBusy) {
+			return
+		}
 		message := "同一任务上一轮仍在执行，本次跳过"
 		if rerr := s.store.RecordScheduledResult(task.ID, StatusSkipped, message); rerr != nil {
 			slog.Warn("写入计划任务结果失败", "task_id", task.ID, "error", rerr)
@@ -166,12 +197,12 @@ func (s *Scheduler) fire(task Task) {
 		slog.Info("计划任务跳过", "task_id", task.ID, "name", task.Name, "type", task.Type, "reason", message)
 		return
 	}
-	defer s.release(task.ID)
 	s.fireLocked(task)
 }
 
 // fireLocked 执行任务并落库；调用方已 acquire(task.ID)。
 func (s *Scheduler) fireLocked(task Task) {
+	defer s.release(task.ID)
 	start := time.Now()
 	err := s.runner(s.ctx, task)
 	status, message := StatusSuccess, ""
@@ -191,22 +222,39 @@ func (s *Scheduler) fireLocked(task Task) {
 		"status", status, "elapsed", time.Since(start).Round(time.Millisecond).String(), "message", message)
 }
 
-// RunNow 立即执行一次指定任务（同步；调用方需要异步请自行起 goroutine）。
+// RunNow 立即执行一次指定任务并等待其退出。
 // 与到点执行走同一路径，因此同样会更新「上次结果」。
 func (s *Scheduler) RunNow(id int64) error {
-	stored, err := s.store.ScheduledTask(id)
+	task, err := s.reserveRun(id)
 	if err != nil {
 		return err
 	}
-	if err := Validate(stored.Cron); err != nil {
-		return fmt.Errorf("cron 表达式非法: %w", err)
-	}
-	if !s.acquire(id) {
-		return ErrBusy
-	}
-	defer s.release(id)
-	s.fireLocked(toTask(stored))
+	s.fireLocked(task)
 	return nil
+}
+
+// StartNow 先保留运行名额，再启动指定任务。返回成功时可以查询任务状态。
+func (s *Scheduler) StartNow(id int64) error {
+	task, err := s.reserveRun(id)
+	if err != nil {
+		return err
+	}
+	go s.fireLocked(task)
+	return nil
+}
+
+func (s *Scheduler) reserveRun(id int64) (Task, error) {
+	stored, err := s.store.ScheduledTask(id)
+	if err != nil {
+		return Task{}, err
+	}
+	if err := Validate(stored.Cron); err != nil {
+		return Task{}, fmt.Errorf("cron 表达式非法: %w", err)
+	}
+	if err := s.acquire(id); err != nil {
+		return Task{}, err
+	}
+	return toTask(stored), nil
 }
 
 // Next 返回任务的下次执行时间；未调度（禁用/表达式非法）返回零值。

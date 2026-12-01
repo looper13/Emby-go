@@ -20,7 +20,7 @@
 
 ### 构建
 
-React 控制台是当前正式 UI，覆盖媒体墙、详情、播放器、管理、任务与刮削页面。`/`、`/web`、`/admin`、`/web/index.html` 返回控制台外壳；前两者认证成功后进入 `/admin`，旧 hash/query 书签仍可恢复。兼容入口 `/admin-vue` 重定向至 `/admin`，保留查询及 fragment。旧迁移工作区已退役，现行构建与测试以本文及 `frontend/` 脚本为准；[Vue 迁移开发计划](frontend-vue-migration-plan.md) 仅作历史设计参考。
+React 控制台是当前正式 UI，覆盖媒体墙、详情、播放器、管理、任务与刮削页面。`/`、`/web`、`/admin`、`/web/index.html` 返回控制台外壳，打开带目标的旧 hash/query 书签时会保留入口文档及目标。兼容入口 `/admin-vue` 重定向至 `/admin`，保留查询及 fragment。旧迁移工作区已退役，现行构建与测试以本文及 `frontend/` 脚本为准。历史设计见 [Vue 迁移开发计划](frontend-vue-migration-plan.md)。
 
 控制台视觉对齐 Emby Web 客户端与管理控制台：设计令牌唯一定义在 `frontend/src/styles/theme.css`，落地约束、组件基类与自检脚本见 [Web UI 设计规范](UI-DESIGN.md)，逐组件对照与数值来源见 [Emby 视觉规范参考](EMBY-VISUAL-SPEC.md)。
 
@@ -410,7 +410,7 @@ go vet -tags embedui ./...
 npm --prefix frontend run test:e2e
 ```
 
-React 行为回归使用 Vitest 与 React Testing Library；Playwright 场景连接隔离的 `embedui` 服务。Windows PowerShell 设置 `$env:PW_CHANNEL='msedge'` 后运行浏览器测试。大库检查设置 `$env:EMBY_E2E_MEDIA_COUNT='8000'`，只运行 `performance.spec.ts`；常规全套默认使用 307 条夹具，明确跳过大库及未指定旧二进制的回滚场景。冻结旧版的 17 项基线仍可用 `node --test internal/server/web_test/app.test.cjs` 独立比对。
+React 行为回归使用 Vitest 与 React Testing Library。Playwright 连接隔离的 `embedui` 服务，常规矩阵使用 307 条媒体，并另有 8000 条媒体的大库专项。桌面、手机、回滚命令及旧模板行为差异见 [React 控制台浏览器回归](REACT-E2E.md)。冻结旧版的 17 项基线仍可用 `node --test internal/server/web_test/app.test.cjs` 独立比对。
 
 `npm --prefix frontend run test:release` 从当前源码建立不含依赖/生成资源的临时副本，执行 `npm ci` 后生成五平台 embedui 二进制及固定迁移前提交 `5c457893698e74928277d013931f55a2aafb1c84` 的旧版回滚二进制（可用 `EMBY_RELEASE_PREVIOUS_REF` 指定其他基准），结果位于忽略目录 `frontend/test-results/release/`。这是干净源码导出验证；提交后的真实干净检出仍待复验。用 `EMBY_E2E_BINARY` 指定生成的 Windows 发行二进制，`EMBY_E2E_ROLLBACK_BIN` 指定旧版，即可在同一临时数据库中验证回滚。交叉编译不代表 Linux/macOS 已运行。
 

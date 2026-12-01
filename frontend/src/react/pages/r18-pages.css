@@ -244,6 +244,7 @@
 .react-r18-art > img { width: 100%; height: 100%; object-fit: cover; transition: opacity var(--dur, .2s) var(--ease, ease); }
 .react-r18-card > a:hover .react-r18-art > img { opacity: .88; }
 .react-r18-art > span { display: grid; place-items: center; width: 100%; height: 100%; }
+.react-r18-cover-status { padding-inline: var(--sp-2, 8px); text-align: center; font-size: var(--fs-xs, 12px); }
 
 .react-r18-badges {
   position: absolute;

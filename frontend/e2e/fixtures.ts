@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,26 @@ import { loadPlaywright, sanitizeTrace } from '../test-support/live-env/browser-
 
 type Live = Awaited<ReturnType<typeof startLiveEnvironment>>;
 const repo = fileURLToPath(new URL('../../', import.meta.url));
+
+export function consolePageLink(page: Page, name: string) {
+  return page.locator(`.react-console-sidebar a[href="#/${name}"]`);
+}
+
+export async function openConsolePage(page: Page, name: string) {
+  const sidebarLink = consolePageLink(page, name);
+  await expect(sidebarLink).toBeAttached();
+  const menu = page.getByRole('button', { name: '打开导航', exact: true });
+  if (!await menu.isVisible()) {
+    await sidebarLink.click();
+    return;
+  }
+  const drawer = page.getByRole('dialog', { name: '站点导航' });
+  await menu.click();
+  await drawer.locator(`a[href="#/${name}"]`).click();
+  // Selecting the current route can leave the drawer open.
+  if (await drawer.isVisible()) await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+}
 
 export const test = base.extend<{ evidence: void }, { live: Live }>({
   evidence: [async ({ page, live }, use, info) => {
@@ -27,7 +48,7 @@ export const test = base.extend<{ evidence: void }, { live: Live }>({
         await context.tracing.stop({ path: raw });
         await sanitizeTrace(raw, trace, loadPlaywright().bundle, live.redact);
         await info.attach('trace', { path: trace, contentType: 'application/zip' });
-        await page.screenshot({ path: info.outputPath('failure.png'), mask: [page.locator('input, textarea, [data-secret], [data-private-path], .wall-path, .lib-path, .detail-path, .item-details dd')], animations: 'disabled' });
+        await page.screenshot({ path: info.outputPath('failure.png'), mask: [page.locator('input, textarea, [data-secret], [data-private-path], [data-lib-path], [data-lib-row] td:nth-child(3), .react-detail-meta-row dd')], animations: 'disabled' });
       } else await context.tracing.stop();
     }
   }, { auto: true }],

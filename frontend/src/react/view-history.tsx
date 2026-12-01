@@ -55,6 +55,16 @@ export function saveViewPosition(position: ViewPosition) {
   window.history.replaceState({ ...window.history.state, __embyView: position }, '')
 }
 
+export function restoreViewPosition(position: ViewPosition) {
+  window.scrollTo(0, position.scrollY)
+  if (!position.focusID) return
+  const card = Array.from(document.querySelectorAll<HTMLElement>('.wall-card, .r18-card, .react-r18-card'))
+    .find(element => element.dataset.play === position.focusID || element.dataset.r18Id === position.focusID)
+  if (!card) return
+  if (!card.hasAttribute('tabindex')) card.tabIndex = -1
+  card.focus({ preventScroll: true })
+}
+
 export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
   const location = useLocation()
   const navigationType = useNavigationType()
@@ -145,15 +155,7 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
 
   useEffect(() => {
     if (!target) return
-    const frame = requestFrame(() => {
-      window.scrollTo(0, target.scrollY)
-      if (!target.focusID) return
-      const card = Array.from(document.querySelectorAll<HTMLElement>('.wall-card, .r18-card, .react-r18-card'))
-        .find((element) => element.dataset.play === target.focusID || element.dataset.r18Id === target.focusID)
-      if (!card) return
-      if (!card.hasAttribute('tabindex')) card.tabIndex = -1
-      card.focus({ preventScroll: true })
-    })
+    const frame = requestFrame(() => restoreViewPosition(target))
     return () => cancelFrame(frame)
   }, [location.key, target])
 

@@ -339,24 +339,6 @@
 .react-detail-trailer:hover > span { background: rgba(0, 0, 0, .18); }
 .react-detail-trailer > span svg { filter: drop-shadow(0 2px 8px #000); }
 
-/* 剧照缩略图 */
-.react-detail-artwork-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-2, 8px); }
-.react-detail-artwork-thumb {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  cursor: zoom-in;
-  transition: box-shadow var(--dur-fast, .14s) var(--ease, ease);
-}
-.react-detail-artwork-thumb:hover { box-shadow: 0 0 0 1px var(--accent-line); }
-.react-detail-artwork-thumb img,
-.react-detail-artwork-thumb > .react-detail-image-placeholder { display: grid; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-.react-detail-artwork-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
 /* 演职人员：圆形头像 + 名字，hover 轻描边（零位移） */
 .react-detail-actors { display: flex; gap: var(--sp-4, 16px); overflow-x: auto; padding: 2px 2px var(--sp-2, 8px); scrollbar-width: thin; }
 .react-detail-actor { display: grid; flex: 0 0 84px; justify-items: center; gap: 6px; min-width: 0; }
@@ -445,49 +427,6 @@
 .react-detail-image-placeholder { display: grid; place-items: center; color: var(--dim); background: var(--panel-2); }
 .react-detail-image-placeholder svg { opacity: .6; }
 
-/* ------------------------------------------------------------------ 剧照灯箱（React 挂载点；.artwork-* 的 legacy 版本在 styles/artwork.css） */
-.react-artwork-overlay { position: fixed; z-index: var(--z-lightbox, 90); inset: 0; display: grid; place-items: center; padding: var(--sp-5, 20px); background: var(--scrim-strong); backdrop-filter: none; -webkit-backdrop-filter: none; }
-.react-artwork-shell {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: min(1280px, 100%);
-  height: min(880px, 100%);
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-overlay);
-  border-radius: var(--radius-dialog, 4px);
-  background: #0d0d0d;
-  box-shadow: var(--shadow-dialog);
-}
-.react-artwork-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3, 12px); min-height: 48px; padding: 0 var(--sp-2, 8px) 0 var(--sp-5, 20px); border-bottom: 1px solid var(--line-overlay); color: var(--text); font-size: var(--fs-sm, 13px); font-weight: 400; background: rgba(20, 20, 20, .92); }
-.react-artwork-head .react-icon-button { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line-overlay); border-radius: var(--radius-pill, 999px); color: var(--text); background: rgba(255, 255, 255, .08); transition: background-color var(--dur-fast, .14s) var(--ease, ease); }
-.react-artwork-head .react-icon-button:hover { color: #fff; background: rgba(255, 255, 255, .2); }
-.react-artwork-head .react-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.react-artwork-stage { position: relative; display: grid; min-height: 0; place-items: center; background: #000; }
-.react-artwork-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
-.react-artwork-nav {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  transform: translateY(-50%);
-  border: 1px solid var(--line-overlay);
-  border-radius: var(--radius-pill, 999px);
-  color: #fff;
-  background: rgba(0, 0, 0, .62);
-  cursor: pointer;
-  transition: background-color var(--dur-fast, .14s) var(--ease, ease);
-}
-.react-artwork-nav:hover { background: rgba(0, 0, 0, .88); }
-.react-artwork-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.react-artwork-nav.is-prev { left: var(--sp-4, 16px); }
-.react-artwork-nav.is-next { right: var(--sp-4, 16px); }
-.react-artwork-preload { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
-
 /* ------------------------------------------------------------------ 平板 */
 @media (max-width: 1080px) {
   .react-item-hero { height: clamp(400px, 52vh, 540px); min-height: 400px; }
@@ -555,7 +494,6 @@
   .react-avdb-community h2 { margin-bottom: var(--sp-2, 8px); font-size: var(--fs-base, 14px); }
   .react-detail-plot { font-size: var(--fs-sm, 13px); }
   .react-detail-plot.is-clamped { -webkit-line-clamp: 12; }
-  .react-detail-artwork-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .react-detail-actors { gap: var(--sp-3, 12px); }
   .react-detail-actor { flex-basis: 72px; }
   .react-detail-actor img,
@@ -564,11 +502,6 @@
   .react-detail-meta-row { grid-template-columns: 66px minmax(0, 1fr); gap: var(--sp-2, 8px); padding: var(--sp-2, 8px) 0; }
   .react-detail-table-wrap { max-width: calc(100vw - 48px); }
   .react-detail-file-head { align-items: flex-start; }
-  .react-artwork-overlay { padding: var(--sp-2, 8px); }
-  .react-artwork-shell { width: 100%; height: min(80dvh, 820px); border-radius: var(--radius-sm); }
-  .react-artwork-nav { width: 38px; height: 38px; }
-  .react-artwork-nav.is-prev { left: var(--sp-2, 8px); }
-  .react-artwork-nav.is-next { right: var(--sp-2, 8px); }
 }
 
 @media (max-width: 380px) {

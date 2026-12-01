@@ -18,6 +18,8 @@ export function playbackErrorMessage(code: number | undefined, url: string, prot
 }
 export function managePlayer(stage: HTMLElement, options: PlayerOptions, factory: PlayerFactory, report: (message: string) => void) {
   const player = factory(stage, options); let active = true; let usedProxy = false; let reported = false;
+  let hasPlayed = false;
+  player.on('video:playing', () => { hasPlayed = true; });
   options.onLoaded?.();
   let frame: number | undefined;
   const firstFrame = () => { if (active) options.onFirstFrame?.(); };
@@ -32,15 +34,19 @@ export function managePlayer(stage: HTMLElement, options: PlayerOptions, factory
       reported = true; return;
     }
     usedProxy = true;
+    const startingPlayback = !hasPlayed;
     const video = player.video;
     const state = video ? { time: video.currentTime, paused: video.paused, muted: video.muted, volume: video.volume, rate: video.playbackRate } : undefined;
+    // Error callbacks run outside the playback gesture. Keep the startup retry eligible for autoplay.
+    if (startingPlayback) player.muted = true;
     if (video && state) video.addEventListener('loadedmetadata', () => {
       if (!active) return;
-      video.currentTime = state.time; video.muted = state.muted; video.volume = state.volume; video.playbackRate = state.rate;
-      if (state.paused) video.pause(); else void player.play().catch(() => {});
+      video.currentTime = state.time; video.volume = state.volume; video.playbackRate = state.rate;
+      if (!startingPlayback) video.muted = state.muted;
+      if (state.paused && !startingPlayback) video.pause(); else void player.play().catch(() => {});
     }, { once: true });
     player.url = options.proxyURL;
-    if (!state?.paused) try { void player.play().catch(() => {}); } catch { /* Manual playback remains available. */ }
+    if (startingPlayback || !state?.paused) try { void player.play().catch(() => {}); } catch { /* Manual playback remains available. */ }
   });
   return { player, destroy() { if (!active) return; active = false; if (frame !== undefined) player.video?.cancelVideoFrameCallback(frame); player.video?.removeEventListener('playing', firstFrame); try { player.destroy(); } catch { /* Dispose the lifetime even if vendor cleanup fails. */ } } };
 }

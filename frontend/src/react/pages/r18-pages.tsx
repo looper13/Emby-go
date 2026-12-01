@@ -12,15 +12,17 @@ import { useReactAuthStore } from '../auth-store'
 import { useReactPlayerStore } from '../player-store'
 import { useReactPreferencesStore } from '../preferences-store'
 import { usePageRequest } from '../hooks/use-page-request'
-import { useViewHistory } from '../view-history'
+import { restoreViewPosition, useViewHistory } from '../view-history'
 import { useR18Playback, mainVideo, offlineActive, offlineProgressVisible, offlineStageMessage, offlineStatusLabel } from '../hooks/use-r18-playback'
 import { ArtworkGallery } from '../media/ArtworkGallery'
+import { useImageRetry } from '../media/use-image-retry'
 import { PageHeading, PageState } from './PageState'
 import {
   isR18Chart, readR18CatalogQuery, r18BasicFilters, r18Modes, r18SpecialGroups,
   r18Sorts, r18Types, serializeR18CatalogQuery, type R18BrowseMode, type R18CatalogQuery,
 } from '../../composables/r18-catalog'
 import { magnetHash } from '../../lib/r18-playback'
+import { playbackType } from '../../lib/player'
 import './basic-pages.css'
 import './r18-pages.css'
 
@@ -32,16 +34,19 @@ function queryObject(search: string) {
   return Object.fromEntries(new URLSearchParams(search).entries())
 }
 
-function imageSize(raw: string) { return safeR18ImageURL(raw) }
+function CatalogCover({ src, alt, hideImages }: { src: string; alt: string; hideImages: boolean }) {
+  const image = useImageRetry(hideImages ? '' : safeR18ImageURL(src), '', hideImages)
+  if (hideImages) return <span role="img" aria-label="媒体图片已隐藏"><ImageOff size={27} aria-hidden="true" /></span>
+  if (!image.current) return <span className="react-r18-cover-status">{image.retrying ? '正在重试…' : image.failed ? '图片加载失败' : '暂无图片'}</span>
+  return <img key={image.revision} src={image.current} alt={alt} loading="lazy"
+    onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+}
 
-function CatalogCard({ video, libraryId, from, hideImages }: { video: R18Video; libraryId: number; from: string; hideImages: boolean }) {
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [video.cover_url, hideImages])
-  const image = imageSize(video.cover_url)
+function CatalogCard({ video, libraryId, from, hideImages, coverReload }: { video: R18Video; libraryId: number; from: string; hideImages: boolean; coverReload: number }) {
   return <article className="react-r18-card" data-r18-id={video.id} tabIndex={-1}>
     <Link to={`/r18/${libraryId}/item/${encodeURIComponent(video.id)}?from=${encodeURIComponent(from)}`} aria-label={`打开 ${video.number || video.content_id} ${video.title}`}>
       <div className="react-r18-art">
-        {!hideImages && !failed && image ? <img src={image} alt={`${video.number || video.content_id} 封面`} loading="lazy" onError={() => setFailed(true)} /> : <span>{hideImages ? <ImageOff size={27} /> : <Film size={27} />}</span>}
+        <CatalogCover key={coverReload} src={video.cover_url} alt={`${video.number || video.content_id} 封面`} hideImages={hideImages} />
         <div className="react-r18-badges">{video.has_local && <small className="local">本地 STRM 可播放</small>}{video.has_preview && <small className="preview">预告</small>}</div>
         {video.score > 0 && <small className="score"><Star size={11} fill="currentColor" />{video.score.toFixed(1)}</small>}
         {video.rank ? <small className="r18-rank" data-rank={video.rank} title={`榜单第 ${video.rank} 名`}>#{video.rank}</small> : null}
@@ -55,6 +60,8 @@ function CatalogCard({ video, libraryId, from, hideImages }: { video: R18Video; 
 export function R18CatalogPage() {
   const location = useLocation()
   const navigate = useNavigate()
+  const { target: viewTarget } = useViewHistory()
+  const restoredLocation = useRef('')
   const hideImages = useReactPreferencesStore(state => state.hideImages)
   const token = useReactAuthStore(state => state.token)
   const pageScope = usePageRequest()
@@ -83,6 +90,7 @@ export function R18CatalogPage() {
   const [selectionError, setSelectionError] = useState('')
   const [pageInput, setPageInput] = useState(String(query.page))
   const [refreshing, setRefreshing] = useState(false)
+  const [coverReload, setCoverReload] = useState(0)
   const tagLibraryId = useRef(query.library_id)
   const currentLibrary = librariesToken === token ? libraries.find(library => String(library.Id) === query.library_id) : undefined
   const types = r18Types(draft.mode)
@@ -97,6 +105,17 @@ export function R18CatalogPage() {
   pageIdentity.current = { token: pageToken, libraryId: pageLibraryId, revision: pageLibraryRevision }
   const oldResults = Boolean(visiblePage && pageQuery !== activeQuery)
   const currentPage = visiblePage?.page ?? query.page
+  const resultsPath = oldResults ? `/r18?${pageQuery}` : `/r18${location.search}`
+  const resultsReady = Boolean(visiblePage && !oldResults)
+
+  useEffect(() => {
+    if (!viewTarget || !resultsReady || restoredLocation.current === location.key) return
+    const frame = requestAnimationFrame(() => {
+      restoredLocation.current = location.key
+      restoreViewPosition(viewTarget)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [location.key, resultsReady, viewTarget])
 
   const writeQuery = useCallback((state: R18CatalogQuery, targetPage = 1) => {
     try {
@@ -180,6 +199,7 @@ export function R18CatalogPage() {
         setPageLibraryRevision(target?.Revision)
         setPageQuery(new URLSearchParams(serializeR18CatalogQuery(query)).toString())
         setPageInput(String(result.page))
+        if (refresh) setCoverReload(value => value + 1)
       }
     } catch (cause) {
       if (current()) {
@@ -228,7 +248,12 @@ export function R18CatalogPage() {
   function submit(event?: FormEvent<HTMLFormElement>, state = draft) { event?.preventDefault(); setError(''); writeQuery({ ...state, library_id: query.library_id }, 1) }
   function changeMode(mode: R18BrowseMode) { setTagSearch(''); setDraft(readR18CatalogQuery({ library_id: query.library_id, mode, page_size: draft.page_size })); writeQuery(readR18CatalogQuery({ library_id: query.library_id, mode, page_size: draft.page_size }), 1) }
   function changeType(type: string) {
-    const next = { ...draft, type, tag_ids: draft.tag_ids.filter(tag => type === 'all' || tag.startsWith(`${type}:`)) }
+    if (draft.mode === 'categories') {
+      setDraft({ ...draft, type, tag_ids: [], main_filter: [], year: '', month: '', duration: '' })
+      setSelectionError('')
+      return
+    }
+    const next = { ...draft, type }
     if (next.mode === 'top250' && type !== 'all') next.year = ''
     setDraft(next); submit(undefined, next)
   }
@@ -236,27 +261,27 @@ export function R18CatalogPage() {
     const next = { ...draft, year }
     if (next.mode === 'top250' && year) next.type = 'all'
     if (next.mode === 'latest' && year && next.sort === 'update') next.sort = 'release'
-    setDraft(next); submit(undefined, next)
+    setDraft(next)
+    if (next.mode !== 'categories') submit(undefined, next)
   }
   function updateField<K extends keyof R18CatalogQuery>(key: K, value: R18CatalogQuery[K]) {
     const next = { ...draft, [key]: value }
-    setDraft(next); submit(undefined, next)
+    setDraft(next)
+    if (next.mode !== 'categories') submit(undefined, next)
   }
   function toggleBasic(id: string) {
     const nextValues = draft.main_filter.includes(id) ? draft.main_filter.filter(value => value !== id) : [...draft.main_filter, id]
-    const next = { ...draft, main_filter: nextValues }
-    setDraft(next); submit(undefined, next)
+    setDraft({ ...draft, main_filter: nextValues })
   }
   function toggleTag(id: string, checked: boolean) {
     const nextTags = checked ? [...draft.tag_ids, id] : draft.tag_ids.filter(value => value !== id)
     if (checked && draft.tag_ids.length >= 5) { setSelectionError('最多选择 5 个题材标签'); return }
     setSelectionError('')
-    const next = { ...draft, tag_ids: nextTags }
-    setDraft(next); submit(undefined, next)
+    setDraft({ ...draft, tag_ids: nextTags })
   }
   function clearCategory() {
-    const next = { ...draft, tag_ids: [], main_filter: [], year: '', month: '', duration: '' }
-    setDraft(next); setSelectionError(''); submit(undefined, next)
+    setDraft({ ...draft, tag_ids: [], main_filter: [], year: '', month: '', duration: '' })
+    setSelectionError('')
   }
   function turn(delta: number) {
     if (loading || oldResults) return
@@ -310,7 +335,7 @@ export function R18CatalogPage() {
       </form>
       <p className="react-page-muted react-r18-query-hint" id="r18-query-hint">{queryHint}</p>
       {draft.mode === 'categories' && !searching && <section className={`react-r18-category${categoryCollapsed ? ' collapsed' : ''}`} aria-label="分类条件">
-        <header><div><strong>分类条件</strong><small>{draft.tag_ids.length} / 5 个题材标签 · 选中后自动查询</small></div><div className="react-page-actions"><button className="react-detail-action" type="button" onClick={clearCategory}>清除</button><button className="react-detail-action" type="button" aria-expanded={!categoryCollapsed} onClick={() => setCategoryCollapsed(value => !value)}>{categoryCollapsed ? '展开' : '收起'}</button><button className="react-icon-button" type="button" title="刷新分类" aria-label="刷新分类" disabled={tagLoading} onClick={() => void loadTags(true)}><RefreshCw size={14} /></button></div></header>
+        <header><div><strong>分类条件</strong><small>{draft.tag_ids.length} / 5 个题材标签 · 点击查询应用</small></div><div className="react-page-actions"><button className="react-detail-action" type="button" onClick={clearCategory}>清除</button><button className="react-detail-action" type="button" aria-expanded={!categoryCollapsed} onClick={() => setCategoryCollapsed(value => !value)}>{categoryCollapsed ? '展开' : '收起'}</button><button className="react-icon-button" type="button" title="刷新分类" aria-label="刷新分类" disabled={tagLoading} onClick={() => void loadTags(true)}><RefreshCw size={14} /></button></div></header>
         {tagError && <p className="react-page-banner danger" role="alert">{tagError} <button className="react-detail-action" type="button" onClick={() => void loadTags(true)}>重试</button></p>}
         {tagLoading && <p className="react-page-muted" role="status">正在读取 AVdb 分类…</p>}
         {selectedTags.length > 0 && <div className="react-r18-selected-tags">{selectedTags.map(tag => <button type="button" key={tag.id} onClick={() => toggleTag(tag.id, false)}>{tag.name}<span aria-hidden="true">×</span></button>)}</div>}
@@ -343,7 +368,7 @@ export function R18CatalogPage() {
     <PageState loading={loading && !visiblePage} error={visiblePage ? '' : error} empty={Boolean(visiblePage && !visiblePage.items.length)} retry={() => void load(true)} label="AVdb 影片" />
     {visiblePage && <>
       <div className="react-r18-results-head"><span id="r18-list-total">{visiblePage.total == null ? `${visiblePage.items.length} 部` : `榜单共 ${visiblePage.total} 条`}{refreshing ? ' · 正在刷新' : ''}</span><span className="r18-meta-page" id="r18-list-page">第 {currentPage} 页</span></div>
-      {visiblePage.items.length > 0 && <div className="react-r18-grid" aria-busy={loading || oldResults} aria-label="AVdb 影片列表" data-r18-grid>{visiblePage.items.map(video => <CatalogCard key={video.id} video={video} libraryId={Number(pageLibraryId)} from={`/r18?${pageQuery}`} hideImages={hideImages} />)}</div>}
+      {visiblePage.items.length > 0 && <div className="react-r18-grid" aria-busy={loading || oldResults} aria-label="AVdb 影片列表" data-r18-grid>{visiblePage.items.map(video => <CatalogCard key={video.id} video={video} libraryId={Number(pageLibraryId)} from={resultsPath} hideImages={hideImages} coverReload={coverReload} />)}</div>}
       {(visiblePage.has_previous || visiblePage.has_more || currentPage > 1) && <nav className="react-page-pager react-r18-pager r18-pager" aria-label="AVdb 目录分页">
         <button className="react-icon-button" type="button" title="上一页" aria-label="上一页" disabled={loading || oldResults || !visiblePage.has_previous} onClick={() => turn(-1)}><ChevronLeft size={17} /></button>
         <label className="r18-page-jump">第 <input id="r18-jump-page" aria-label="跳转页码" type="number" min={1} max={pageMaximum} value={pageInput} disabled={loading || oldResults} onChange={event => setPageInput(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') jump() }} /> / {pageMaximum} 页</label>
@@ -357,12 +382,13 @@ export function R18CatalogPage() {
 }
 
 function R18Cover({ src, alt, hideImages }: { src: string; alt: string; hideImages: boolean }) {
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [src, hideImages])
-  const safe = safeR18ImageURL(src)
-  return <div className="react-r18-detail-cover-box r18-detail-cover">{!hideImages && !failed && safe
-    ? <img className="react-r18-detail-cover" src={safe} alt={alt} onError={() => setFailed(true)} />
-    : <span className="react-r18-detail-cover placeholder" aria-label={hideImages ? '媒体图片已隐藏' : '影片封面不可用'}>{hideImages ? <ImageOff size={29} /> : <Film size={29} />}</span>}</div>
+  const image = useImageRetry(hideImages ? '' : safeR18ImageURL(src), '', hideImages)
+  return <div className="react-r18-detail-cover-box r18-detail-cover">{!hideImages && image.current
+    ? <img key={image.revision} className="react-r18-detail-cover" src={image.current} alt={alt}
+      onLoad={() => image.onLoad(image.current)} onError={() => image.onError(image.current)} />
+    : <span className="react-r18-detail-cover placeholder" role="img" aria-label={hideImages ? '媒体图片已隐藏' : '影片封面不可用'}>
+      {hideImages ? <ImageOff size={29} aria-hidden="true" /> : image.failed ? '图片加载失败' : <Film size={29} aria-hidden="true" />}
+    </span>}</div>
 }
 
 function sizeLabel(resource: R18Resource) {
@@ -398,6 +424,7 @@ export function R18DetailPage() {
   const [magnetMode, setMagnetMode] = useState(false)
   const [selectedVersion, setSelectedVersion] = useState('')
   const preview = video?.has_preview ? safeR18PreviewURL(video.preview_url) : ''
+  const previewImage = video?.images[0] ? safeR18ImageURL(video.images[0]) : ''
   const localSource = localSources.find(source => source.id === selectedLocal) ?? localSources[0]
   const playbackEnabled = Boolean(video && loadedIdentity === identity && (!localSources.length || magnetMode))
   const playback = useR18Playback(libraryId, id, video?.title || 'AVdb 在线影片', resources, playbackEnabled)
@@ -462,7 +489,7 @@ export function R18DetailPage() {
   }
 
   function playPreview() {
-    if (preview && video) openPlayer({ title: `预览视频 · ${video.title}`, url: preview, type: preview.endsWith('.m3u8') ? 'hls' : 'mp4' })
+    if (preview && video) openPlayer({ title: `预览视频 · ${video.title}`, url: preview, type: playbackType(preview) })
   }
 
   return <div className="react-r18-detail-page">
@@ -490,7 +517,7 @@ export function R18DetailPage() {
       </section>
 
       {video.has_preview && <section className="react-page-panel react-r18-preview"><PageHeading title="预告片" description="上游预览流，不记录本地影片观看进度。" action={<button className="react-primary-button" type="button" id="item-trailer" disabled={!preview} onClick={playPreview}><Play size={14} /><span>播放预览</span></button>} />
-        {video.images[0] && !hideImages && <img src={imageSize(video.images[0])} alt="影片剧照" loading="lazy" />}
+        {previewImage && !hideImages && <img src={previewImage} alt="影片剧照" loading="lazy" />}
       </section>}
 
       <section className="react-page-panel react-r18-resources" id="r18-magnets"><PageHeading title="AVdb 磁力资源" description={`已加载 ${magnetResources.length} 个不同 BTIH 版本${hasMore ? ' · 还有更多' : ''}`} action={playbackEnabled && <button className="react-icon-button" type="button" title="刷新播放状态" aria-label="刷新播放状态" disabled={playback.busy} onClick={() => void playback.load()}><RefreshCw size={15} /></button>} />

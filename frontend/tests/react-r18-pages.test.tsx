@@ -247,6 +247,9 @@ describe('React AVdb catalog and detail routes', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: '影片时长' }), '90-120')
 
     await waitFor(() => expect(tags).toHaveBeenCalledOnce())
+    expect(videos).toHaveBeenCalledOnce()
+    await user.click(screen.getByRole('button', { name: '查询' }))
+    await waitFor(() => expect(videos).toHaveBeenCalledTimes(2))
     const query = videos.mock.calls.at(-1)![1]
     expect(query.get('mode')).toBe('categories')
     expect(query.get('tag_ids')).toBe('0:1')
@@ -321,6 +324,7 @@ describe('React AVdb catalog and detail routes', () => {
     await screen.findByRole('link', { name: /ABP-123 Sample English Title/ })
     await waitFor(() => expect(tags).toHaveBeenCalledOnce())
     await user.selectOptions(screen.getByRole('combobox', { name: '资源筛选' }), 'subtitle')
+    await user.click(screen.getByRole('button', { name: '查询' }))
     await waitFor(() => expect(videos).toHaveBeenCalledTimes(2))
     const videoSignal = videos.mock.calls[1]![2]!
     const tagSignal = tags.mock.calls[0]![2]!
@@ -685,7 +689,7 @@ describe('React AVdb catalog and detail routes', () => {
     await user.click(screen.getByRole('button', { name: '播放预览' }))
 
     expect(useReactPlayerStore.getState().current).toMatchObject({
-      title: `预览视频 · ${video.title}`, url: previewURL, type: 'hls',
+      title: `预览视频 · ${video.title}`, url: previewURL, type: 'm3u8',
     })
     expect(useReactPlayerStore.getState().current).not.toHaveProperty('itemId')
     expect(useReactPlayerStore.getState().current).not.toHaveProperty('proxyURL')

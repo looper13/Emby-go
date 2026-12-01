@@ -172,7 +172,7 @@ export function ConsoleLayout() {
             </button>
           </div>
           <div className="react-console-actions">
-            {administrator && <button className="react-primary-button" type="button" disabled={mutationBusy} onClick={() => void runTask()}>
+            {administrator && <button className="react-primary-button" type="button" aria-label={taskBusy ? '扫描中…' : '开始扫描'} disabled={mutationBusy} onClick={() => void runTask()}>
               <Activity size={16} aria-hidden="true" /><span>{taskBusy ? '扫描中…' : '开始扫描'}</span>
             </button>}
             <button className={`react-icon-button${hideImages ? ' is-selected' : ''}`} type="button"

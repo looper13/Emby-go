@@ -338,7 +338,6 @@ export function FavoritesPage() {
 const manualInitial = { title: '', number: '', year: '', original_title: '', source_path: '', source_url: '', plot: '', genres: '', tags: '', studios: '' }
 
 export function ManualPage() {
-  const { data, loading, error, load, active } = useAdminRead(adminApi.libraries)
   const toast = useToast()
   const [fields, setFields] = useState(manualInitial)
   const [formError, setFormError] = useState('')
@@ -358,7 +357,6 @@ export function ManualPage() {
   }
   return <section className="react-page-panel">
     <PageHeading title="手动补录" description="登记一条 http(s) 直链，写入 .strm 和 NFO 后进入 Emby。" />
-    <PageState loading={loading && !data} error={error} empty={false} retry={() => void load()} label="媒体库" />
     <form id="manual-form" className="react-page-form" onSubmit={(event) => void submit(event)}>
       <label className="react-page-field">标题 *<input id="m-title" value={fields.title} onChange={update('title')} required /></label>
       <label className="react-page-field">番号<input id="m-number" value={fields.number} onChange={update('number')} placeholder="如 ABF-018" /></label>
@@ -367,12 +365,12 @@ export function ManualPage() {
       <label className="react-page-field full">.strm 目标路径 *<input id="m-path" value={fields.source_path} onChange={update('source_path')} placeholder="服务器上的 .strm 绝对路径" required /></label>
       <label className="react-page-field full">媒体直链（http/https）*<input id="m-url" type="url" value={fields.source_url} onChange={update('source_url')} placeholder="https://…/video.mp4" required /></label>
       <label className="react-page-field full">简介<textarea id="m-plot" rows={4} value={fields.plot} onChange={update('plot')} /></label>
-      <label className="react-page-field">类型（逗号分隔）<input value={fields.genres} onChange={update('genres')} /></label>
-      <label className="react-page-field">标签（逗号分隔）<input value={fields.tags} onChange={update('tags')} /></label>
-      <label className="react-page-field">制作商<input value={fields.studios} onChange={update('studios')} /></label>
+      <label className="react-page-field">类型（逗号分隔）<input id="m-genres" value={fields.genres} onChange={update('genres')} /></label>
+      <label className="react-page-field">标签（逗号分隔）<input id="m-tags" value={fields.tags} onChange={update('tags')} /></label>
+      <label className="react-page-field">制作商<input id="m-studios" value={fields.studios} onChange={update('studios')} /></label>
       {formError && <p className="react-page-banner danger" role="alert">{formError}</p>}
       <div className="react-page-footer"><button id="manual-submit" className="react-primary-button" disabled={submitting}><Plus size={14} /><span>{submitting ? '正在写入…' : '写入并入库'}</span></button>
-        <span className="react-page-muted">将归入媒体库：{data?.items?.find((library) => library.Enabled !== false)?.Name || '按路径自动归类'}</span></div>
+        <span className="react-page-muted">目标路径须位于已启用的目录媒体库内。</span></div>
     </form>
   </section>
 }

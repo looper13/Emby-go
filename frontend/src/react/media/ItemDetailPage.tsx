@@ -90,6 +90,7 @@ export function ItemDetailPage() {
   const scrapeOpen = useReactScrapePreviewStore((state) => state.open)
   const [detail, setDetail] = useState<DetailDto>()
   const [similar, setSimilar] = useState<SimilarDto[]>([])
+  const similarLoaded = useRef(false)
   const [error, setError] = useState('')
   const [plotExpanded, setPlotExpanded] = useState(false)
   const [filesExpanded, setFilesExpanded] = useState(false)
@@ -117,6 +118,7 @@ export function ItemDetailPage() {
     : detail?.movie.cover_url || ''
   const backdropImages = useMemo(() => detail?.images?.filter((image) => image.ImageType === 'Backdrop') ?? [], [detail?.images])
   const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', 480, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
+  const backdropOriginals = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', undefined, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
   const selectedVersion = detail?.versions?.find((entry) => entry.id === selectedVersionId)
   const wallIndex = wallItems.findIndex((item) => item.id === currentId)
   const [tvEpisodes, setTvEpisodes] = useState<TelevisionItem[]>([])
@@ -147,6 +149,7 @@ export function ItemDetailPage() {
     if (!preserve) {
       setDetail(undefined)
       setSimilar([])
+      similarLoaded.current = false
       setPlotExpanded(false)
       setFilesExpanded(false)
       setTvEpisodes([])
@@ -161,7 +164,13 @@ export function ItemDetailPage() {
       setSelectedVersionId((previous) => preserve && result.versions?.some((entry) => entry.id === previous && entry.playable)
         ? previous : result.versions?.find((entry) => entry.id === result.movie.id && entry.playable)?.id
           ?? result.versions?.find((entry) => entry.playable)?.id ?? result.movie.id)
-      void mediaApi.similar(idValue, current.signal).then((items) => { if (current.isCurrent()) setSimilar(items) }).catch(() => {})
+      if (!similarLoaded.current) {
+        void mediaApi.similar(idValue, current.signal).then((items) => {
+          if (!current.isCurrent()) return
+          similarLoaded.current = true
+          setSimilar(items)
+        }).catch(() => {})
+      }
 
       const query = new URLSearchParams(location.search)
       const tvSeries = query.get('tv_series')
@@ -364,7 +373,7 @@ export function ItemDetailPage() {
         {heroImage && <DetailImage src={heroImage} fallback={movie.cover_url} alt="" />}<span><Play size={25} fill="currentColor" /></span>
       </button></section>}
 
-      <ArtworkGallery key={movie.id} sources={backdropSources} hidden={hideImages} />
+      <ArtworkGallery key={movie.id} sources={backdropSources} originalSources={backdropOriginals} hidden={hideImages} />
 
       <section className="detail-section"><h3>演职人员 <small>{detail.actors?.length ?? 0}</small></h3>
         {detail.actors?.length ? <div className="react-detail-actors">{detail.actors.map((actor) => <div className="react-detail-actor" key={actor.name}>

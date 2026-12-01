@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArtworkLightbox } from './ArtworkLightbox'
+import './artwork-gallery.css'
 
 interface Props {
   sources: string[]
+  originalSources?: string[]
   hidden?: boolean
   label?: string
 }
 
-export function ArtworkGallery({ sources, hidden = false, label = '剧照' }: Props) {
+export function ArtworkGallery({ sources, originalSources = sources, hidden = false, label = '剧照' }: Props) {
   const [active, setActive] = useState<number | null>(null)
   const triggers = useRef<Array<HTMLButtonElement | null>>([])
   const originIndex = useRef<number | null>(null)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
-  const sourceKey = sources.join('\u0000')
+  const sourceKey = originalSources.join('\u0000')
 
   useLayoutEffect(() => {
     setActive(null)
@@ -45,6 +47,6 @@ export function ArtworkGallery({ sources, hidden = false, label = '剧照' }: Pr
         </button>)}
       </div>
     </section>
-    {active !== null && <ArtworkLightbox sources={sources} index={active} onChange={setActive} onClose={close} />}
+    {active !== null && <ArtworkLightbox sources={originalSources} index={active} onChange={setActive} onClose={close} />}
   </>
 }

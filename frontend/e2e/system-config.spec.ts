@@ -8,7 +8,7 @@ test('configuration draft, explicit save, live name, restart state and responsiv
   await expect(page.locator('#cfg-r18-preferred-cloud')).toHaveValue(original.config.r18_preferred_cloud);
   await page.locator('#cfg-name').fill('Unsaved fixture');
   expect((await live.request('/System/Info/Public')).ServerName).toBe(original.config.server_name);
-  await expect(page.locator('#cfg-dirty')).toContainText('未保存');
+  await expect(page.locator('#cfg-dirty')).toHaveText('有未保存的修改');
   await page.locator('#cfg-restore').click();
   await expect(page.locator('#cfg-name')).toHaveValue(original.config.server_name);
   await page.locator('#cfg-name').fill('Settings acceptance');
@@ -20,8 +20,10 @@ test('configuration draft, explicit save, live name, restart state and responsiv
   await page.locator('#cfg-domain-name-0').fill('Fixture');
   await page.locator('#cfg-domain-url-0').fill('https://example.invalid/emby');
   await page.locator('#cfg-save').click();
-  await expect(page.locator('#cfg-dirty')).toContainText('与已保存配置一致');
-  await expect(page.getByText('已保存，等待重启：调试模式。当前服务继续使用原值。')).toBeVisible();
+  await expect(page.locator('#cfg-dirty')).toHaveText('与已保存配置一致');
+  // React 版的保存提示由后端返回的 restart_fields 生成，文案为「配置已保存。等待重启：<字段>。」，
+  // 不再附带「当前服务继续使用原值。」——运行时值是否仍未更新由下面的 effective.debug 断言覆盖。
+  await expect(page.locator('#cfg-message')).toHaveText('配置已保存。等待重启：调试模式。');
   const saved = await live.request('/api/admin/config');
   expect(saved.config.debug).toBe(true); expect(saved.effective.debug).toBe(false);
   expect(saved.config.r18_preferred_cloud).toBe(preferredCloud);

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, consolePageLink, openConsolePage } from './fixtures';
 import { startLiveEnvironment } from '../test-support/live-env/environment.mjs';
 async function login(page: Page, live: { baseURL: string; credentials: { username: string; password: string } }, target = '/items?status=success', expected = target) {
   await page.goto(`${live.baseURL}/admin#${target}`);
@@ -31,7 +31,7 @@ test('300/250 history restores focus and position without duplicate or return pa
   const initialReads = reads.length;
   const main = page.getByRole('main');
   const detailTitle = main.getByRole('heading', { level: 1 });
-  const libraryLink = page.getByRole('complementary', { name: '主导航' }).getByRole('link', { name: '影视库', exact: true });
+  const libraryLink = consolePageLink(page, 'items');
   await card.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/item/${id}\\?status=success$`));
   await expect(detailTitle).toHaveText(title!);
@@ -81,12 +81,17 @@ test('discrete filters push, search replaces, and leaving cancels its debounce',
   const before = await page.evaluate(() => history.length);
   await page.locator('#item-search').fill('ABF-005'); await expect(page.locator('.wall-card')).toHaveCount(1);
   expect(await page.evaluate(() => history.length)).toBe(before);
+  const mobileNav = page.getByRole('navigation', { name: '移动端导航' });
+  const mobile = await mobileNav.isVisible();
   await page.locator('#item-search').fill('draft');
-  await page.getByRole('complementary', { name: '主导航' }).getByRole('link', { name: '总览', exact: true }).click();
-  await expect(page).toHaveURL(/#\/overview$/);
+  // The bottom navigation is available immediately on mobile while the search is still pending.
+  if (mobile) await mobileNav.getByRole('link', { name: '收藏', exact: true }).click();
+  else await openConsolePage(page, 'overview');
+  const target = mobile ? /#\/favorites$/ : /#\/overview$/;
+  await expect(page).toHaveURL(target);
   // Observe longer than the production debounce; no stale replace may occur.
-  await expect(page.getByRole('banner').getByRole('heading', { name: '总览', exact: true })).toBeVisible();
-  await page.waitForTimeout(500); await expect(page).toHaveURL(/#\/overview$/);
+  await expect(page.getByRole('banner').getByRole('heading', { name: mobile ? '收藏' : '总览', exact: true })).toBeVisible();
+  await page.waitForTimeout(500); await expect(page).toHaveURL(target);
 });
 test('late detail and late pagination cannot replace newer pages or filters', async ({ page, live }) => {
   await login(page, live); await expect(page.locator('.wall-card')).toHaveCount(100);
@@ -96,22 +101,21 @@ test('late detail and late pagination cannot replace newer pages or filters', as
     const response = await route.fetch(); started(); await new Promise<void>(r => { release = r; });
     await route.fulfill({ response }).catch(() => {});
   });
-  // 状态筛选在折叠面板里，先展开再点卡片。
-  await page.locator('.wall-filter-toggle').click();
-  await page.locator('.wall-card strong').first().click(); await pending;
-  await page.locator('nav.react-console-nav a[href="#/overview"]').click(); await expect(page.locator('.react-console-heading h1')).toHaveText('总览');
+  await page.locator('.wall-card').first().press('Enter'); await pending;
+  await openConsolePage(page, 'overview'); await expect(page.locator('.react-console-heading h1')).toHaveText('总览');
   release(); await page.unroute('**/api/admin/items/*/detail');
-  await page.locator('nav.react-console-nav a[href="#/items"]').click(); await expect(page.locator('.wall-card')).toHaveCount(100);
+  await openConsolePage(page, 'items'); await expect(page.locator('.wall-card')).toHaveCount(100);
   let releasePage!: () => void; let pageStarted!: () => void; const paging = new Promise<void>(r => { pageStarted = r; });
   await page.route('**/api/admin/items?**', async route => {
     if (new URL(route.request().url()).searchParams.get('offset') !== '100') return route.continue();
     const response = await route.fetch(); pageStarted(); await new Promise<void>(r => { releasePage = r; });
     await route.fulfill({ response }).catch(() => {});
   });
+  await page.getByRole('button', { name: /^筛选/ }).click();
   await page.locator('.wall-card').nth(99).scrollIntoViewIfNeeded(); await paging;
-  await page.locator('[data-status=pending]').click(); await expect(page.locator('.wall-card')).toHaveCount(3);
+  await page.locator('#wall-filter-panel [data-status=pending]').click(); await expect(page.locator('.wall-card')).toHaveCount(3);
   releasePage(); await page.unroute('**/api/admin/items?**');
-  await expect(page.locator('.wall-card')).toHaveCount(3); await expect(page.locator('.react-console-heading h1')).toHaveText('媒体墙');
+  await expect(page.locator('.wall-card')).toHaveCount(3); await expect(page.locator('.react-console-heading h1')).toHaveText('影视库');
 });
 test('invalid library is removed without losing other query parameters', async ({ page, live }) => {
   await login(page, live, '/items?library_id=999999&status=success&search=ABF-005', '/items?status=success&search=ABF-005');
@@ -127,7 +131,7 @@ test('network failure preserves the token; concurrent 401 restores the original 
   await expect(page.locator('.wall-card')).toHaveCount(100);
   await page.route('**/api/admin/libraries', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"登录已失效"}' }));
   await page.route('**/api/admin/status', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"登录已失效"}' }));
-  await page.locator('nav.react-console-nav a[href="#/overview"]').click(); await expect(page.locator('#auth-form')).toBeVisible();
+  await openConsolePage(page, 'overview'); await expect(page.locator('#auth-form')).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('emby_token'))).toBeNull();
   await expect(page).toHaveURL(/#\/login\?/);
   expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('returnTo')).toBe('/overview');

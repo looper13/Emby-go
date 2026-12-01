@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"emby-go/internal/scheduler"
@@ -63,6 +65,65 @@ func TestCancelledScheduledScanRecordsCancellation(t *testing.T) {
 	if app.tasks[0].Status != "cancelled" {
 		t.Fatalf("task history misclassified cancellation: %+v", app.tasks[0])
 	}
+}
+
+func TestScheduledManualRunReportsRunningBeforeItsResult(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "scheduled.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	task, err := db.CreateScheduledTask(store.ScheduledTask{Name: "manual scan", Type: "scan", Cron: "@daily"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordScheduledResult(task.ID, scheduler.StatusSuccess, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sched := scheduler.New(ctx, db, func(ctx context.Context, _ scheduler.Task) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	app := &App{db: db, appState: &appState{sched: sched}}
+	t.Cleanup(func() {
+		cancel()
+		<-sched.Stop().Done()
+	})
+	router := gin.New()
+	router.GET("/api/admin/scheduled", app.adminScheduledTasks)
+	router.POST("/api/admin/scheduled/:id/run", app.adminRunScheduledTask)
+	request := func(method, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
+		if recorder.Code != want {
+			t.Fatalf("%s %s status=%d, want %d: %s", method, path, recorder.Code, want, recorder.Body.String())
+		}
+		return recorder
+	}
+	assertStatus := func(want string) {
+		t.Helper()
+		response := request(http.MethodGet, "/api/admin/scheduled", http.StatusOK)
+		var list struct{ Items []scheduledView }
+		if err := json.Unmarshal(response.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Items) != 1 || list.Items[0].LastStatus != want {
+			t.Fatalf("wanted task status %q: %s", want, response.Body.String())
+		}
+	}
+	runPath := fmt.Sprintf("/api/admin/scheduled/%d/run", task.ID)
+	request(http.MethodPost, runPath, http.StatusAccepted)
+	assertStatus("running")
+	stored, err := db.ScheduledTask(task.ID)
+	if err != nil || stored.LastStatus != scheduler.StatusSuccess {
+		t.Fatalf("previous result should remain persisted while running: %+v, err=%v", stored, err)
+	}
+	request(http.MethodPost, runPath, http.StatusConflict)
+	cancel()
+	<-sched.Stop().Done()
+	assertStatus(scheduler.StatusCancelled)
 }
 
 func TestNormalizeParams(t *testing.T) {

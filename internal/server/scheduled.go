@@ -199,6 +199,8 @@ func normalizeParams(kind string, raw map[string]any) (string, error) {
 // —— HTTP handlers ——
 
 func (a *App) adminScheduledTasks(c *gin.Context) {
+	// 先取运行快照。已经退出的任务会在释放运行名额前写完本轮结果。
+	running := a.sched.RunningTasks()
 	tasks, err := a.db.ScheduledTasks()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -207,6 +209,9 @@ func (a *App) adminScheduledTasks(c *gin.Context) {
 	items := make([]scheduledView, 0, len(tasks))
 	for _, task := range tasks {
 		view := scheduledView{ScheduledTask: task}
+		if running[task.ID] {
+			view.LastStatus = scheduler.StatusRunning
+		}
 		if next := a.sched.Next(task.ID); !next.IsZero() {
 			view.NextRun = next.Format(time.RFC3339)
 		}
@@ -356,16 +361,20 @@ func (a *App) adminRunScheduledTask(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
-	if _, err := a.db.ScheduledTask(id); err != nil {
+	err = a.sched.StartNow(id)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusAccepted, gin.H{"status": "started"})
+	case store.NotFound(err):
 		c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
-		return
+	case errors.Is(err, scheduler.ErrBusy):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, context.Canceled):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "服务正在停止"})
+	default:
+		slog.Warn("立即执行计划任务失败", "task_id", id, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
-	go func() {
-		if err := a.sched.RunNow(id); err != nil {
-			slog.Warn("立即执行计划任务失败", "task_id", id, "error", err)
-		}
-	}()
-	c.JSON(http.StatusAccepted, gin.H{"status": "started"})
 }
 
 // adminValidateCron 即时校验表达式并预览后续执行时间（不落库）。

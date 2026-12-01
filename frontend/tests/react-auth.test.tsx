@@ -172,7 +172,7 @@ describe('React authentication flow', () => {
     expect(await screen.findByRole('heading', { name: '欢迎回来' })).toBeInTheDocument()
     await waitFor(() => expect(localStorage.getItem(TOKEN_KEY)).toBeNull())
     expect(useReactAuthStore.getState().expiration).toBe(1)
-    expect(document.querySelector('.auth-error')).toHaveTextContent('登录已失效')
+    await waitFor(() => expect(document.querySelector('.auth-error')).toHaveTextContent('登录已失效'))
     expect(await screen.findByText('登录已失效，请重新登录')).toBeInTheDocument()
     expect(window.location.hash).toBe('#/login?returnTo=%2Foverview%3Flibrary_id%3D3')
   })

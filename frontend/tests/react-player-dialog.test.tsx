@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../src/api/client'
 import type { PlayerFactory, PlayerHandle } from '../src/lib/player'
@@ -24,14 +25,15 @@ function playerFactory(options?: { tracks?: TrackEngine }) {
     Object.defineProperty(video, 'currentTime', { value: 0, writable: true, configurable: true })
     Object.defineProperty(video, 'duration', { value: 120, configurable: true })
     videos.push(video)
-    stage.append(video)
+    // ArtPlayer takes ownership of the container's children on creation and destruction.
+    stage.replaceChildren(video)
     const handle: PlayerHandle & { destroy: ReturnType<typeof vi.fn> } = {
       url: playerOptions.url,
       muted: false,
       video,
       on: (name, callback) => video.addEventListener(name.replace('video:', ''), callback),
       play: vi.fn().mockResolvedValue(undefined),
-      destroy: vi.fn(() => video.remove()),
+      destroy: vi.fn(() => stage.replaceChildren()),
     }
     players.push(handle)
     if (options?.tracks) playerOptions.onTracks?.(options.tracks)
@@ -61,23 +63,31 @@ afterEach(() => {
 })
 
 describe('React player dialog', () => {
-  it('loads the stream, traps Escape in the dialog, and destroys the player on close', async () => {
+  it('mounts the player in StrictMode and destroys it on each close', async () => {
     setAuthenticated()
     mockPlaybackInfo()
     const instance = playerFactory()
     vi.spyOn(playerLib, 'loadPlayerFactory').mockResolvedValue(instance.factory)
     const onClose = vi.fn()
-    const { unmount } = render(<PlayerDialog options={{ id: 1, itemId: '5', title: 'Sample', url: '/Videos/5/stream', proxyURL: '/Videos/5/proxy', type: 'mp4' }} onClose={onClose} />)
+    const options = { id: 1, itemId: '5', title: 'Sample', url: '/Videos/5/stream', proxyURL: '/Videos/5/proxy', type: 'mp4' }
 
-    expect(await screen.findByRole('dialog', { name: 'Sample' })).toBeInTheDocument()
-    await waitFor(() => expect(instance.videos).toHaveLength(1))
-    expect(document.body).toHaveClass('player-open')
-    expect(playerLib.loadPlayerFactory).toHaveBeenCalledWith('mp4')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledOnce()
-    unmount()
-    expect(instance.players[0]!.destroy).toHaveBeenCalledOnce()
-    expect(document.body).not.toHaveClass('player-open')
+    for (const count of [1, 2]) {
+      const { unmount } = render(<StrictMode><PlayerDialog options={options} onClose={onClose} /></StrictMode>)
+      const dialog = screen.getByRole('dialog', { name: 'Sample' })
+      await waitFor(() => expect(instance.videos).toHaveLength(count))
+      const video = instance.videos[count - 1]!
+      expect(dialog).toContainElement(video)
+      expect(screen.queryByText('正在加载播放器…')).not.toBeInTheDocument()
+      expect(document.body).toHaveClass('player-open')
+      expect(playerLib.loadPlayerFactory).toHaveBeenCalledWith('mp4')
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(count)
+      unmount()
+      expect(instance.players[count - 1]!.destroy).toHaveBeenCalledOnce()
+      expect(video).not.toBeInTheDocument()
+      expect(document.body).not.toHaveClass('player-open')
+    }
   })
 
   it('applies a selected external audio stream through a remux and removes its session on unmount', async () => {

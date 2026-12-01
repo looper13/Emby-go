@@ -120,18 +120,30 @@ describe('HLS playback', () => {
     createHlsPlayback()(video, '/late', { ...art, isDestroy: true });
     expect(mocks.engines).toHaveLength(0); expect(art.on).not.toHaveBeenCalled();
   });
-  it('routes fatal errors into the existing single proxy fallback and reports once', () => {
+  it.each([false, true])('uses one proxy fallback and reports once after playback started: %s', (hasPlayed) => {
     const hlsPlay = createHlsPlayback(); const { video, art, events } = host();
     let url = '/direct'; const report = vi.fn();
     const player: PlayerHandle = { get url() { return url; }, set url(value: string) { url = value; hlsPlay(video, value, art); },
-      muted: false, video, on: (name, callback) => { events.set(name, callback); },
+      get muted() { return video.muted; }, set muted(value: boolean) { video.muted = value; }, video,
+      on: (name, callback) => { events.set(name, callback); },
       play: vi.fn().mockResolvedValue(undefined), destroy: () => events.get('destroy')!() };
+    const pause = vi.spyOn(video, 'pause').mockImplementation(() => {});
     art.emit.mockImplementation(name => { events.get(name)?.(); });
     const session = managePlayer(document.createElement('div'), { title: 'HLS', url, type: 'm3u8', proxyURL: '/proxy' }, () => player, report);
     hlsPlay(video, url, art);
+    if (hasPlayed) events.get('video:playing')!();
     error(0, 'networkError', false); expect(player.url).toBe('/direct');
     error(0); expect(player.url).toBe('/proxy'); expect(mocks.engines).toHaveLength(2);
     expect(mocks.engines[0]!.destroy).toHaveBeenCalledTimes(1);
+    video.dispatchEvent(new Event('loadedmetadata'));
+    expect(video.muted).toBe(!hasPlayed);
+    if (hasPlayed) {
+      expect(player.play).not.toHaveBeenCalled();
+      expect(pause).toHaveBeenCalledOnce();
+    } else {
+      expect(player.play).toHaveBeenCalled();
+      expect(pause).not.toHaveBeenCalled();
+    }
     error(1); error(1); expect(report).toHaveBeenCalledTimes(1);
     session.destroy(); expect(mocks.engines[1]!.destroy).toHaveBeenCalledTimes(1);
   });

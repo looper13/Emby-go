@@ -649,21 +649,44 @@ func (a *App) adminManual(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "source_path、title 和 http(s) source_url required"})
 		return
 	}
-	if req.LibraryID == 0 {
-		libs, _ := a.db.DirectoryLibraries()
-		if len(libs) > 0 {
-			req.LibraryID = libs[0].ID
+	req.SourcePath = filepath.Clean(req.SourcePath)
+	if !strings.EqualFold(filepath.Ext(req.SourcePath), ".strm") {
+		c.JSON(400, gin.H{"error": "补录目标必须是 .strm 文件"})
+		return
+	}
+	libraries, err := a.db.DirectoryLibraries()
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	var libraryRoot string
+	for _, library := range libraries {
+		if req.LibraryID != 0 && library.ID != req.LibraryID {
+			continue
+		}
+		root := library.RootForPath(req.SourcePath)
+		if root != "" && isPathInsideLibrary(root, req.SourcePath) {
+			libraryRoot = root
+			req.LibraryID = library.ID
+			break
 		}
 	}
-	if req.LibraryID == 0 || a.db.RequireDirectory(req.LibraryID) != nil {
-		c.JSON(400, gin.H{"error": "library required"})
+	if libraryRoot == "" {
+		c.JSON(400, gin.H{"error": "补录路径必须位于启用的目录媒体库内，且上级目录必须已存在"})
 		return
+	}
+	nfoPath := strings.TrimSuffix(req.SourcePath, filepath.Ext(req.SourcePath)) + ".nfo"
+	for _, target := range []string{req.SourcePath, nfoPath, nfoPath + ".tmp"} {
+		info, err := os.Lstat(target)
+		if (err == nil && !info.Mode().IsRegular()) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+			c.JSON(400, gin.H{"error": "补录目标与 NFO 路径必须可写入普通文件"})
+			return
+		}
 	}
 	if err := os.WriteFile(req.SourcePath, []byte(req.SourceURL+"\n"), 0644); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	nfoPath := strings.TrimSuffix(req.SourcePath, filepath.Ext(req.SourcePath)) + ".nfo"
 	meta := nfo.FromFields(req.Title, req.Year)
 	meta.Number = req.Number
 	meta.OriginalTitle = req.OriginalTitle

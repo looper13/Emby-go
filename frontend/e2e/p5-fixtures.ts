@@ -1,4 +1,4 @@
-import { test as base, expect } from './fixtures';
+import { test as base, expect, consolePageLink, openConsolePage } from './fixtures';
 import { createServer } from 'node:http';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, readdir, stat, rm } from 'node:fs/promises';
@@ -11,10 +11,11 @@ export async function login(page: Page, live: Live, target = '/scrape') {
   await page.locator('#auth-user').fill(live.credentials.username);
   await page.locator('#auth-pw').fill(live.credentials.password);
   await page.locator('#auth-form button').click();
-  await expect(page.locator('nav.react-console-nav')).toBeVisible();
+  await expect(page).toHaveURL(`${live.baseURL}/admin#${target}`);
+  await expect(consolePageLink(page, 'scrape')).toBeAttached();
 }
 export async function navigate(page: Page, name: string) {
-  await page.locator(`nav.react-console-nav a[href="#/${name}"]`).click();
+  await openConsolePage(page, name);
   await expect(page).toHaveURL(new RegExp(`#/${name}$`));
 }
 export async function disk(directory: string): Promise<Record<string, { hash: string; mtime: number }>> {
@@ -25,12 +26,12 @@ export async function disk(directory: string): Promise<Record<string, { hash: st
   }
   return result;
 }
-export const originalNFO = (code: string) => `<movie><title>P5 Original ${code}</title><num>${code}</num><plot>Original plot</plot><actor><name>P5 Fixture Actor</name></actor><custom>P5 retained</custom></movie>`;
-
 async function backend(live: Live) {
   const imageA = await readFile(path.join(live.root, 'media', 'L005', 'poster.png'));
   const imageB = await readFile(path.join(live.root, 'media', 'L005', 'fanart.png'));
-  const mode = { delay: 0, fail: new Set<string>(), empty: false, searches: 0, authorized: true };
+  const mode = { delay: 0, fail: new Set<string>(), empty: false, searches: 0, authorized: true, waitForSearch: undefined as Promise<void> | undefined };
+  const actorName = `P5 Fixture Actor ${randomUUID().slice(0, 8)}`;
+  const originalNFO = (code: string) => `<movie><title>P5 Original ${code}</title><num>${code}</num><plot>Original plot</plot><actor><name>${actorName}</name></actor><custom>P5 retained</custom></movie>`;
   const secret = `p5-${randomUUID()}`; live.addSecret(secret);
   let url = '';
   const server = createServer(async (req, res) => {
@@ -49,13 +50,15 @@ async function backend(live: Live) {
       }
       if (target.pathname === '/v1/movies/search') {
         mode.searches++;
+        if (mode.waitForSearch) await mode.waitForSearch;
+        if (res.destroyed) return;
         const q = target.searchParams.get('q')!, code = /ABF-?90[12]/i.exec(q)?.[0].toUpperCase().replace(/^ABF(\d)/, 'ABF-$1') ?? 'ABF-901';
         if (mode.fail.has(code)) return json({ error: { code: 503, message: 'P5 fixture unavailable' } }, 503);
         return json({ data: mode.empty ? [] : ['a', 'b'].map(letter => ({ id: `${code}-${letter}`, number: code, provider: 'fanza', title: `${code} P5 ${letter === 'a' ? 'Alpha' : 'Beta'}`, score: 8, thumb_url: `${url}/actor.png` })) });
       }
       if (target.pathname.startsWith('/v1/movies/fanza/')) {
         const id = target.pathname.split('/').at(-1)!, code = id.slice(0, -2);
-        return json({ data: { id, provider: 'fanza', number: code, title: `${code} P5 ${id.endsWith('-a') ? 'Alpha' : 'Beta'}`, summary: 'P5 new summary', director: 'P5 Director', actors: ['P5 Fixture Actor'], genres: ['P5 Genre'], maker: 'P5 Studio', runtime: 90, score: 8, release_date: '2024-01-02', cover_url: `${url}/actor.png` } });
+        return json({ data: { id, provider: 'fanza', number: code, title: `${code} P5 ${id.endsWith('-a') ? 'Alpha' : 'Beta'}`, summary: 'P5 new summary', director: 'P5 Director', actors: [actorName], genres: ['P5 Genre'], maker: 'P5 Studio', runtime: 90, score: 8, release_date: '2024-01-02', cover_url: `${url}/actor.png` } });
       }
       if (target.pathname === '/v1/actors/search') return json({ data: [{ id: 'p5-actor', name: target.searchParams.get('q'), provider: 'fanza', images: [`${url}/actor.png`] }] });
       if (target.pathname.startsWith('/v1/images/') || target.pathname === '/actor.png') {
