@@ -92,4 +92,9 @@ describe('React media poster recovery', () => {
     expect(onOpen).toHaveBeenCalledTimes(2)
     expect(onQuickPlay).toHaveBeenCalledOnce()
   })
+
+  it('renders the multi-part badge from the compact segment count', () => {
+    const { container } = renderCard({ ...fixture, AdditionalParts: [], additional_parts_count: 2 })
+    expect(container).toHaveTextContent('CD×3')
+  })
 })

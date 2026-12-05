@@ -55,6 +55,31 @@ func TestTelevisionAndMixedLibrariesIdentifyEpisodes(t *testing.T) {
 	}
 }
 
+// TestMetadataFallbackNFOOrderingAndTelevisionExclusion verifies CD metadata keeps priority over movie.nfo and TV sources never use movie.nfo.
+// The t parameter supplies temporary paths and reports failed assertions.
+func TestMetadataFallbackNFOOrderingAndTelevisionExclusion(t *testing.T) {
+	root := t.TempDir()
+	mixedLibrary := store.Library{ID: 1, Path: root, Type: store.LibraryMixed}
+	movieSource := filepath.Join(root, "Film-CD1.strm")
+	cdFallback := filepath.Join(root, "Film.nfo")
+	movieFallback := filepath.Join(root, "movie.nfo")
+	fallbacks := metadataFallbackNFOs(mixedLibrary, movieSource, cdFallback)
+	if len(fallbacks) != 2 || fallbacks[0] != cdFallback || fallbacks[1] != movieFallback {
+		t.Fatalf("movie fallback order = %v", fallbacks)
+	}
+
+	seasonDirectory := filepath.Join(root, "Show", "Season 1")
+	if err := os.MkdirAll(seasonDirectory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, filepath.Join("Show", "tvshow.nfo"), "<tvshow><title>Show</title></tvshow>")
+	televisionSource := filepath.Join(seasonDirectory, "Show.S01E01.strm")
+	televisionFallbacks := metadataFallbackNFOs(mixedLibrary, televisionSource, cdFallback)
+	if len(televisionFallbacks) != 1 || televisionFallbacks[0] != cdFallback {
+		t.Fatalf("television fallbacks = %v", televisionFallbacks)
+	}
+}
+
 func TestTelevisionInvalidNFOEpisodeNumbersFallBackToFilenameAndGroupVersions(t *testing.T) {
 	root := t.TempDir()
 	s := newStore(t, root)

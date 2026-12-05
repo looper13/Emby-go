@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"emby-go/internal/cache"
 	"emby-go/internal/config"
@@ -38,8 +39,21 @@ func writeJPEGImage(t *testing.T, path string, width, height int) {
 	}
 }
 
-// TestImageHeadersThumbnailAnd304 覆盖图片接口的三件事：
-// 原图响应带 ETag/Cache-Control、If-None-Match 命中直接 304、maxWidth 请求按需缩放成 webp。
+// TestSharedImageCacheBudgetRetainsR18AndScrapePayloads covers the existing largest cached R18 and scrape images.
+func TestSharedImageCacheBudgetRetainsR18AndScrapePayloads(t *testing.T) {
+	imageCache := cache.NewMemoryBounded(imageThumbCacheSize, imageThumbMaxEntryBytes, imageThumbMaxBytes)
+	for key, size := range map[string]int{
+		"r18":    r18ImageCacheLimit + len("image/jpeg\n"),
+		"scrape": scrapeImageCacheMax,
+	} {
+		imageCache.Set(key, make([]byte, size), time.Hour)
+		if _, ok := imageCache.Get(key); !ok {
+			t.Fatalf("existing %s image size (%d bytes) was rejected", key, size)
+		}
+	}
+}
+
+// TestImageHeadersThumbnailAnd304 覆盖图片缓存头、条件请求、缩略图生成与缓存拒收时的正常响应。
 func TestImageHeadersThumbnailAnd304(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "ABF-018.strm"), "http://media.test/ABF-018.mp4\n")
@@ -149,6 +163,14 @@ func TestImageHeadersThumbnailAnd304(t *testing.T) {
 	}
 	if len(body) >= len(raw) {
 		t.Errorf("缩略图应小于原图: %d vs %d", len(body), len(raw))
+	}
+	// 缓存预算拒收缩略图时仍应返回生成结果，下一请求可重新生成而不影响取图。
+	app.imgThumb = cache.NewMemoryBounded(4, 0, 1)
+	for attempt := 0; attempt < 2; attempt++ {
+		response, uncachedBody := call("GET", imagePath+"?maxWidth=50", auth.AccessToken, "")
+		if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "image/webp" || len(uncachedBody) <= 1 {
+			t.Fatalf("缓存拒收后的缩略图响应异常：status=%d content-type=%q bytes=%d", response.StatusCode, response.Header.Get("Content-Type"), len(uncachedBody))
+		}
 	}
 
 	// —— 不存在的 id 仍是 404 ——

@@ -28,8 +28,15 @@ interface EmbyResumeItem {
 }
 
 export const catalogApi = {
+  /** Loads a card-oriented page from the admin catalog API.
+   * @param query Filtering, sorting, and paging values for the request.
+   * @param signal Optional cancellation signal for route-scoped reads.
+   * @returns A validated wall page with compact movie fields.
+   */
   async items(query: URLSearchParams, signal?: AbortSignal) {
-    return parseWall(await apiClient.request(`/api/admin/items?${query}`, { auth: 'required', signal }));
+    const wallQuery = new URLSearchParams(query);
+    wallQuery.set('fields', 'wall');
+    return parseWall(await apiClient.request(`/api/admin/items?${wallQuery}`, { auth: 'required', signal }));
   },
   async detail(id: string, signal?: AbortSignal) {
     return parseDetail(await apiClient.request(`/api/admin/items/${encodeURIComponent(id)}/detail`, { auth: 'required', signal }));
@@ -40,8 +47,12 @@ export const catalogApi = {
   async status(signal?: AbortSignal) {
     return parseStatus(await apiClient.request('/api/admin/status', { auth: 'required', signal }));
   },
+  /** Reads the count of playable movies without loading their complete metadata.
+   * @param signal Optional cancellation signal for route-scoped reads.
+   * @returns The number of matching movies.
+   */
   async successTotal(signal?: AbortSignal) {
-    return parseItemsTotal(await apiClient.request('/api/admin/items?status=success&limit=1', {
+    return parseItemsTotal(await apiClient.request('/api/admin/items?status=success&limit=1&fields=wall', {
       auth: 'required', signal,
     }));
   },

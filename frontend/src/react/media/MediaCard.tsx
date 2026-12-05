@@ -63,7 +63,12 @@ function MediaPoster({ movie, tags, title }: { movie: MovieDto; tags?: Record<st
   )
 }
 
-export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage = false, onOpen, onQuickPlay, onAction }: Props) {
+/** Renders a movie or episode card using either compact list data or a full movie DTO.
+ * @param props Card metadata, user state, and navigation or management callbacks.
+ * @returns The accessible media card element.
+ */
+export function MediaCard(props: Props) {
+  const { movie, tags, userdata, busy = new Set(), canManage = false, onOpen, onQuickPlay, onAction } = props
   const title = movie.Title || (canManage ? movie.source_path : `#${movie.id}`)
   const progress = userdata && movie.RuntimeSeconds > 0 && userdata.position_ticks > 0
     ? Math.min(100, Math.round(userdata.position_ticks / (movie.RuntimeSeconds * 10_000_000) * 100)) : 0
@@ -77,7 +82,8 @@ export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage =
     movie.source_protocol ? movie.source_protocol.toUpperCase() : '',
   ].filter(Boolean)
   const subtitle = subtitleParts.join(' · ') || 'N/A'
-  const hasBadges = Boolean(codeBadge) || (canManage && movie.Status !== 'success') || userdata?.played || userdata?.favorite || Boolean(movie.AdditionalParts?.length)
+  const additionalPartsCount = movie.additional_parts_count ?? movie.AdditionalParts?.length ?? 0
+  const hasBadges = Boolean(codeBadge) || (canManage && movie.Status !== 'success') || userdata?.played || userdata?.favorite || additionalPartsCount > 0
 
   function activate(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
@@ -114,7 +120,7 @@ export function MediaCard({ movie, tags, userdata, busy = new Set(), canManage =
             )}
             {userdata?.played && <span className="wall-badge played">已看完</span>}
             {userdata?.favorite && <span className="wall-badge fav" aria-label="已收藏">♥</span>}
-            {movie.AdditionalParts?.length ? <span className="wall-badge multi">CD×{movie.AdditionalParts.length + 1}</span> : null}
+            {additionalPartsCount > 0 ? <span className="wall-badge multi">CD×{additionalPartsCount + 1}</span> : null}
           </div>
         )}
 

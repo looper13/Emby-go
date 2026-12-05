@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,6 +79,26 @@ func TestWallLibraryFilter(t *testing.T) {
 	if resp, body := post("/api/admin/scan", "", token); resp.StatusCode != http.StatusOK {
 		t.Fatalf("扫描: %d %s", resp.StatusCode, body)
 	}
+	// 给一部影片填充较大的详情字段，验证 compact mode 省略详情数据但保留列表所需字段。
+	movieID, err := app.db.MovieIDByPath(filepath.Join(dirA, "a1.strm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie, err := app.db.Movie(movieID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie.Plot = strings.Repeat("简介内容 ", 200)
+	movie.Genres = []string{"剧情", "悬疑"}
+	movie.Tags = []string{"高清", "收藏"}
+	movie.AdditionalParts = []string{filepath.Join(dirA, "a1-cd2.strm")}
+	stat, err := os.Stat(movie.SourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.db.UpsertMovie(movie, stat.Size(), stat.ModTime()); err != nil {
+		t.Fatal(err)
+	}
 
 	count := func(query string) int {
 		t.Helper()
@@ -141,5 +162,89 @@ func TestWallLibraryFilter(t *testing.T) {
 	}
 	if got := count("&genre=" + url.QueryEscape("不存在的类型")); got != 0 {
 		t.Errorf("不存在的类型结果数 = %d，期望 0", got)
+	}
+
+	// 默认管理端响应继续提供完整元数据，fields=wall 只保留卡片与播放字段。
+	fullResponse, fullBody := embyRaw(t, ts, "GET", "/api/admin/items?limit=100", token, "")
+	wallResponse, wallBody := embyRaw(t, ts, "GET", "/api/admin/items?limit=100&fields=wall", token, "")
+	if fullResponse.StatusCode != http.StatusOK || wallResponse.StatusCode != http.StatusOK {
+		t.Fatalf("列表状态码 full=%d wall=%d", fullResponse.StatusCode, wallResponse.StatusCode)
+	}
+	var fullResult, wallResult struct {
+		Items     []map[string]json.RawMessage          `json:"items"`
+		Total     int                                   `json:"total"`
+		ImageTags map[string]map[string]string          `json:"image_tags"`
+		UserData  map[string]map[string]json.RawMessage `json:"userdata"`
+	}
+	if err := json.Unmarshal(fullBody, &fullResult); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wallBody, &wallResult); err != nil {
+		t.Fatal(err)
+	}
+	if fullResult.Total != wallResult.Total || len(fullResult.Items) != len(wallResult.Items) {
+		t.Fatalf("compact mode changed list count: full=%d/%d wall=%d/%d", fullResult.Total, len(fullResult.Items), wallResult.Total, len(wallResult.Items))
+	}
+	if !reflect.DeepEqual(fullResult.ImageTags, wallResult.ImageTags) {
+		t.Fatal("compact mode changed image tags")
+	}
+	for index := range fullResult.Items {
+		var fullID, wallID int64
+		if err := json.Unmarshal(fullResult.Items[index]["id"], &fullID); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(wallResult.Items[index]["id"], &wallID); err != nil {
+			t.Fatal(err)
+		}
+		if fullID != wallID {
+			t.Fatalf("compact mode changed item order at %d: full=%d wall=%d", index, fullID, wallID)
+		}
+	}
+	for id, wallData := range wallResult.UserData {
+		fullData := fullResult.UserData[id]
+		for _, field := range []string{"played", "favorite", "position_ticks"} {
+			if string(fullData[field]) != string(wallData[field]) {
+				t.Errorf("compact mode changed userdata %s for movie %s", field, id)
+			}
+		}
+		if _, exists := wallData["play_count"]; exists {
+			t.Errorf("compact mode unexpectedly contains play_count for movie %s", id)
+		}
+	}
+	var fullMovie, wallMovie map[string]json.RawMessage
+	for _, item := range fullResult.Items {
+		var id int64
+		if err := json.Unmarshal(item["id"], &id); err != nil {
+			t.Fatal(err)
+		}
+		if id == movieID {
+			fullMovie = item
+			break
+		}
+	}
+	for _, item := range wallResult.Items {
+		var id int64
+		if err := json.Unmarshal(item["id"], &id); err != nil {
+			t.Fatal(err)
+		}
+		if id == movieID {
+			wallMovie = item
+			break
+		}
+	}
+	if len(fullMovie["Plot"]) == 0 || len(fullMovie["AdditionalParts"]) == 0 {
+		t.Fatal("default list response no longer contains full movie metadata")
+	}
+	for _, field := range []string{"Plot", "Genres", "Tags", "AdditionalParts", "NFOPath", "BackdropPath"} {
+		if _, exists := wallMovie[field]; exists {
+			t.Errorf("compact wall response unexpectedly contains %s", field)
+		}
+	}
+	var additionalParts int
+	if err := json.Unmarshal(wallMovie["additional_parts_count"], &additionalParts); err != nil || additionalParts != 1 {
+		t.Errorf("compact wall additional part count = %d, err=%v", additionalParts, err)
+	}
+	if len(wallBody) >= len(fullBody) {
+		t.Errorf("compact wall response did not shrink: full=%d wall=%d", len(fullBody), len(wallBody))
 	}
 }

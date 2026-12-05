@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -80,7 +81,11 @@ func groupKey(path string) string {
 	return strings.TrimSuffix(path, filepath.Ext(path)) + ".strm"
 }
 
-func affectedGroups(files []string) map[string]bool {
+// affectedGroups returns source-group keys affected by a set of file events.
+// library provides the content type and path roots, and files contains changed paths.
+// A directory-level movie.nfo event also selects every non-television STRM
+// source in that directory whose fallback metadata path is the changed file.
+func affectedGroups(library store.Library, files []string) map[string]bool {
 	keys := make(map[string]bool)
 	for _, path := range files {
 		extension := strings.ToLower(filepath.Ext(path))
@@ -91,7 +96,46 @@ func affectedGroups(files []string) map[string]bool {
 			base := strings.TrimSuffix(path, filepath.Ext(path))
 			keys[groupKey(base+".strm")] = true
 			keys[filepath.Join(filepath.Dir(path), strings.ToLower(filepath.Base(base)))] = true
+			if strings.EqualFold(filepath.Base(path), "movie.nfo") {
+				keys = addDirectoryMovieNFOGroups(library, path, keys)
+			}
 		}
 	}
 	return keys
+}
+
+// addDirectoryMovieNFOGroups adds source groups from the directory containing movieNFO to keys.
+// library provides source classification, movieNFO is the changed sidecar path, and keys contains groups already selected by other events.
+// It returns keys with every matching non-television STRM group added.
+func addDirectoryMovieNFOGroups(library store.Library, movieNFO string, keys map[string]bool) map[string]bool {
+	if library.Type == store.LibraryTVShows {
+		return keys
+	}
+	entries, err := os.ReadDir(filepath.Dir(movieNFO))
+	if err != nil {
+		return keys
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".strm") {
+			continue
+		}
+		source := filepath.Join(filepath.Dir(movieNFO), entry.Name())
+		if sourceUsesMovieNFOFallback(library, source, movieNFO) {
+			keys[groupKey(source)] = true
+		}
+	}
+	return keys
+}
+
+// sourceUsesMovieNFOFallback reports whether movieNFO is an ordered metadata fallback for source in library.
+// It excludes paths classified as television and returns false when no matching fallback exists.
+func sourceUsesMovieNFOFallback(library store.Library, source, movieNFO string) bool {
+	for _, fallback := range metadataFallbackNFOs(library, source, "") {
+		fallbackDirectoryMatches := filepath.Dir(fallback) == filepath.Dir(movieNFO)
+		fallbackNameMatches := strings.EqualFold(filepath.Base(fallback), filepath.Base(movieNFO))
+		if fallbackDirectoryMatches && fallbackNameMatches {
+			return true
+		}
+	}
+	return false
 }

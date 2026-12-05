@@ -36,6 +36,8 @@ export interface MovieDto {
   PosterPath: string; LandscapePath: string; BackdropPath: string; cover_url: string;
   source_protocol?: string; source_container?: string; trailer_url?: string; collection?: string;
   Genres?: string[] | null; Tags?: string[] | null; Studios?: string[] | null; AdditionalParts?: string[] | null;
+  /** Number of extra segments when the wall response omits AdditionalParts paths. */
+  additional_parts_count?: number;
   Maker?: string; Label?: string; Director?: string; official_rating?: string; NFOPath?: string;
   created_at?: string; last_scrape_at?: string; last_scrape_error?: string;
   television?: { series_path: string; title: string; original_title: string; plot: string; year: number; season: number; episode: number };
@@ -54,6 +56,10 @@ export interface SimilarDto { Id: string; Name: string; ImageTags?: Record<strin
 export interface EpisodeVersionDto { id: number; name: string; container: string; playable: boolean }
 export interface DetailDto { movie: MovieDto; library_name: string; playable: boolean; favorite?: boolean; images?: ImageDto[]; actors?: ActorDto[]; files?: FileDto[]; versions?: EpisodeVersionDto[]; modified_at?: string }
 
+/** Parses the complete movie DTO used by detail and legacy list responses.
+ * @param value Raw JSON value from the service.
+ * @returns A validated movie DTO.
+ */
 export function parseMovie(value: unknown): MovieDto {
   if (!isRecord(value) || !isCount(value.id) || value.id === 0 || !isCount(value.library_id)
     || typeof value.Title !== 'string' || typeof value.Status !== 'string'
@@ -72,12 +78,108 @@ export function parseMovie(value: unknown): MovieDto {
   }
   if (value.television != null) {
     const tv = obj(value.television);
-    if (!isCount(tv.season) || !isCount(tv.episode) || tv.episode < 1 || !isCount(tv.year)) return invalidDto();
-    movie.television = { series_path: str(tv.series_path), title: str(tv.title), original_title: str(tv.original_title), plot: str(tv.plot), year: tv.year, season: tv.season, episode: tv.episode };
+    for (const key of ['series_path', 'title', 'original_title', 'plot'] as const) {
+      if (typeof tv[key] !== 'string') return invalidDto();
+    }
+  }
+  const television = parseTelevision(value.television);
+  if (television) movie.television = television;
+  if (value.additional_parts_count != null) {
+    if (!isCount(value.additional_parts_count)) return invalidDto();
+    movie.additional_parts_count = value.additional_parts_count;
   }
   return movie;
 }
 
+/** Parses the smaller movie DTO returned for card-oriented list requests.
+ * @param value Raw JSON value from the service.
+ * @returns A validated movie DTO with omitted detail fields set to empty defaults.
+ */
+function parseWallMovie(value: unknown): MovieDto {
+  if (!isRecord(value) || !isCount(value.id) || value.id === 0 || !isCount(value.library_id)
+    || typeof value.Title !== 'string' || typeof value.Status !== 'string'
+    || typeof value.source_path !== 'string') return invalidDto();
+
+  const movie: MovieDto = {
+    id: value.id,
+    library_id: value.library_id,
+    source_path: value.source_path,
+    Status: value.Status,
+    Title: value.Title,
+    OriginalTitle: wallString(value, 'OriginalTitle'),
+    Number: wallString(value, 'Number'),
+    Plot: wallString(value, 'Plot'),
+    Year: wallNumber(value, 'Year'),
+    Rating: wallNumber(value, 'Rating'),
+    RuntimeSeconds: wallNumber(value, 'RuntimeSeconds'),
+    PosterPath: wallString(value, 'PosterPath'),
+    LandscapePath: wallString(value, 'LandscapePath'),
+    BackdropPath: wallString(value, 'BackdropPath'),
+    cover_url: wallString(value, 'cover_url'),
+  };
+  for (const key of ['source_protocol', 'source_container', 'trailer_url', 'collection', 'Maker', 'Label', 'Director', 'official_rating', 'NFOPath', 'created_at', 'last_scrape_at', 'last_scrape_error'] as const) {
+    if (value[key] != null && typeof value[key] !== 'string') return invalidDto();
+    movie[key] = wallString(value, key);
+  }
+  for (const key of ['Genres', 'Tags', 'Studios', 'AdditionalParts'] as const) {
+    const values = array(value[key]);
+    if (values.some(item => typeof item !== 'string')) return invalidDto();
+    movie[key] = values as string[];
+  }
+  const television = parseTelevision(value.television);
+  if (television) movie.television = television;
+  if (value.additional_parts_count != null) {
+    if (!isCount(value.additional_parts_count)) return invalidDto();
+    movie.additional_parts_count = value.additional_parts_count;
+  } else {
+    movie.additional_parts_count = movie.AdditionalParts?.length ?? 0;
+  }
+  return movie;
+}
+
+/** Parses television metadata shared by full movie and compact wall responses.
+ * @param value Raw television metadata or null when the movie is not an episode.
+ * @returns Validated television metadata, or undefined when not present.
+ */
+function parseTelevision(value: unknown): MovieDto['television'] {
+  if (value == null) return undefined;
+  const tv = obj(value);
+  if (!isCount(tv.season) || !isCount(tv.episode) || tv.episode < 1 || !isCount(tv.year)) return invalidDto();
+  return {
+    series_path: wallString(tv, 'series_path'),
+    title: str(tv.title),
+    original_title: wallString(tv, 'original_title'),
+    plot: wallString(tv, 'plot'),
+    year: tv.year,
+    season: tv.season,
+    episode: tv.episode,
+  };
+}
+
+/** Reads an optional string with an empty-string default and validates present values.
+ * @param value Object containing the selected property.
+ * @param key Property name to read.
+ * @returns The property string or an empty string when omitted.
+ */
+function wallString(value: Record<string, unknown>, key: string): string {
+  return value[key] == null ? '' : str(value[key]);
+}
+
+/** Reads an optional finite number with a zero default and validates present values.
+ * @param value Object containing the selected property.
+ * @param key Property name to read.
+ * @returns The property number or zero when omitted.
+ */
+function wallNumber(value: Record<string, unknown>, key: string): number {
+  const number = value[key];
+  if (number == null) return 0;
+  return typeof number === 'number' && Number.isFinite(number) ? number : invalidDto();
+}
+
+/** Parses list envelope fields and accepts both full and compact movie objects.
+ * @param value Raw list response from the service.
+ * @returns A validated wall response.
+ */
 export function parseWall(value: unknown): WallDto {
   if (!isRecord(value) || !isCount(value.total) || (value.items !== null && !Array.isArray(value.items))) return invalidDto();
   const image_tags: WallDto['image_tags'] = {};
@@ -96,7 +198,7 @@ export function parseWall(value: unknown): WallDto {
       userdata[id] = { position_ticks: ud.position_ticks, played: ud.played, favorite: ud.favorite };
     }
   }
-  return { items: (value.items ?? []).map(parseMovie), total: value.total, image_tags, userdata };
+  return { items: (value.items ?? []).map(parseWallMovie), total: value.total, image_tags, userdata };
 }
 
 export function parseDetail(value: unknown): DetailDto {

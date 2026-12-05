@@ -64,8 +64,8 @@ type appState struct {
 
 	// 图片链路的进程内缓存：imgMeta 存「影片 id → 图片路径」「演员名 → 头像路径」
 	// 这类每次请求都要的元信息（原本每张图一次 DB 查询，单连接下会串行排队）；
-	// imgThumb 存按请求尺寸生成的缩略图字节。都只在本进程内有意义，
-	// 走 Redis 每张图一次 RTT 不划算，故用本地 LRU。
+	// imgThumb 共用缩略图、刮削预览与 R18 图片字节，并以条目数、单条 payload 和总 payload 限制驻留内存。
+	// 这类缓存只在本进程内有意义，走 Redis 每张图一次 RTT 不划算，故使用本地 LRU。
 	imgMeta     *cache.Memory
 	imgThumb    *cache.Memory
 	artworkOnce sync.Once
@@ -210,7 +210,7 @@ func newApp(cfg config.Config, cacheStore cache.Cache) (*App, error) {
 	a := &App{db: db, appState: &appState{
 		cfg: cfg, cache: cache.NewManaged(cacheStore), startAt: time.Now(),
 		tags: make(map[string]tagEntry), nfos: newNFOCache(nfoCacheMaxEntries), probeSeen: make(map[string]probeSeenEntry), authLimiter: newAuthRateLimiter(),
-		imgMeta: cache.NewMemory(imageMetaCacheSize), imgThumb: cache.NewMemory(imageThumbCacheSize),
+		imgMeta: cache.NewMemory(imageMetaCacheSize), imgThumb: cache.NewMemoryBounded(imageThumbCacheSize, imageThumbMaxEntryBytes, imageThumbMaxBytes),
 		thumbSem: make(chan struct{}, maxThumbConcurrency), scrapeSem: make(chan struct{}, maxScrapeImageConcurrency),
 	}}
 	if _, err := rand.Read(a.subtitleSigningKey[:]); err != nil {

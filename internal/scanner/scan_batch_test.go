@@ -86,6 +86,20 @@ func TestPreparedMovieRemainsIndependentOfDisk(test *testing.T) {
 	}
 }
 
+// TestMovieNFOFallbackLoadsAfterInvalidPrimary verifies that a valid directory-level fallback can recover a source whose own NFO is invalid.
+// The t parameter provides the temporary directory and test failure reporting.
+func TestMovieNFOFallbackLoadsAfterInvalidPrimary(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "Film.strm", "https://media.test/film.mp4\n")
+	writeScanFile(t, root, "Film.nfo", "<movie><title>Broken")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Directory metadata</title></movie>")
+
+	entry, outcome := prepareCandidate(store.Library{ID: 1, Type: store.LibraryMovies}, candidate{path: filepath.Join(root, "Film.strm")}, nil, "", nil)
+	if !reflect.DeepEqual(outcome, Result{Success: 1}) || entry.Movie.Title != "Directory metadata" || entry.Movie.NFOPath != filepath.Join(root, "movie.nfo") {
+		t.Fatalf("directory fallback was not loaded: entry=%+v outcome=%+v", entry, outcome)
+	}
+}
+
 // If NFO changes during parsing, the saved movie remains retryable.
 func TestNFOChangeDuringPreparationRetries(t *testing.T) {
 	root := t.TempDir()

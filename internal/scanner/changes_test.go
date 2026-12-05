@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"emby-go/internal/store"
 )
 
 func TestRefreshTargetsFailedWritePreservesPreviousSources(t *testing.T) {
@@ -152,7 +154,7 @@ func TestRefreshFilesImageAndUppercaseSTRM(t *testing.T) {
 
 func TestRefreshFilesCDDeletionAndFallback(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"Movie-CD1", "Movie-CD2", "Other"} {
+	for _, name := range []string{"Movie-CD1", "Movie-CD2", filepath.Join("Other", "Other")} {
 		writeScanFile(t, root, name+".strm", "http://media.test/movie.mp4\n")
 	}
 	writeScanFile(t, root, "Movie.nfo", "<movie><title>Fallback</title></movie>")
@@ -166,12 +168,72 @@ func TestRefreshFilesCDDeletionAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "Movie-CD1.strm")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Added: 1, Deleted: 1, Pending: 1}) {
+	if err != nil || !reflect.DeepEqual(result, Result{Added: 1, Deleted: 1, Success: 1}) {
 		t.Fatalf("CD1 deletion = %+v, %v", result, err)
 	}
 	fingerprints, err := database.ScanFingerprints(library.ID)
 	if err != nil || len(fingerprints) != 2 {
 		t.Fatalf("unrelated movie was lost: %+v, %v", fingerprints, err)
+	}
+}
+
+// TestRefreshFilesMovieNFORefreshesDirectoryFallbacks verifies that a
+// movie.nfo event refreshes unrelated-named STRM sources in the same folder,
+// including when the NFO modification time is preserved. The t parameter controls
+// the test lifetime and provides assertion reporting.
+func TestRefreshFilesMovieNFORefreshesDirectoryFallbacks(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "FilmA.strm", "http://media.test/a.mp4\n")
+	writeScanFile(t, root, "FilmB.strm", "http://media.test/b.mp4\n")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Old</title></movie>")
+	database, library := scanLibrary(t, root)
+	requireScan(t, database, library, Result{Added: 2, Success: 2})
+
+	movieNFO := filepath.Join(root, "movie.nfo")
+	before, err := os.Stat(movieNFO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, "movie.nfo", "<movie><title>New</title></movie>")
+	if err := os.Chtimes(movieNFO, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := RefreshFiles(context.Background(), database, library, []string{movieNFO}, nil)
+	if err != nil || !reflect.DeepEqual(result, Result{Updated: 2, Success: 2}) {
+		t.Fatalf("directory movie.nfo refresh = %+v, %v", result, err)
+	}
+	for _, movie := range visible(t, database) {
+		if movie.Title != "New" {
+			t.Fatalf("movie.nfo refresh did not update every directory source: %+v", movie)
+		}
+	}
+}
+
+// TestAffectedGroupsMovieNFOExcludesTelevisionSources verifies that the
+// directory-level movie.nfo event does not select mixed-library TV episodes.
+// The t parameter controls the temporary fixture and assertion reporting.
+func TestAffectedGroupsMovieNFOExcludesTelevisionSources(t *testing.T) {
+	root := t.TempDir()
+	seasonDirectory := filepath.Join(root, "Series", "Season 1")
+	if err := os.MkdirAll(seasonDirectory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, root, filepath.Join("Series", "tvshow.nfo"), "<tvshow><title>Series</title></tvshow>")
+	source := filepath.Join(seasonDirectory, "Series.S01E01.strm")
+	writeScanFile(t, root, filepath.Join("Series", "Season 1", "Series.S01E01.strm"), "http://media.test/episode.mp4\n")
+	writeScanFile(t, root, filepath.Join("Series", "Season 1", "Series.S01E01.nfo"), "<episodedetails><title>Episode</title><season>1</season><episode>1</episode></episodedetails>")
+	movieNFO := filepath.Join(seasonDirectory, "movie.nfo")
+	writeScanFile(t, root, filepath.Join("Series", "Season 1", "movie.nfo"), "<movie><title>Wrong</title></movie>")
+
+	database := newStore(t, root)
+	library, err := database.AddLibrary("mixed", root, store.LibraryMixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := affectedGroups(library, []string{movieNFO})
+	if groups[groupKey(source)] {
+		t.Fatalf("television source was selected by movie.nfo event: %v", groups)
 	}
 }
 

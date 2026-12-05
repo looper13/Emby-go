@@ -4,6 +4,7 @@ import { parseKeys, parseProbes, parseSettings, parseTasks } from '../src/api/ad
 import { parseActors } from '../src/api/actors'
 import { parseBackgroundProgress } from '../src/api/background'
 import { apiClient } from '../src/api/client'
+import { catalogApi } from '../src/api/catalog'
 import { useReactAuthStore } from '../src/react/auth-store'
 import { parseDetail, parseLibraries, parseSimilar, parseWall } from '../src/api/contracts'
 import { parseDuplicateGroups, parseDuplicateSelection } from '../src/api/duplicates'
@@ -124,9 +125,41 @@ describe('shared frontend API and DTO contracts', () => {
     const series = { Id: 'tv-series:2:L3Nob3c', Name: 'Drama', Type: 'Series', ImageTags: { Primary: 'cover' } }
     expect(() => parseTelevision({ Items: [{ ...series, Id: '5' }], TotalRecordCount: 1 })).toThrow()
     expect(parseDetail(detailFixture).files?.[0]?.streams[0]?.Type).toBe('Video')
-    expect(parseWall(wallFixture).items.length).toBeGreaterThan(0)
+    const legacyWall = parseWall(wallFixture)
+    expect(legacyWall.items.length).toBeGreaterThan(0)
+    expect(legacyWall.items[0]?.additional_parts_count).toBe(legacyWall.items[0]?.AdditionalParts?.length ?? 0)
     expect(parseSimilar(similarFixture)[0]?.Id).toBe('3')
     expect(() => parseDetail({ ...detailFixture, actors: [{ name: 'x', has_image: 'false' }] })).toThrow()
+  })
+
+  it('parses compact wall rows and requests them without mutating the caller query', async () => {
+    const compact = {
+      items: [{
+        id: 1, library_id: 2, source_path: '/media/episode.strm', source_protocol: 'http', source_container: 'mkv',
+        Status: 'success', Title: 'Episode', Number: 'S02E03', Year: 2026, Rating: 8.2, RuntimeSeconds: 3600,
+        PosterPath: '/media/poster.webp', LandscapePath: '/media/thumb.webp', cover_url: '', additional_parts_count: 2,
+        television: { title: 'Series', year: 2026, season: 2, episode: 3 },
+      }],
+      total: 1,
+      image_tags: {},
+      userdata: {},
+    }
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue(compact)
+    const query = new URLSearchParams({ limit: '12' })
+
+    const wall = await catalogApi.items(query)
+
+    expect(query.has('fields')).toBe(false)
+    expect(request).toHaveBeenCalledWith('/api/admin/items?limit=12&fields=wall', { auth: 'required', signal: undefined })
+    expect(wall.items[0]).toMatchObject({
+      Plot: '', BackdropPath: '', AdditionalParts: [], additional_parts_count: 2,
+      television: { series_path: '', title: 'Series', original_title: '', plot: '', year: 2026, season: 2, episode: 3 },
+    })
+    expect(() => parseWall({ ...compact, items: [{ ...compact.items[0], additional_parts_count: -1 }] })).toThrow()
+
+    request.mockResolvedValue({ items: [], total: 0 })
+    expect(await catalogApi.successTotal()).toBe(0)
+    expect(request).toHaveBeenLastCalledWith('/api/admin/items?status=success&limit=1&fields=wall', { auth: 'required', signal: undefined })
   })
 
   it('preserves CT-01/02 normalization and URL-safe route parameter behavior', () => {

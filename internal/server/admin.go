@@ -492,7 +492,56 @@ func (a *App) adminReindex(c *gin.Context) {
 	c.JSON(200, result)
 }
 
+// adminWallTelevision holds the episode fields used by wall cards and search suggestions.
+type adminWallTelevision struct {
+	Title   string `json:"title"`
+	Year    int    `json:"year"`
+	Season  int    `json:"season"`
+	Episode int    `json:"episode"`
+}
+
+// adminWallMovie holds only the movie fields used by list cards, search, and quick playback.
+type adminWallMovie struct {
+	ID                   int64                `json:"id"`
+	LibraryID            int64                `json:"library_id"`
+	SourcePath           string               `json:"source_path"`
+	SourceProtocol       string               `json:"source_protocol"`
+	SourceContainer      string               `json:"source_container"`
+	Status               string               `json:"Status"`
+	Title                string               `json:"Title"`
+	Number               string               `json:"Number"`
+	Year                 int                  `json:"Year"`
+	Rating               float64              `json:"Rating"`
+	RuntimeSeconds       int64                `json:"RuntimeSeconds"`
+	PosterPath           string               `json:"PosterPath"`
+	LandscapePath        string               `json:"LandscapePath"`
+	CoverURL             string               `json:"cover_url"`
+	AdditionalPartsCount int                  `json:"additional_parts_count"`
+	Television           *adminWallTelevision `json:"television,omitempty"`
+}
+
+// adminWallItem projects stored metadata into the compact list response shape.
+func adminWallItem(movie store.Movie) adminWallMovie {
+	item := adminWallMovie{
+		ID: movie.ID, LibraryID: movie.LibraryID, SourcePath: movie.SourcePath,
+		SourceProtocol: movie.SourceProtocol, SourceContainer: movie.SourceContainer,
+		Status: movie.Status, Title: movie.Title, Number: movie.Number,
+		Year: movie.Year, Rating: movie.Rating, RuntimeSeconds: movie.RuntimeSeconds,
+		PosterPath: movie.PosterPath, LandscapePath: movie.LandscapePath,
+		CoverURL: movie.CoverURL, AdditionalPartsCount: len(movie.AdditionalParts),
+	}
+	if movie.Television != nil {
+		item.Television = &adminWallTelevision{
+			Title: movie.Television.Title, Year: movie.Television.Year,
+			Season: movie.Television.Season, Episode: movie.Television.Episode,
+		}
+	}
+	return item
+}
+
+// adminItems lists visible movies and optionally returns a compact card-oriented projection.
 func (a *App) adminItems(c *gin.Context) {
+	wallFields := strings.EqualFold(strings.TrimSpace(c.Query("fields")), "wall")
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
 	if limit < 1 || limit > 1000 {
 		limit = 100
@@ -541,7 +590,7 @@ func (a *App) adminItems(c *gin.Context) {
 		}
 		query.RandomSeed = uint32(seed)
 	}
-	key := responseKey("adminitems", a.cacheScope(libraryID), a.db.ScrapeVersion(libraryID), query)
+	key := responseKey("adminitems", a.cacheScope(libraryID), a.db.ScrapeVersion(libraryID), query, wallFields)
 	a.cachedResponse(c, key, 5*time.Second, func() ([]byte, error) {
 		ms, total, err := a.db.SearchAdmin(query)
 		if err != nil {
@@ -558,10 +607,14 @@ func (a *App) adminItems(c *gin.Context) {
 		}
 		userData := make(map[string]gin.H, len(dataMap))
 		for id, data := range dataMap {
-			userData[strconv.FormatInt(id, 10)] = gin.H{
+			item := gin.H{
 				"played": data.Played, "favorite": data.IsFavorite,
-				"position_ticks": data.PositionTicks, "play_count": data.PlayCount,
+				"position_ticks": data.PositionTicks,
 			}
+			if !wallFields {
+				item["play_count"] = data.PlayCount
+			}
+			userData[strconv.FormatInt(id, 10)] = item
 		}
 		imageTags := make(map[string]gin.H, len(ms))
 		for index, movie := range ms {
@@ -578,7 +631,16 @@ func (a *App) adminItems(c *gin.Context) {
 				imageTags[strconv.FormatInt(movie.ID, 10)] = tags
 			}
 		}
-		return json.Marshal(gin.H{"items": ms, "total": total, "limit": limit, "offset": offset, "userdata": userData, "image_tags": imageTags})
+		var items any = ms
+		if wallFields {
+			// The full movie objects remain the default API contract. This opt-in keeps repeated card lists small.
+			wallItems := make([]adminWallMovie, len(ms))
+			for index, movie := range ms {
+				wallItems[index] = adminWallItem(movie)
+			}
+			items = wallItems
+		}
+		return json.Marshal(gin.H{"items": items, "total": total, "limit": limit, "offset": offset, "userdata": userData, "image_tags": imageTags})
 	})
 }
 

@@ -133,12 +133,17 @@ const (
 	imageMetaTTL = time.Minute
 	// imageThumbTTL 缩略图字节的进程内缓存时长。
 	imageThumbTTL = 30 * time.Minute
-	// imageMetaCacheSize / imageThumbCacheSize 两个 LRU 的条目上限。
-	imageMetaCacheSize  = 8192
+	// imageMetaCacheSize 是图片元信息 LRU 的条目上限。
+	imageMetaCacheSize = 8192
+	// imageThumbCacheSize 是图片字节 LRU 的条目上限。
 	imageThumbCacheSize = 512
-	// maxThumbConcurrency 同时生成缩略图的数量上限（解码 + 缩放 + 编码都是 CPU 活）。
+	// imageThumbMaxEntryBytes 避免单张图片长期占用过多的驻留缓存。
+	imageThumbMaxEntryBytes = 2 << 20
+	// imageThumbMaxBytes 限制缩略图、刮削预览与 R18 图片共用的总缓存 payload。
+	imageThumbMaxBytes = 128 << 20
+	// maxThumbConcurrency 限制同时生成缩略图的数量，因为解码、缩放和编码都消耗 CPU。
 	maxThumbConcurrency = 4
-	// maxThumbEdge 目标边长上限：超过就不生成，直接发原图。
+	// maxThumbEdge 是缩略图目标边长上限，超过后直接发送原图。
 	maxThumbEdge = 4000
 )
 

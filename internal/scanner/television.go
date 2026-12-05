@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -36,6 +37,63 @@ func televisionRoot(lib store.Library, source string) string {
 		}
 	}
 	return dir
+}
+
+// isTelevisionSource reports whether source belongs to the TV hierarchy for lib.
+// lib supplies the library content type, and source is the media file being classified.
+// It uses the same folder and sidecar markers that the scanner uses to locate a series.
+func isTelevisionSource(lib store.Library, source string) bool {
+	if lib.Type == store.LibraryTVShows {
+		return true
+	}
+	if lib.Type != store.LibraryMixed {
+		return false
+	}
+	base := strings.TrimSuffix(filepath.Base(source), filepath.Ext(source))
+	if episodePattern.MatchString(base) {
+		return true
+	}
+	root := lib.RootForPath(source)
+	for current := filepath.Dir(source); ; current = filepath.Dir(current) {
+		if seasonFolderPattern.MatchString(filepath.Base(current)) || strings.EqualFold(filepath.Base(current), "specials") {
+			return true
+		}
+		if info, err := os.Stat(filepath.Join(current, "tvshow.nfo")); err == nil && !info.IsDir() {
+			return true
+		}
+		if filepath.Clean(current) == filepath.Clean(root) || filepath.Dir(current) == current {
+			break
+		}
+	}
+	return false
+}
+
+// metadataFallbackNFOs returns the ordered fallback NFO paths for source.
+// lib controls whether directory-level movie.nfo applies, and explicitFallback is the CD-group fallback path when present.
+// CD-group metadata keeps priority, while movie.nfo applies only outside TV paths.
+func metadataFallbackNFOs(lib store.Library, source, explicitFallback string) []string {
+	primary := strings.TrimSuffix(source, filepath.Ext(source)) + ".nfo"
+	paths := make([]string, 0, 2)
+	// appendUnique keeps an explicit CD-group fallback ahead of the directory fallback without repeating the primary path.
+	appendUnique := func(path string) {
+		cleanPath := filepath.Clean(path)
+		cleanPrimary := filepath.Clean(primary)
+		if path == "" || cleanPath == cleanPrimary || (runtime.GOOS == "windows" && strings.EqualFold(cleanPath, cleanPrimary)) {
+			return
+		}
+		for _, existing := range paths {
+			cleanExisting := filepath.Clean(existing)
+			if cleanExisting == cleanPath || (runtime.GOOS == "windows" && strings.EqualFold(cleanExisting, cleanPath)) {
+				return
+			}
+		}
+		paths = append(paths, path)
+	}
+	appendUnique(explicitFallback)
+	if !isTelevisionSource(lib, source) {
+		appendUnique(filepath.Join(filepath.Dir(source), "movie.nfo"))
+	}
+	return paths
 }
 
 func applyTelevision(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, read func(string) (nfo.MovieMeta, error)) error {
@@ -102,10 +160,23 @@ func applyTelevision(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, 
 	return nil
 }
 
+// readLibraryMetadataState fingerprints the metadata files that can affect source in lib.
+// lib supplies classification, source identifies the item, and fallback is its optional CD-group NFO path.
+// The returned state includes tvshow.nfo for television sources because it supplies series metadata.
 func readLibraryMetadataState(lib store.Library, source, fallback string) (metadataState, error) {
+	fallbacks := metadataFallbackNFOs(lib, source, fallback)
+	primaryFallback := ""
+	if len(fallbacks) > 0 {
+		primaryFallback = fallbacks[0]
+	}
+	var dependencies []string
+	if len(fallbacks) > 1 {
+		dependencies = append(dependencies, fallbacks[1:]...)
+	}
 	if lib.Type != store.LibraryTVShows && lib.Type != store.LibraryMixed {
-		return readMetadataState(source, fallback)
+		return readMetadataState(source, primaryFallback, dependencies...)
 	}
 	root := televisionRoot(lib, source)
-	return readMetadataState(source, fallback, filepath.Join(root, "tvshow.nfo"))
+	dependencies = append(dependencies, filepath.Join(root, "tvshow.nfo"))
+	return readMetadataState(source, primaryFallback, dependencies...)
 }

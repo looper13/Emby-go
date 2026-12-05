@@ -198,35 +198,65 @@ func TestIncrementalSubsecondChange(t *testing.T) {
 
 func TestIncrementalCDGroupChanges(t *testing.T) {
 	root := t.TempDir()
-	writeScanFile(t, root, "Movie-CD2.strm", "http://media.test/cd2.mp4\n")
-	writeScanFile(t, root, "Movie.nfo", "<movie><title>Movie</title></movie>")
+	writeScanFile(t, root, "Movie 2020-CD2.strm", "http://media.test/cd2.mp4\n")
+	writeScanFile(t, root, "Movie 2020.nfo", "<movie><title>Movie</title></movie>")
 	database, library := scanLibrary(t, root)
 	requireScan(t, database, library, Result{Added: 1, Pending: 1})
-	writeScanFile(t, root, "Movie-CD1.strm", "http://media.test/cd1.mp4\n")
+	writeScanFile(t, root, "Movie 2020-CD1.strm", "http://media.test/cd1.mp4\n")
 	requireScan(t, database, library, Result{Added: 1, Deleted: 1, Success: 1})
-	writeScanFile(t, root, "Movie-CD3.strm", "http://media.test/cd3.mp4\n")
+	writeScanFile(t, root, "Movie 2020-CD3.strm", "http://media.test/cd3.mp4\n")
 	requireScan(t, database, library, Result{Updated: 1, Success: 1})
-	writeScanFile(t, root, "Movie-CD2.strm", "http://media.test/cd2-new.mp4\n")
+	writeScanFile(t, root, "Movie 2020-CD2.strm", "http://media.test/cd2-new.mp4\n")
 	requireScan(t, database, library, Result{Skipped: 1})
-	writeScanFile(t, root, "Movie.nfo", "<movie><title>Updated fallback</title></movie>")
+	writeScanFile(t, root, "Movie 2020.nfo", "<movie><title>Updated fallback</title></movie>")
 	requireScan(t, database, library, Result{Updated: 1, Success: 1})
-	writeScanFile(t, root, "Movie-CD1.nfo", "<movie><title>Primary</title></movie>")
+	writeScanFile(t, root, "Movie 2020-CD1.nfo", "<movie><title>Primary</title></movie>")
 	requireScan(t, database, library, Result{Updated: 1, Success: 1})
 	if movie := visible(t, database)[0]; movie.Title != "Primary" || len(movie.AdditionalParts) != 2 {
 		t.Fatalf("CD grouping = %+v", movie)
 	}
-	if err := os.Remove(filepath.Join(root, "Movie-CD3.strm")); err != nil {
+	if err := os.Remove(filepath.Join(root, "Movie 2020-CD3.strm")); err != nil {
 		t.Fatal(err)
 	}
 	requireScan(t, database, library, Result{Updated: 1, Success: 1})
 	if movie := visible(t, database)[0]; len(movie.AdditionalParts) != 1 {
 		t.Fatalf("removed CD part remained: %+v", movie)
 	}
-	if err := os.Remove(filepath.Join(root, "Movie-CD1.strm")); err != nil {
+	if err := os.Remove(filepath.Join(root, "Movie 2020-CD1.strm")); err != nil {
 		t.Fatal(err)
 	}
 	requireScan(t, database, library, Result{Added: 1, Deleted: 1, Pending: 1})
 	requireScan(t, database, library, Result{Skipped: 1})
+}
+
+// TestIncrementalTracksDirectoryMovieNFO verifies incremental scans reindex same-directory sources when their shared movie.nfo changes.
+// The t parameter creates an isolated library and reports scan assertions.
+func TestIncrementalTracksDirectoryMovieNFO(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"FilmA", "FilmB"} {
+		writeScanFile(t, root, name+".strm", "http://media.test/"+name+".mp4\n")
+	}
+	movieNFO := filepath.Join(root, "movie.nfo")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Old</title></movie>")
+	database, library := scanLibrary(t, root)
+	requireScan(t, database, library, Result{Added: 2, Success: 2})
+	before, err := os.Stat(movieNFO)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeScanFile(t, root, "movie.nfo", "<movie><title>New</title></movie>")
+	updatedAt := before.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(movieNFO, updatedAt, updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	requireScan(t, database, library, Result{Updated: 2, Success: 2})
+	for _, movie := range visible(t, database) {
+		if movie.Title != "New" {
+			t.Fatalf("directory movie.nfo change was not indexed: %+v", movie)
+		}
+	}
+	requireScan(t, database, library, Result{Skipped: 2})
 }
 
 func TestIncrementalFailureRetriesAndProtectsIndex(t *testing.T) {

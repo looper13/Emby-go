@@ -21,9 +21,11 @@ type fileStamp struct {
 type metadataState struct{ Fingerprint string }
 
 // Source files are enumerated for membership only. A metadata fingerprint
-// depends exclusively on the primary and CD fallback NFO, including absence.
+// depends on the primary NFO and all applicable fallback metadata files, including absence.
 var metadataStat = os.Stat
 
+// readMetadataState fingerprints the source's primary NFO and supplied metadata dependencies.
+// Missing dependencies are included so creating one invalidates the previous state.
 func readMetadataState(source, fallbackNFO string, dependencies ...string) (metadataState, error) {
 	primary := strings.TrimSuffix(source, filepath.Ext(source)) + ".nfo"
 	paths := []string{primary}

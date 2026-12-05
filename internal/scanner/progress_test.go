@@ -34,6 +34,29 @@ func TestIncrementalCorruptNFOPreservesIndex(t *testing.T) {
 	}
 }
 
+// TestCorruptDirectoryMovieNFORetainsIndex verifies an invalid movie.nfo fallback remains retryable without overwriting its indexed metadata.
+// The t parameter provides the temporary library and failure reporting.
+func TestCorruptDirectoryMovieNFORetainsIndex(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "Film.strm", "http://media.test/film.mp4\n")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Original</title></movie>")
+	database, library := scanLibrary(t, root)
+	requireScan(t, database, library, Result{Added: 1, Success: 1})
+
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Broken")
+	requireScan(t, database, library, Result{Failed: 1})
+	requireScan(t, database, library, Result{Failed: 1})
+	if movie := visible(t, database)[0]; movie.Title != "Original" || movie.Status != "success" {
+		t.Fatalf("corrupt movie.nfo overwrote existing metadata: %+v", movie)
+	}
+
+	writeScanFile(t, root, "movie.nfo", "<movie><title>Recovered</title></movie>")
+	requireScan(t, database, library, Result{Updated: 1, Success: 1})
+	if movie := visible(t, database)[0]; movie.Title != "Recovered" {
+		t.Fatalf("repaired movie.nfo was not indexed: %+v", movie)
+	}
+}
+
 // 没有 NFO 与 NFO 损坏语义不同：前者是待补录（可被刮削补齐），保留 pending。
 func TestIncrementalMissingNFOStaysPending(t *testing.T) {
 	root := t.TempDir()
@@ -46,7 +69,8 @@ func TestIncrementalMissingNFOStaysPending(t *testing.T) {
 	requireScan(t, database, library, Result{Failed: 1})
 }
 
-// An unchanged source checks exactly one NFO, irrespective of STRM/artwork changes.
+// TestUnchangedScanOnlyStatsNFO verifies that an unchanged movie checks its primary and directory-level fallback NFO metadata.
+// t provides the temporary files, isolated store, and assertion reporting.
 func TestUnchangedScanOnlyStatsNFO(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "a.strm", "http://media.test/a.mp4")
@@ -66,7 +90,7 @@ func TestUnchangedScanOnlyStatsNFO(t *testing.T) {
 	writeScanFile(t, root, "poster.jpg", "new image")
 	writeScanFile(t, root, "extrafanart/fanart1.jpg", "new still")
 	requireScan(t, database, library, Result{Skipped: 1})
-	if probes.Load() != 1 {
+	if probes.Load() != 2 {
 		t.Fatalf("attribute checks = %d", probes.Load())
 	}
 }

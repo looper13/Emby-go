@@ -250,7 +250,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		return fmt.Errorf("媒体库路径不是目录: %s", libraryRoot)
 	}
 	groups := make(map[string][]candidate)
-	keys := affectedGroups(files)
+	keys := affectedGroups(lib, files)
 	if len(files) > 0 && len(keys) == 0 {
 		return nil
 	}
@@ -693,11 +693,16 @@ func scanCandidate(s *store.Store, lib store.Library, item candidate, additional
 	return nil
 }
 
+// prepareCandidate loads a source's primary NFO and applicable fallbacks, then prepares its indexed movie record.
+// lib supplies its metadata scope, item identifies the source, additionalParts lists grouped media parts,
+// fallbackNFO is the optional CD-group NFO path, and timing receives read and preparation durations when non-nil.
+// It returns the prepared record and scan outcome, preserving the first metadata error if later fallbacks are missing.
 func prepareCandidate(lib store.Library, item candidate, additionalParts []string, fallbackNFO string, timing *preparationStats) (store.ScannedMovie, Result) {
 	result := Result{}
 	movie := store.Movie{LibraryID: lib.ID, SourcePath: item.path, OutputDir: filepath.Dir(item.path), Status: "pending", AdditionalParts: additionalParts}
 	var actors []store.ActorRef
-	nfoPath := strings.TrimSuffix(item.path, filepath.Ext(item.path)) + ".nfo"
+	primaryNFOPath := strings.TrimSuffix(item.path, filepath.Ext(item.path)) + ".nfo"
+	// readNFO loads one bounded NFO file and records parse/read timing when requested.
 	readNFO := func(path string) (nfo.MovieMeta, error) {
 		var meta nfo.MovieMeta
 		var err error
@@ -713,11 +718,34 @@ func prepareCandidate(lib store.Library, item candidate, additionalParts []strin
 		}
 		return meta, err
 	}
-	meta, nfoErr := readNFO(nfoPath)
-	if nfoErr != nil && fallbackNFO != "" {
-		nfoPath = fallbackNFO
-		meta, nfoErr = readNFO(fallbackNFO)
+	meta := nfo.MovieMeta{}
+	var nfoErr error
+	var selectedNFOPath string
+	var firstMissingPath string
+	var firstMissingErr error
+	for _, path := range append([]string{primaryNFOPath}, metadataFallbackNFOs(lib, item.path, fallbackNFO)...) {
+		candidateMeta, err := readNFO(path)
+		if err == nil {
+			meta, selectedNFOPath = candidateMeta, path
+			nfoErr = nil
+			break
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			if firstMissingErr == nil {
+				firstMissingPath, firstMissingErr = path, err
+			}
+			continue
+		}
+		if nfoErr == nil {
+			selectedNFOPath, nfoErr = path, err
+		}
 	}
+	if selectedNFOPath == "" {
+		if nfoErr == nil {
+			selectedNFOPath, nfoErr = firstMissingPath, firstMissingErr
+		}
+	}
+	nfoPath := selectedNFOPath
 	switch {
 	case nfoErr == nil:
 		metadataStarted := time.Now()

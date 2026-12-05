@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -402,6 +404,102 @@ func TestTelevisionSeasonNamesOrderArtworkAndNextUpTypes(t *testing.T) {
 	ctx.Request, _ = http.NewRequest("GET", "/?IncludeItemTypes=Movie", nil)
 	if televisionItemMatches(ctx, gin.H{"Type": "Episode"}) {
 		t.Fatal("movie-only filter accepted an episode")
+	}
+}
+
+// TestTelevisionSeasonNFOOverridesVirtualSeasonFields verifies Season metadata loads on API requests and invalid updates retain indexed fallback values.
+// t controls the test lifetime, temporary files, and assertion reporting.
+func TestTelevisionSeasonNFOOverridesVirtualSeasonFields(t *testing.T) {
+	a, server, token := newProbeTestApp(t, t.TempDir())
+	root := t.TempDir()
+	show := filepath.Join(root, "Show")
+	seasonDir := filepath.Join(show, "Season 1")
+	if err := os.MkdirAll(seasonDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(show, "tvshow.nfo"), `<tvshow><title>Show</title><originaltitle>Show Original</originaltitle><plot>Series overview</plot><year>2020</year><genre>Drama</genre><studio>Series Studio</studio></tvshow>`)
+	writeFile(t, filepath.Join(seasonDir, "season.nfo"), `<season><title>First Season</title><originaltitle>Season One</originaltitle><plot>Season overview</plot><year>2024</year><genre>Science Fiction</genre><studio>Season Studio</studio></season>`)
+	writeFile(t, filepath.Join(seasonDir, "Show.S01E01.strm"), "https://media.test/episode.mp4")
+	writeFile(t, filepath.Join(seasonDir, "Show.S01E01.nfo"), `<episodedetails><title>Episode</title><season>1</season><episode>1</episode></episodedetails>`)
+	library, err := a.db.AddLibrary("TV", root, store.LibraryTVShows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, scanErr := scanner.Scan(context.Background(), a.db, library); scanErr != nil || result.Success != 1 {
+		t.Fatal(result, scanErr)
+	}
+	seriesID := store.TVSeriesID(library.ID, show)
+	seasonID := store.TVSeasonID(library.ID, show, 1)
+
+	// fetchSeason retrieves the current Season folder DTO through its public Seasons route.
+	fetchSeason := func() map[string]any {
+		t.Helper()
+		req, requestErr := http.NewRequest(http.MethodGet, server.URL+"/Shows/"+url.PathEscape(seriesID)+"/Seasons?UserId=1", nil)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		req.Header.Set("X-Emby-Token", token)
+		resp, requestErr := http.DefaultClient.Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		defer resp.Body.Close()
+		var response struct {
+			Items []map[string]any
+		}
+		if requestErr = json.NewDecoder(resp.Body).Decode(&response); requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		if resp.StatusCode != http.StatusOK || len(response.Items) != 1 || response.Items[0]["Id"] != seasonID {
+			t.Fatalf("unexpected Season response: status=%d body=%+v", resp.StatusCode, response)
+		}
+		return response.Items[0]
+	}
+
+	first := fetchSeason()
+	for key, expected := range map[string]any{
+		"Name":           "First Season",
+		"OriginalTitle":  "Season One",
+		"Overview":       "Season overview",
+		"ProductionYear": float64(2024),
+	} {
+		if first[key] != expected {
+			t.Fatalf("season.nfo field %s = %v, want %v", key, first[key], expected)
+		}
+	}
+	if len(first["Genres"].([]any)) != 1 || first["Genres"].([]any)[0] != "Science Fiction" || first["Studios"].([]any)[0].(map[string]any)["Name"] != "Season Studio" {
+		t.Fatalf("season.nfo genres or studios were not applied: %+v", first)
+	}
+
+	// Replace the season metadata without rescanning to prove each DTO load reads the current NFO.
+	writeFile(t, filepath.Join(seasonDir, "season.nfo"), `<season><title>Renamed Season</title><plot>Updated season overview</plot><year>2025</year></season>`)
+	updated := fetchSeason()
+	if updated["Name"] != "Renamed Season" || updated["Overview"] != "Updated season overview" || updated["ProductionYear"] != float64(2025) {
+		t.Fatalf("season.nfo update was not reflected by the next API load: %+v", updated)
+	}
+
+	var mu sync.Mutex
+	var lines []string
+	previous := slog.Default()
+	slog.SetDefault(slog.New(&captureHandler{mu: &mu, lines: &lines}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	writeFile(t, filepath.Join(seasonDir, "season.nfo"), `<season><title>Broken`)
+	fallback := fetchSeason()
+	for key, expected := range map[string]any{
+		"Name":           "第 1 季",
+		"OriginalTitle":  "Show Original",
+		"Overview":       "Series overview",
+		"ProductionYear": float64(2020),
+	} {
+		if fallback[key] != expected {
+			t.Fatalf("invalid season.nfo did not preserve fallback field %s: got=%v want=%v", key, fallback[key], expected)
+		}
+	}
+	mu.Lock()
+	joinedLogs := strings.Join(lines, "\n")
+	mu.Unlock()
+	if !strings.Contains(joinedLogs, "读取季目录 season.nfo 失败") || !strings.Contains(joinedLogs, filepath.Join(seasonDir, "season.nfo")) {
+		t.Fatalf("invalid season.nfo diagnostic missing path or context: %s", joinedLogs)
 	}
 }
 

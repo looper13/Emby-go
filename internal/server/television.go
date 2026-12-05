@@ -1,13 +1,17 @@
 package server
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"emby-go/internal/nfo"
 	"emby-go/internal/store"
 	"github.com/gin-gonic/gin"
 )
@@ -76,6 +80,9 @@ func (a *App) televisionFolder(raw string, c *gin.Context) gin.H {
 	return a.televisionFolderDTO(raw, eps, c)
 }
 
+// televisionFolderDTO builds a Series or Season response from its indexed episodes.
+// raw identifies the virtual folder, episodes supplies its children, and c carries request-specific presentation context.
+// It reads season.nfo when building a Season DTO and falls back to the indexed metadata when that file is unavailable or invalid.
 func (a *App) televisionFolderDTO(raw string, episodes []store.Movie, c *gin.Context) gin.H {
 	kind, lib, path, season, ok := store.ParseTVID(raw)
 	if !ok {
@@ -88,6 +95,9 @@ func (a *App) televisionFolderDTO(raw string, episodes []store.Movie, c *gin.Con
 	m, count, children := televisionFolderMovie(raw, episodes)
 	if count == 0 {
 		return nil
+	}
+	if kind == "Season" {
+		m = applySeasonNFO(m, season)
 	}
 	data, err := a.db.DataFor(movieIDs(episodes))
 	if err != nil {
@@ -120,6 +130,45 @@ func (a *App) televisionFolderDTO(raw string, episodes []store.Movie, c *gin.Con
 	delete(item, "MediaType")
 	item["CollectionType"] = "tvshows"
 	return item
+}
+
+// applySeasonNFO overlays available season.nfo fields on the episode-derived Season movie.
+// movie is the current virtual Season metadata and season is its zero-based season number.
+// Missing or invalid files leave movie unchanged. File reads can emit diagnostic logs.
+func applySeasonNFO(movie store.Movie, season int) store.Movie {
+	path := filepath.Join(movie.OutputDir, "season.nfo")
+	meta, err := nfo.Read(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.Debug("季目录 season.nfo 不存在，沿用剧集元数据", "path", path, "season", season)
+		} else {
+			slog.Warn("读取季目录 season.nfo 失败，沿用剧集元数据", "path", path, "season", season, "error", err)
+		}
+		return movie
+	}
+	if !strings.EqualFold(meta.Root, "season") {
+		slog.Warn("季目录 season.nfo 根节点无效，沿用剧集元数据", "path", path, "season", season, "root", meta.Root)
+		return movie
+	}
+	if title := strings.TrimSpace(meta.Title); title != "" {
+		movie.Title = title
+	}
+	if originalTitle := strings.TrimSpace(meta.OriginalTitle); originalTitle != "" {
+		movie.OriginalTitle = originalTitle
+	}
+	if plot := strings.TrimSpace(meta.Plot); plot != "" {
+		movie.Plot = plot
+	}
+	if meta.Year > 0 {
+		movie.Year = meta.Year
+	}
+	if len(meta.Genres) > 0 {
+		movie.Genres = meta.Genres
+	}
+	if len(meta.Studios) > 0 {
+		movie.Studios = meta.Studios
+	}
+	return movie
 }
 
 func (a *App) televisionImage(c *gin.Context) {
