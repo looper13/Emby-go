@@ -109,6 +109,7 @@ func (a *App) invalidateDiskPaths(paths []string, recursive bool) {
 	a.nfoMu.Lock()
 	a.nfos.deleteMatching(matches)
 	a.nfoMu.Unlock()
+	a.seasonNFOCache().deleteMatching(matches)
 	a.imgThumb.DeleteMatching(func(key string) bool {
 		if !strings.HasPrefix(key, "t:") {
 			return false

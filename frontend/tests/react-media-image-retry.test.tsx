@@ -17,7 +17,7 @@ function renderCard(movie: MovieDto = fixture) {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
-  useReactPreferencesStore.setState({ hideImages: false })
+  useReactPreferencesStore.setState({ cardSize: 'normal', hideImages: false })
   vi.restoreAllMocks()
 })
 
@@ -43,7 +43,25 @@ describe('React media poster recovery', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('tries the fallback first, retries that URL once, then shows a bounded failure state', async () => {
+  it('does not schedule a retry when the fallback is already the active URL', () => {
+    vi.useFakeTimers()
+    const { container } = renderCard({ ...fixture, PosterPath: '', LandscapePath: '', cover_url: '/cover.jpg' })
+    fireEvent.error(container.querySelector('img')!)
+    expect(screen.getByRole('img', { name: fixture.Title })).toHaveTextContent('图片加载失败')
+    expect(container.querySelector('img')).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('uses a bounded image width for each wall card size', () => {
+    useReactPreferencesStore.setState({ cardSize: 'compact' })
+    const { container } = renderCard({ ...fixture, LandscapePath: '' })
+    expect(container.querySelector('img')?.src).toContain('maxWidth=320')
+
+    act(() => useReactPreferencesStore.setState({ cardSize: 'large' }))
+    expect(container.querySelector('img')?.src).toContain('maxWidth=480')
+  })
+
+  it('tries the fallback first, then stops without retrying the same URL', () => {
     vi.useFakeTimers()
     const { container } = renderCard({ ...fixture, PosterPath: '/poster.jpg', cover_url: '/fallback.jpg' })
     const primary = container.querySelector('img')!
@@ -51,13 +69,7 @@ describe('React media poster recovery', () => {
     expect(container.querySelector('img')?.src).toBe(new URL('/fallback.jpg', window.location.href).href)
 
     fireEvent.error(container.querySelector('img')!)
-    expect(screen.getByRole('img', { name: fixture.Title })).toHaveTextContent('正在重试…')
-    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
-    const retry = container.querySelector('img')!
-    expect(retry.src).toBe(new URL('/fallback.jpg', window.location.href).href)
-    fireEvent.error(retry)
     expect(screen.getByRole('img', { name: fixture.Title })).toHaveTextContent('图片加载失败')
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
     expect(container.querySelector('img')).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
   })

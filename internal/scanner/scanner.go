@@ -250,7 +250,8 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		return fmt.Errorf("媒体库路径不是目录: %s", libraryRoot)
 	}
 	groups := make(map[string][]candidate)
-	keys := affectedGroups(lib, files)
+	metadataScope := newScanMetadataScope()
+	keys := affectedGroupsWithScope(metadataScope, lib, files)
 	if len(files) > 0 && len(keys) == 0 {
 		return nil
 	}
@@ -346,6 +347,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	report(0, "")
 
 	paths := make(map[string]struct{})
+	nfoCache := newScanNFOCache()
 	type scanTask struct {
 		index       int
 		groupKey    string
@@ -366,7 +368,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	processTask := func(task scanTask) scanTaskResult {
 		res := scanTaskResult{task: task}
 		started := time.Now()
-		before, err := readLibraryMetadataState(lib, task.item.path, task.fallbackNFO)
+		before, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO)
 		res.sourceTime = time.Since(started)
 		if err != nil {
 			res.outcome = failedCandidate(lib, task.item.path, "", "读取文件状态", err)
@@ -378,7 +380,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			return res
 		}
 		started = time.Now()
-		entry, outcome := prepareCandidate(lib, task.item, task.parts, task.fallbackNFO, &res.prepStats)
+		entry, outcome := prepareCandidateWithScope(lib, task.item, task.parts, task.fallbackNFO, &res.prepStats, nfoCache, metadataScope)
 		res.prepareTime = time.Since(started)
 		if outcome.Failed != 0 {
 			res.outcome = outcome
@@ -390,7 +392,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			outcome.Added++
 		}
 		started = time.Now()
-		if after, err := readLibraryMetadataState(lib, task.item.path, task.fallbackNFO); err == nil && after.Fingerprint == before.Fingerprint {
+		if after, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO); err == nil && after.Fingerprint == before.Fingerprint {
 			entry.Fingerprint = before.Fingerprint
 		}
 		res.verifyTime = time.Since(started)
@@ -698,15 +700,31 @@ func scanCandidate(s *store.Store, lib store.Library, item candidate, additional
 // fallbackNFO is the optional CD-group NFO path, and timing receives read and preparation durations when non-nil.
 // It returns the prepared record and scan outcome, preserving the first metadata error if later fallbacks are missing.
 func prepareCandidate(lib store.Library, item candidate, additionalParts []string, fallbackNFO string, timing *preparationStats) (store.ScannedMovie, Result) {
+	return prepareCandidateWithCache(lib, item, additionalParts, fallbackNFO, timing, nil)
+}
+
+func prepareCandidateWithCache(lib store.Library, item candidate, additionalParts []string, fallbackNFO string, timing *preparationStats, nfoCache *scanNFOCache) (store.ScannedMovie, Result) {
+	return prepareCandidateWithScope(lib, item, additionalParts, fallbackNFO, timing, nfoCache, nil)
+}
+
+func prepareCandidateWithScope(lib store.Library, item candidate, additionalParts []string, fallbackNFO string, timing *preparationStats, nfoCache *scanNFOCache, metadataScope *scanMetadataScope) (store.ScannedMovie, Result) {
 	result := Result{}
 	movie := store.Movie{LibraryID: lib.ID, SourcePath: item.path, OutputDir: filepath.Dir(item.path), Status: "pending", AdditionalParts: additionalParts}
 	var actors []store.ActorRef
 	primaryNFOPath := strings.TrimSuffix(item.path, filepath.Ext(item.path)) + ".nfo"
 	// readNFO loads one bounded NFO file and records parse/read timing when requested.
-	readNFO := func(path string) (nfo.MovieMeta, error) {
+	// Only shared metadata dependencies use the scan cache. Primary NFOs are
+	// unique to a source and are released after the candidate is prepared.
+	readNFO := func(path string, cacheable bool) (nfo.MovieMeta, error) {
 		var meta nfo.MovieMeta
 		var err error
-		if timing == nil {
+		if nfoCache != nil && cacheable {
+			var stats nfo.ReadStats
+			meta, stats, err = nfoCache.read(path)
+			if timing != nil {
+				timing.addNFO(stats)
+			}
+		} else if timing == nil {
 			meta, err = nfo.Read(path)
 		} else {
 			var stats nfo.ReadStats
@@ -723,8 +741,8 @@ func prepareCandidate(lib store.Library, item candidate, additionalParts []strin
 	var selectedNFOPath string
 	var firstMissingPath string
 	var firstMissingErr error
-	for _, path := range append([]string{primaryNFOPath}, metadataFallbackNFOs(lib, item.path, fallbackNFO)...) {
-		candidateMeta, err := readNFO(path)
+	for index, path := range append([]string{primaryNFOPath}, metadataFallbackNFOsWithScope(metadataScope, lib, item.path, fallbackNFO)...) {
+		candidateMeta, err := readNFO(path, index > 0)
 		if err == nil {
 			meta, selectedNFOPath = candidateMeta, path
 			nfoErr = nil
@@ -750,7 +768,9 @@ func prepareCandidate(lib store.Library, item candidate, additionalParts []strin
 	case nfoErr == nil:
 		metadataStarted := time.Now()
 		applyMeta(&movie, meta, nfoPath)
-		if err := applyTelevision(&movie, meta, lib, readNFO); err != nil {
+		if err := applyTelevisionWithScope(&movie, meta, lib, func(path string) (nfo.MovieMeta, error) {
+			return readNFO(path, true)
+		}, metadataScope); err != nil {
 			return store.ScannedMovie{}, failedCandidate(lib, item.path, nfoPath, "校验媒体元数据", err)
 		}
 		// NFO 的 <actor><thumb> 是头像真源：一并带进索引，删库重建后仍可恢复。

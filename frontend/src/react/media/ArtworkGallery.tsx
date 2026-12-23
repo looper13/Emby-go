@@ -43,7 +43,7 @@ export function ArtworkGallery({ sources, originalSources = sources, hidden = fa
         {sources.map((source, index) => <button key={`${index}:${source}`} ref={element => { triggers.current[index] = element }}
           type="button" className="react-detail-artwork-thumb" title={`查看剧照 ${index + 1}`} aria-label={`查看剧照 ${index + 1}`}
           onClick={() => { originIndex.current = index; setActive(index) }}>
-          <img src={source} alt={`剧照 ${index + 1}`} loading="lazy" decoding="async" />
+          <img src={source} alt={`剧照 ${index + 1}`} loading="lazy" fetchPriority="low" decoding="async" />
         </button>)}
       </div>
     </section>

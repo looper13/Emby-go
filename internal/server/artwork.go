@@ -25,10 +25,11 @@ type artworkLoad struct {
 	err     error
 }
 type artworkCache struct {
-	mu         sync.Mutex
-	entries    map[string]*artworkCatalog
-	loads      map[artworkLoadKey]*artworkLoad
-	generation uint64
+	mu          sync.Mutex
+	entries     map[string]*artworkCatalog
+	loads       map[artworkLoadKey]*artworkLoad
+	resolutions map[artworkResolutionKey]artworkResolution
+	generation  uint64
 }
 type artworkLoadKey struct {
 	directory           string
@@ -36,11 +37,75 @@ type artworkLoadKey struct {
 	generation, version uint64
 }
 
+type artworkResolutionKey struct {
+	source, directory                                             string
+	version                                                       uint64
+	backdrops                                                     bool
+	itemType, status, manualPoster, manualLandscape, manualStills string
+}
+
+type artworkResolution struct {
+	images       imageutil.ImagePaths
+	tags         map[string]string
+	loaded, used time.Time
+}
+
 func (a *App) artworkCache() *artworkCache {
 	a.artworkOnce.Do(func() {
-		a.artworks = &artworkCache{entries: map[string]*artworkCatalog{}, loads: map[artworkLoadKey]*artworkLoad{}}
+		a.artworks = &artworkCache{entries: map[string]*artworkCatalog{}, loads: map[artworkLoadKey]*artworkLoad{}, resolutions: map[artworkResolutionKey]artworkResolution{}}
 	})
 	return a.artworks
+}
+
+func cloneArtworkPaths(images imageutil.ImagePaths) imageutil.ImagePaths {
+	images.Backdrops = append([]string(nil), images.Backdrops...)
+	return images
+}
+
+func cloneArtworkTags(tags map[string]string) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
+	cloned := make(map[string]string, len(tags))
+	for path, tag := range tags {
+		cloned[path] = tag
+	}
+	return cloned
+}
+
+func (cache *artworkCache) resolved(key artworkResolutionKey, now time.Time) (artworkResolution, bool) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	entry, ok := cache.resolutions[key]
+	if !ok || now.Sub(entry.loaded) >= imageMetaTTL {
+		if ok {
+			delete(cache.resolutions, key)
+		}
+		return artworkResolution{}, false
+	}
+	entry.used = now
+	cache.resolutions[key] = entry
+	entry.images = cloneArtworkPaths(entry.images)
+	entry.tags = cloneArtworkTags(entry.tags)
+	return entry, true
+}
+
+func (cache *artworkCache) storeResolved(key artworkResolutionKey, images imageutil.ImagePaths, tags map[string]string, now time.Time) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if len(cache.resolutions) >= 4096 {
+		oldest := artworkResolutionKey{}
+		var oldestTime time.Time
+		for candidate, entry := range cache.resolutions {
+			if oldestTime.IsZero() || entry.used.Before(oldestTime) {
+				oldest, oldestTime = candidate, entry.used
+			}
+		}
+		if !oldestTime.IsZero() {
+			delete(cache.resolutions, oldest)
+		}
+	}
+	cache.resolutions[key] = artworkResolution{images: cloneArtworkPaths(images), tags: cloneArtworkTags(tags), loaded: now, used: now}
 }
 
 func (cache *artworkCache) catalog(directory string, version uint64, backdrops bool) (*artworkCatalog, error) {
@@ -128,7 +193,25 @@ func (a *App) invalidateArtworkPaths(paths []string, recursive bool) {
 				delete(cache.entries, existing)
 			}
 		}
+		for key := range cache.resolutions {
+			if cachePathKey(directory) == key.directory || (recursive && withinCacheDirectory(cachePathKey(directory), key.directory)) || manualArtworkAffected(key, path, recursive) {
+				delete(cache.resolutions, key)
+			}
+		}
 	}
+}
+
+func manualArtworkAffected(key artworkResolutionKey, changedPath string, recursive bool) bool {
+	changed := cachePathKey(changedPath)
+	for _, path := range append([]string{key.manualPoster, key.manualLandscape}, strings.Split(key.manualStills, "\x00")...) {
+		if path == "" {
+			continue
+		}
+		if path == changed || (recursive && withinCacheDirectory(changed, path)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) movieArtwork(movie store.Movie) store.Movie {
@@ -139,6 +222,36 @@ func (a *App) movieCovers(movie store.Movie) store.Movie {
 	return a.resolveMovieArtwork(movie, false)
 }
 
+func artworkImagePaths(images imageutil.ImagePaths) []string {
+	paths := make([]string, 0, len(images.Backdrops)+3)
+	paths = append(paths, images.Poster, images.Landscape, images.Backdrop)
+	paths = append(paths, images.Backdrops...)
+	return paths
+}
+
+func (a *App) artworkResolutionTags(images imageutil.ImagePaths) map[string]string {
+	tags := make(map[string]string)
+	for _, path := range artworkImagePaths(images) {
+		if path != "" {
+			tags[cachePathKey(path)] = a.posterTag(path)
+		}
+	}
+	return tags
+}
+
+func (a *App) artworkResolutionValid(resolution artworkResolution) bool {
+	for _, path := range artworkImagePaths(resolution.images) {
+		if path == "" {
+			continue
+		}
+		expected, ok := resolution.tags[cachePathKey(path)]
+		if !ok || a.posterTag(path) != expected {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *App) resolveMovieArtwork(movie store.Movie, backdrops bool) store.Movie {
 	if movie.SourcePath == "" {
 		return movie
@@ -147,10 +260,33 @@ func (a *App) resolveMovieArtwork(movie store.Movie, backdrops bool) store.Movie
 	if directory == "" {
 		directory = filepath.Dir(movie.SourcePath)
 	}
-	catalog, err := a.artworkCache().catalog(directory, a.diskVersion(directory), backdrops)
+	version := a.diskVersion(directory)
+	manualStills := ""
+	manualPoster, manualLandscape := "", ""
+	if movie.Status == "manual" {
+		manualPoster = cachePathKey(movie.PosterPath)
+		manualLandscape = cachePathKey(movie.LandscapePath)
+		stills := movie.Backdrops()
+		normalizedStills := make([]string, len(stills))
+		for index, path := range stills {
+			normalizedStills[index] = cachePathKey(path)
+		}
+		manualStills = strings.Join(normalizedStills, "\x00")
+	}
+	resolutionKey := artworkResolutionKey{
+		source: cachePathKey(movie.SourcePath), directory: cachePathKey(directory), version: version, backdrops: backdrops,
+		itemType: movie.ItemType(), status: movie.Status, manualPoster: manualPoster, manualLandscape: manualLandscape, manualStills: manualStills,
+	}
+	artwork := a.artworkCache()
+	if resolution, ok := artwork.resolved(resolutionKey, time.Now()); ok && a.diskVersion(directory) == version && a.artworkResolutionValid(resolution) {
+		movie.PosterPath, movie.LandscapePath = resolution.images.Poster, resolution.images.Landscape
+		movie.BackdropPath, movie.BackdropPaths = resolution.images.Backdrop, resolution.images.Backdrops
+		return movie
+	}
+	catalog, err := artwork.catalog(directory, version, backdrops)
 	if err != nil && backdrops {
 		// Unavailable extra stills must not hide otherwise readable covers.
-		catalog, err = a.artworkCache().catalog(directory, a.diskVersion(directory), false)
+		catalog, err = artwork.catalog(directory, version, false)
 	}
 	if err != nil {
 		return movie
@@ -182,6 +318,7 @@ func (a *App) resolveMovieArtwork(movie store.Movie, backdrops bool) store.Movie
 	if movie.ItemType() == "Episode" && images.Poster == "" {
 		images.Poster = images.Landscape
 	}
+	artwork.storeResolved(resolutionKey, images, a.artworkResolutionTags(images), time.Now())
 	movie.PosterPath, movie.LandscapePath = images.Poster, images.Landscape
 	movie.BackdropPath, movie.BackdropPaths = images.Backdrop, images.Backdrops
 	return movie

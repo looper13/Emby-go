@@ -608,30 +608,34 @@ func (a *App) adminScrapeImage(c *gin.Context) {
 	}
 	ctx, cancel := a.requestContext(c)
 	defer cancel()
-	// 限流：预览页一次十几张图，不加限制就是十几路并发上游请求。
-	select {
-	case a.scrapeSem <- struct{}{}:
-		defer func() { <-a.scrapeSem }()
-	case <-ctx.Done():
-		c.Status(http.StatusBadGateway)
-		return
-	}
-	if raw, ok := a.imgThumb.Get(cacheKey); ok { // 等锁期间可能已被别的请求填上
-		serveThumb(raw)
-		return
-	}
-	client := metatube.New(cfg.BaseURL, cfg.Token, cfg.Timeout())
-	// 预览缩略图不带 badge：候选列表里贴角标只会干扰挑选。
-	data, err := client.Download(ctx, client.ImageURL(kind, provider, id, 70, "", ""), maxScrapeImageBytes)
+	result, err := a.imageFlights.do(ctx, cacheKey, func(ctx context.Context) (imageFlightResult, error) {
+		// 限流：预览页一次十几张图，不加限制就是十几路并发上游请求。
+		select {
+		case a.scrapeSem <- struct{}{}:
+			defer func() { <-a.scrapeSem }()
+		case <-ctx.Done():
+			return imageFlightResult{}, ctx.Err()
+		}
+		if raw, ok := a.imgThumb.Get(cacheKey); ok {
+			return imageFlightResult{mime: "image/jpeg", data: raw}, nil
+		}
+		client := metatube.New(cfg.BaseURL, cfg.Token, cfg.Timeout())
+		// 预览缩略图不带 badge：候选列表里贴角标只会干扰挑选。
+		data, err := client.Download(ctx, client.ImageURL(kind, provider, id, 70, "", ""), maxScrapeImageBytes)
+		if err != nil {
+			return imageFlightResult{}, err
+		}
+		if len(data) <= scrapeImageCacheMax {
+			a.imgThumb.Set(cacheKey, data, scrapeImageTTL)
+		}
+		return imageFlightResult{mime: "image/jpeg", data: data}, nil
+	})
 	if err != nil {
 		c.Status(http.StatusBadGateway)
 		return
 	}
-	if len(data) <= scrapeImageCacheMax {
-		a.imgThumb.Set(cacheKey, data, scrapeImageTTL)
-	}
 	// 上游给的是 JPEG；原样转发，浏览器直接能显示，无需转码。
-	serveThumb(data)
+	serveThumb(result.data)
 }
 
 const (

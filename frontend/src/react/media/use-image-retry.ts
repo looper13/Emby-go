@@ -66,6 +66,10 @@ export function useImageRetry(src: string, fallback = '', disabled = false) {
     if (!triedFallback.current && fallback && fallback !== source) {
       triedFallback.current = true
       commit({ ...previous, current: fallback, failed: false, retrySource: '' })
+    } else if (fallback === source) {
+      // 回退地址已经是当前地址时直接结束，避免永久 404 建立重复重试定时器。
+      clearTimer()
+      commit({ ...previous, current: '', failed: true, retrySource: '' })
     } else if (!triedRetry.current) {
       triedRetry.current = true
       commit({ ...previous, current: '', failed: false, retrySource: source })

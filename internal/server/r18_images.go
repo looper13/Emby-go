@@ -212,15 +212,28 @@ func (a *App) serveR18SourceImage(c *gin.Context, l store.Library, id, kind, tra
 	if serveCached() {
 		return
 	}
-	mime, data, err := a.fetchR18Image(ctx, l, id, kind, raw, key)
+	result, err := a.imageFlights.do(ctx, key, func(ctx context.Context) (imageFlightResult, error) {
+		// 等待进入 singleflight 的间隙内可能已经有请求写入缓存，先复查避免重复上游下载。
+		if packed, ok := a.imgThumb.Get(key); ok {
+			mime, body, found := bytes.Cut(packed, []byte{'\n'})
+			if found && len(body) > 0 {
+				return imageFlightResult{mime: string(mime), data: body}, nil
+			}
+		}
+		mime, data, err := a.fetchR18Image(ctx, l, id, kind, raw, key)
+		if err != nil {
+			return imageFlightResult{}, err
+		}
+		if len(data) <= r18ImageCacheLimit {
+			a.imgThumb.Set(key, packR18Image(mime, data), scrapeImageTTL)
+		}
+		return imageFlightResult{mime: mime, data: data}, nil
+	})
 	if err != nil {
 		c.Status(http.StatusBadGateway)
 		return
 	}
-	if len(data) <= r18ImageCacheLimit {
-		a.imgThumb.Set(key, packR18Image(mime, data), scrapeImageTTL)
-	}
-	respond(mime, data)
+	respond(result.mime, result.data)
 }
 
 func packR18Image(mime string, data []byte) []byte {

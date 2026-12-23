@@ -503,6 +503,33 @@ func TestTelevisionSeasonNFOOverridesVirtualSeasonFields(t *testing.T) {
 	}
 }
 
+func TestSeasonNFOReadCacheReusesAndRefreshesFile(t *testing.T) {
+	app, _, _ := newProbeTestApp(t, t.TempDir())
+	path := filepath.Join(t.TempDir(), "season.nfo")
+	writeFile(t, path, "<season><title>第一季</title></season>")
+
+	first, err := app.readSeasonNFO(path)
+	if err != nil || first.Title != "第一季" || app.seasonNFOCache().len() != 1 {
+		t.Fatalf("首次读取季 NFO 失败: meta=%+v err=%v entries=%d", first, err, app.seasonNFOCache().len())
+	}
+	second, err := app.readSeasonNFO(path)
+	if err != nil || second.Title != "第一季" || app.seasonNFOCache().len() != 1 {
+		t.Fatalf("季 NFO 缓存命中失败: meta=%+v err=%v entries=%d", second, err, app.seasonNFOCache().len())
+	}
+
+	writeFile(t, path, "<season><title>更新后的第一季</title></season>")
+	updated, err := app.readSeasonNFO(path)
+	if err != nil || updated.Title != "更新后的第一季" {
+		t.Fatalf("季 NFO 修改后未刷新: meta=%+v err=%v", updated, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.readSeasonNFO(path); err == nil {
+		t.Fatal("删除 season.nfo 后仍返回成功")
+	}
+}
+
 func TestTelevisionEmbyClientContractRouteVariantsAndPlayback(t *testing.T) {
 	a, server, token := newProbeTestApp(t, t.TempDir())
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

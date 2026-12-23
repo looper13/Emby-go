@@ -86,6 +86,12 @@ func groupKey(path string) string {
 // A directory-level movie.nfo event also selects every non-television STRM
 // source in that directory whose fallback metadata path is the changed file.
 func affectedGroups(library store.Library, files []string) map[string]bool {
+	return affectedGroupsWithScope(nil, library, files)
+}
+
+// affectedGroupsWithScope 在一次刷新事件批次内复用目录分类，避免对同目录
+// 每个 STRM 重复统计祖先目录中的电视标记文件。
+func affectedGroupsWithScope(scope *scanMetadataScope, library store.Library, files []string) map[string]bool {
 	keys := make(map[string]bool)
 	for _, path := range files {
 		extension := strings.ToLower(filepath.Ext(path))
@@ -97,7 +103,7 @@ func affectedGroups(library store.Library, files []string) map[string]bool {
 			keys[groupKey(base+".strm")] = true
 			keys[filepath.Join(filepath.Dir(path), strings.ToLower(filepath.Base(base)))] = true
 			if strings.EqualFold(filepath.Base(path), "movie.nfo") {
-				keys = addDirectoryMovieNFOGroups(library, path, keys)
+				keys = addDirectoryMovieNFOGroupsWithScope(scope, library, path, keys)
 			}
 		}
 	}
@@ -108,6 +114,10 @@ func affectedGroups(library store.Library, files []string) map[string]bool {
 // library provides source classification, movieNFO is the changed sidecar path, and keys contains groups already selected by other events.
 // It returns keys with every matching non-television STRM group added.
 func addDirectoryMovieNFOGroups(library store.Library, movieNFO string, keys map[string]bool) map[string]bool {
+	return addDirectoryMovieNFOGroupsWithScope(nil, library, movieNFO, keys)
+}
+
+func addDirectoryMovieNFOGroupsWithScope(scope *scanMetadataScope, library store.Library, movieNFO string, keys map[string]bool) map[string]bool {
 	if library.Type == store.LibraryTVShows {
 		return keys
 	}
@@ -120,7 +130,7 @@ func addDirectoryMovieNFOGroups(library store.Library, movieNFO string, keys map
 			continue
 		}
 		source := filepath.Join(filepath.Dir(movieNFO), entry.Name())
-		if sourceUsesMovieNFOFallback(library, source, movieNFO) {
+		if sourceUsesMovieNFOFallbackWithScope(scope, library, source, movieNFO) {
 			keys[groupKey(source)] = true
 		}
 	}
@@ -130,7 +140,11 @@ func addDirectoryMovieNFOGroups(library store.Library, movieNFO string, keys map
 // sourceUsesMovieNFOFallback reports whether movieNFO is an ordered metadata fallback for source in library.
 // It excludes paths classified as television and returns false when no matching fallback exists.
 func sourceUsesMovieNFOFallback(library store.Library, source, movieNFO string) bool {
-	for _, fallback := range metadataFallbackNFOs(library, source, "") {
+	return sourceUsesMovieNFOFallbackWithScope(nil, library, source, movieNFO)
+}
+
+func sourceUsesMovieNFOFallbackWithScope(scope *scanMetadataScope, library store.Library, source, movieNFO string) bool {
+	for _, fallback := range metadataFallbackNFOsWithScope(scope, library, source, "") {
 		fallbackDirectoryMatches := filepath.Dir(fallback) == filepath.Dir(movieNFO)
 		fallbackNameMatches := strings.EqualFold(filepath.Base(fallback), filepath.Base(movieNFO))
 		if fallbackDirectoryMatches && fallbackNameMatches {

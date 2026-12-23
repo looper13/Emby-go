@@ -53,6 +53,12 @@ func isTelevisionSource(lib store.Library, source string) bool {
 	if episodePattern.MatchString(base) {
 		return true
 	}
+	return isTelevisionDirectory(lib, source)
+}
+
+// isTelevisionDirectory 检查同一目录内所有源文件共享的电视标记。
+// 文件名中的单集模式由 isTelevisionSource 在调用此函数前处理。
+func isTelevisionDirectory(lib store.Library, source string) bool {
 	root := lib.RootForPath(source)
 	for current := filepath.Dir(source); ; current = filepath.Dir(current) {
 		if seasonFolderPattern.MatchString(filepath.Base(current)) || strings.EqualFold(filepath.Base(current), "specials") {
@@ -72,6 +78,10 @@ func isTelevisionSource(lib store.Library, source string) bool {
 // lib controls whether directory-level movie.nfo applies, and explicitFallback is the CD-group fallback path when present.
 // CD-group metadata keeps priority, while movie.nfo applies only outside TV paths.
 func metadataFallbackNFOs(lib store.Library, source, explicitFallback string) []string {
+	return metadataFallbackNFOsWithScope(nil, lib, source, explicitFallback)
+}
+
+func metadataFallbackNFOsWithScope(scope *scanMetadataScope, lib store.Library, source, explicitFallback string) []string {
 	primary := strings.TrimSuffix(source, filepath.Ext(source)) + ".nfo"
 	paths := make([]string, 0, 2)
 	// appendUnique keeps an explicit CD-group fallback ahead of the directory fallback without repeating the primary path.
@@ -90,13 +100,17 @@ func metadataFallbackNFOs(lib store.Library, source, explicitFallback string) []
 		paths = append(paths, path)
 	}
 	appendUnique(explicitFallback)
-	if !isTelevisionSource(lib, source) {
+	if !scope.isTelevisionSource(lib, source) {
 		appendUnique(filepath.Join(filepath.Dir(source), "movie.nfo"))
 	}
 	return paths
 }
 
 func applyTelevision(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, read func(string) (nfo.MovieMeta, error)) error {
+	return applyTelevisionWithScope(movie, meta, lib, read, nil)
+}
+
+func applyTelevisionWithScope(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, read func(string) (nfo.MovieMeta, error), scope *scanMetadataScope) error {
 	episode := strings.EqualFold(meta.Root, "episodedetails") || meta.Season != nil || meta.Episode != nil
 	if !episode && meta.Root != "movie" {
 		return fmt.Errorf("源 NFO 必须是 movie 或 episodedetails: %s", movie.SourcePath)
@@ -124,7 +138,7 @@ func applyTelevision(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, 
 	if season < 0 || season > 1000 || number < 1 || number > 10000 {
 		return fmt.Errorf("单集缺少有效 season/episode: %s", movie.SourcePath)
 	}
-	root := televisionRoot(lib, movie.SourcePath)
+	root := scope.televisionRoot(lib, movie.SourcePath)
 	tv := &store.Television{SeriesPath: root, Title: strings.TrimSpace(meta.ShowTitle), Season: season, Episode: number}
 	parent, err := read(filepath.Join(root, "tvshow.nfo"))
 	if err == nil {
@@ -164,7 +178,11 @@ func applyTelevision(movie *store.Movie, meta nfo.MovieMeta, lib store.Library, 
 // lib supplies classification, source identifies the item, and fallback is its optional CD-group NFO path.
 // The returned state includes tvshow.nfo for television sources because it supplies series metadata.
 func readLibraryMetadataState(lib store.Library, source, fallback string) (metadataState, error) {
-	fallbacks := metadataFallbackNFOs(lib, source, fallback)
+	return readLibraryMetadataStateWithScope(nil, lib, source, fallback)
+}
+
+func readLibraryMetadataStateWithScope(scope *scanMetadataScope, lib store.Library, source, fallback string) (metadataState, error) {
+	fallbacks := metadataFallbackNFOsWithScope(scope, lib, source, fallback)
 	primaryFallback := ""
 	if len(fallbacks) > 0 {
 		primaryFallback = fallbacks[0]
@@ -176,7 +194,7 @@ func readLibraryMetadataState(lib store.Library, source, fallback string) (metad
 	if lib.Type != store.LibraryTVShows && lib.Type != store.LibraryMixed {
 		return readMetadataState(source, primaryFallback, dependencies...)
 	}
-	root := televisionRoot(lib, source)
+	root := scope.televisionRoot(lib, source)
 	dependencies = append(dependencies, filepath.Join(root, "tvshow.nfo"))
 	return readMetadataState(source, primaryFallback, dependencies...)
 }

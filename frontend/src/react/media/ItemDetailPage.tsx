@@ -117,7 +117,7 @@ export function ItemDetailPage() {
     ? imageURL(detail.movie.id, 'Primary', 420, detail.images?.find((image) => image.ImageType === 'Primary')?.ImageTag)
     : detail?.movie.cover_url || ''
   const backdropImages = useMemo(() => detail?.images?.filter((image) => image.ImageType === 'Backdrop') ?? [], [detail?.images])
-  const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', 480, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
+  const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', 320, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
   const backdropOriginals = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', undefined, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
   const selectedVersion = detail?.versions?.find((entry) => entry.id === selectedVersionId)
   const wallIndex = wallItems.findIndex((item) => item.id === currentId)

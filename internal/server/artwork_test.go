@@ -129,6 +129,94 @@ func TestLocalArtworkScanAndIndexedAPI(t *testing.T) {
 	}
 }
 
+func TestArtworkResolutionCacheSeparatesManualPathsAndInvalidatesByDirectory(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "movie.strm")
+	poster := filepath.Join(root, "poster.jpg")
+	writeFile(t, source, "https://media.test/movie.mp4")
+	writeFile(t, filepath.Join(root, "movie.nfo"), "<movie><title>Movie</title></movie>")
+	writeJPEGImage(t, poster, 40, 80)
+	app, _, _ := newProbeTestApp(t, root)
+	id, err := app.db.MovieIDByPath(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie, err := app.db.Movie(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		cache := app.artworkCache()
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		return len(cache.resolutions)
+	}
+	first := app.movieArtwork(movie)
+	second := app.movieArtwork(movie)
+	if first.PosterPath != poster || second.PosterPath != poster || count() != 1 {
+		t.Fatalf("resolution cache did not reuse the same artwork: first=%+v second=%+v entries=%d", first, second, count())
+	}
+	manual := movie
+	manual.Status = "manual"
+	externalPoster := filepath.Join(t.TempDir(), "manual-poster.jpg")
+	writeJPEGImage(t, externalPoster, 40, 80)
+	manual.PosterPath = externalPoster
+	if got := app.movieArtwork(manual).PosterPath; got != poster || count() != 2 {
+		t.Fatalf("manual artwork did not use a separate resolution: got=%q entries=%d", got, count())
+	}
+	app.invalidateArtworkPaths([]string{externalPoster}, false)
+	if count() != 1 {
+		t.Fatalf("manual path invalidation retained its resolved entry: %d", count())
+	}
+	app.invalidateArtworkPaths([]string{poster}, false)
+	if count() != 0 {
+		t.Fatalf("directory artwork invalidation retained resolved entries: %d", count())
+	}
+}
+
+func TestArtworkResolutionCacheRechecksCachedImageTags(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "movie.strm")
+	poster := filepath.Join(root, "poster.jpg")
+	writeFile(t, source, "https://media.test/movie.mp4")
+	writeFile(t, filepath.Join(root, "movie.nfo"), "<movie><title>Movie</title></movie>")
+	writeJPEGImage(t, poster, 40, 80)
+	app, _, _ := newProbeTestApp(t, root)
+	id, err := app.db.MovieIDByPath(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movie, err := app.db.Movie(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := app.movieArtwork(movie)
+	oldTag := app.posterTag(poster)
+	if first.PosterPath != poster || oldTag == "0" {
+		t.Fatalf("initial artwork = %+v, tag=%q", first, oldTag)
+	}
+	changed := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(poster, changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	app.tagMu.Lock()
+	delete(app.tags, poster)
+	app.tagMu.Unlock()
+	second := app.movieArtwork(movie)
+	newTag := app.posterTag(poster)
+	if second.PosterPath != poster || newTag == oldTag {
+		t.Fatalf("cached artwork did not recheck the image tag: artwork=%+v old=%q new=%q", second, oldTag, newTag)
+	}
+	cache := app.artworkCache()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for _, entry := range cache.resolutions {
+		if entry.images.Poster == poster && entry.tags[cachePathKey(poster)] != newTag {
+			t.Fatalf("resolution cache retained stale image tag: got=%q want=%q", entry.tags[cachePathKey(poster)], newTag)
+		}
+	}
+}
+
 func TestArtworkMonitoringIncludesExtraImages(t *testing.T) {
 	for _, mode := range []string{librarywatch.ModeRealtime, librarywatch.ModePolling} {
 		t.Run(mode, func(t *testing.T) {

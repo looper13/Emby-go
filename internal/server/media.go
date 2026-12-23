@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -213,26 +215,32 @@ func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
 	if data, ok := a.imgThumb.Get(key); ok {
 		return data, true
 	}
-	// 限流：解码/缩放/编码是纯 CPU 活，一次性放开会把 CPU 打满。
-	select {
-	case a.thumbSem <- struct{}{}:
-		defer func() { <-a.thumbSem }()
-	case <-c.Request.Context().Done():
-		return nil, false
-	}
-	if data, ok := a.imgThumb.Get(key); ok { // 等锁期间可能已被别的请求填上
-		return data, true
-	}
-	data, err := imageutil.Thumbnail(path, width, height, quality)
-	if err != nil || len(data) == 0 {
+	result, err := a.imageFlights.do(c.Request.Context(), key, func(ctx context.Context) (imageFlightResult, error) {
+		// 限流和二次缓存检查都放在 leader 内，避免同一键的并发请求重复占用 CPU。
+		select {
+		case a.thumbSem <- struct{}{}:
+			defer func() { <-a.thumbSem }()
+		case <-ctx.Done():
+			return imageFlightResult{}, ctx.Err()
+		}
+		if data, ok := a.imgThumb.Get(key); ok {
+			return imageFlightResult{data: data}, nil
+		}
+		data, err := imageutil.Thumbnail(path, width, height, quality)
+		if err != nil || len(data) == 0 {
+			return imageFlightResult{}, err
+		}
+		a.imgThumb.Set(key, data, imageThumbTTL)
+		return imageFlightResult{data: data}, nil
+	})
+	if err != nil || len(result.data) == 0 {
 		// 生成失败（格式不支持、文件坏）不算错误：回退原图，用户仍能看到图。
-		if err != nil {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			slog.Debug("生成缩略图失败，回退原图", "path", path, "error", err)
 		}
 		return nil, false
 	}
-	a.imgThumb.Set(key, data, imageThumbTTL)
-	return data, true
+	return result.data, true
 }
 
 // imageResizeParams 解析 Emby 客户端的缩放参数。

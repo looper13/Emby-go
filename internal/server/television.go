@@ -97,7 +97,7 @@ func (a *App) televisionFolderDTO(raw string, episodes []store.Movie, c *gin.Con
 		return nil
 	}
 	if kind == "Season" {
-		m = applySeasonNFO(m, season)
+		m = a.applySeasonNFO(m, season)
 	}
 	data, err := a.db.DataFor(movieIDs(episodes))
 	if err != nil {
@@ -136,8 +136,16 @@ func (a *App) televisionFolderDTO(raw string, episodes []store.Movie, c *gin.Con
 // movie is the current virtual Season metadata and season is its zero-based season number.
 // Missing or invalid files leave movie unchanged. File reads can emit diagnostic logs.
 func applySeasonNFO(movie store.Movie, season int) store.Movie {
+	return applySeasonNFOWithRead(movie, season, nfo.Read)
+}
+
+func (a *App) applySeasonNFO(movie store.Movie, season int) store.Movie {
+	return applySeasonNFOWithRead(movie, season, a.readSeasonNFO)
+}
+
+func applySeasonNFOWithRead(movie store.Movie, season int, read func(string) (nfo.MovieMeta, error)) store.Movie {
 	path := filepath.Join(movie.OutputDir, "season.nfo")
-	meta, err := nfo.Read(path)
+	meta, err := read(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			slog.Debug("季目录 season.nfo 不存在，沿用剧集元数据", "path", path, "season", season)

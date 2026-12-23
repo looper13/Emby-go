@@ -61,15 +61,18 @@ type appState struct {
 	diskVersionSeq  uint64
 	nfoMu           sync.Mutex
 	nfos            *nfoCache
+	seasonNFOOnce   sync.Once
+	seasonNFOs      *seasonNFOCache
 
 	// 图片链路的进程内缓存：imgMeta 存「影片 id → 图片路径」「演员名 → 头像路径」
 	// 这类每次请求都要的元信息（原本每张图一次 DB 查询，单连接下会串行排队）；
 	// imgThumb 共用缩略图、刮削预览与 R18 图片字节，并以条目数、单条 payload 和总 payload 限制驻留内存。
 	// 这类缓存只在本进程内有意义，走 Redis 每张图一次 RTT 不划算，故使用本地 LRU。
-	imgMeta     *cache.Memory
-	imgThumb    *cache.Memory
-	artworkOnce sync.Once
-	artworks    *artworkCache
+	imgMeta      *cache.Memory
+	imgThumb     *cache.Memory
+	imageFlights imageFlight
+	artworkOnce  sync.Once
+	artworks     *artworkCache
 	// thumbSem 限制同时解码 + 缩放 + 编码的数量：纯 CPU 活，一次海报墙
 	// 几百张不加限制会把 CPU 打满、拖慢其它请求。
 	thumbSem chan struct{}
@@ -150,6 +153,13 @@ type appState struct {
 	guangyaRevision    int64
 	guangyaOpen        func(cloudguangya.Tokens, func(cloudguangya.Tokens) error) cloud115.Provider
 	guangyaOffline     *offline.Service
+}
+
+func (a *App) seasonNFOCache() *seasonNFOCache {
+	a.seasonNFOOnce.Do(func() {
+		a.seasonNFOs = newSeasonNFOCache(seasonNFOCacheLimit)
+	})
+	return a.seasonNFOs
 }
 
 // scanStatus 管理端可轮询的扫描进度快照。
