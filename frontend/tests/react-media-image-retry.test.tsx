@@ -52,13 +52,14 @@ describe('React media poster recovery', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('uses a bounded image width for each wall card size', () => {
+  it('requests the original artwork at every wall card size', () => {
     useReactPreferencesStore.setState({ cardSize: 'compact' })
     const { container } = renderCard({ ...fixture, LandscapePath: '' })
-    expect(container.querySelector('img')?.src).toContain('maxWidth=320')
+    expect(container.querySelector('img')?.src).toContain('/Items/5/Images/Primary')
+    expect(container.querySelector('img')?.src).not.toContain('maxWidth=')
 
     act(() => useReactPreferencesStore.setState({ cardSize: 'large' }))
-    expect(container.querySelector('img')?.src).toContain('maxWidth=480')
+    expect(container.querySelector('img')?.src).not.toContain('maxWidth=')
   })
 
   it('tries the fallback first, then stops without retrying the same URL', () => {

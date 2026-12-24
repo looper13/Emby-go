@@ -108,17 +108,16 @@ export function ItemDetailPage() {
     if (!detail) return ''
     const movie = detail.movie
     const firstBackdrop = detail.images?.find((image) => image.ImageType === 'Backdrop')
-    if (firstBackdrop) return imageURL(movie.id, 'Backdrop', 1280, firstBackdrop.ImageTag, firstBackdrop.ImageIndex)
-    if (movie.BackdropPath) return imageURL(movie.id, 'Backdrop', 1280, detail.images?.find((image) => image.ImageType === 'Backdrop')?.ImageTag, 0)
-    if (movie.LandscapePath) return imageURL(movie.id, 'Thumb', 1280, detail.images?.find((image) => image.ImageType === 'Thumb')?.ImageTag)
-    return movie.PosterPath ? imageURL(movie.id, 'Primary', 320, detail.images?.find((image) => image.ImageType === 'Primary')?.ImageTag) : movie.cover_url
+    if (firstBackdrop) return imageURL(movie.id, 'Backdrop', undefined, firstBackdrop.ImageTag, firstBackdrop.ImageIndex)
+    if (movie.BackdropPath) return imageURL(movie.id, 'Backdrop', undefined, detail.images?.find((image) => image.ImageType === 'Backdrop')?.ImageTag, 0)
+    if (movie.LandscapePath) return imageURL(movie.id, 'Thumb', undefined, detail.images?.find((image) => image.ImageType === 'Thumb')?.ImageTag)
+    return movie.PosterPath ? imageURL(movie.id, 'Primary', undefined, detail.images?.find((image) => image.ImageType === 'Primary')?.ImageTag) : movie.cover_url
   }, [detail])
   const poster = detail?.movie.PosterPath
-    ? imageURL(detail.movie.id, 'Primary', 420, detail.images?.find((image) => image.ImageType === 'Primary')?.ImageTag)
+    ? imageURL(detail.movie.id, 'Primary', undefined, detail.images?.find((image) => image.ImageType === 'Primary')?.ImageTag)
     : detail?.movie.cover_url || ''
   const backdropImages = useMemo(() => detail?.images?.filter((image) => image.ImageType === 'Backdrop') ?? [], [detail?.images])
-  const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', 320, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
-  const backdropOriginals = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', undefined, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
+  const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', undefined, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
   const selectedVersion = detail?.versions?.find((entry) => entry.id === selectedVersionId)
   const wallIndex = wallItems.findIndex((item) => item.id === currentId)
   const [tvEpisodes, setTvEpisodes] = useState<TelevisionItem[]>([])
@@ -380,12 +379,12 @@ export function ItemDetailPage() {
         {heroImage && <DetailImage src={heroImage} fallback={movie.cover_url} alt="" />}<span><Play size={25} fill="currentColor" /></span>
       </button></section>}
 
-      <ArtworkGallery key={movie.id} sources={backdropSources} originalSources={backdropOriginals} hidden={hideImages} />
+      <ArtworkGallery key={movie.id} sources={backdropSources} hidden={hideImages} />
 
       <section className="detail-section"><h3>演职人员 <small>{detail.actors?.length ?? 0}</small></h3>
         {detail.actors?.length ? <div className="react-detail-actors">{detail.actors.map((actor) => <div className="react-detail-actor" key={actor.name}>
           <button type="button" title={`查看 ${actor.name} 相关影片`} data-entity-key="person" data-entity-value={actor.name} onClick={() => browseEntity('person', actor.name)}>
-            {!hideImages && actor.has_image ? <DetailImage src={imageURL(entityIdOf('person', actor.name), 'Primary', 200, actor.image_tag)} alt="" /> : <span className="react-detail-avatar-fallback">{actor.name.trim().slice(0, 1) || '?'}</span>}
+            {!hideImages && actor.has_image ? <DetailImage src={imageURL(entityIdOf('person', actor.name), 'Primary', undefined, actor.image_tag)} alt="" /> : <span className="react-detail-avatar-fallback">{actor.name.trim().slice(0, 1) || '?'}</span>}
             <small>{actor.name}</small>
           </button>
           <FavoriteToggleButton itemId={entityIdOf('person', actor.name)} favorite={actor.favorite} label={actor.name} />

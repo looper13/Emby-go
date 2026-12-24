@@ -57,7 +57,7 @@ export function SimilarItems({ items, hideImages, onOpen }: Props) {
       {items.map((item) => <button key={item.Id} type="button" className="react-detail-similar" data-similar={item.Id} title={item.Name} onClick={() => onOpen(item.Id)}>
         <span className="react-detail-similar-poster">
           {!hideImages && item.ImageTags?.Primary
-            ? <img src={imageURL(item.Id, 'Primary', 320, item.ImageTags.Primary)} alt="" loading="lazy" decoding="async" />
+            ? <img src={imageURL(item.Id, 'Primary', undefined, item.ImageTags.Primary)} alt="" loading="lazy" decoding="async" />
             : <Film size={23} aria-hidden="true" />}
         </span>
         <strong>{item.Name || item.Id}</strong>

@@ -227,7 +227,7 @@ export function ActorsPage() {
           return <article className="react-actor-card actor-card" key={actor.name}>
             <Link to={{ pathname: '/items', search: `?person=${encodeURIComponent(actor.name)}${libraryId ? `&library_id=${libraryId}` : ''}` }}>
               <div className="react-actor-art">{!hideImages && actor.has_image
-                ? <img src={imageURL(id, 'Primary', 260, actor.image_tag)} alt={`${actor.name} 头像`} loading="lazy" />
+                ? <img src={imageURL(id, 'Primary', undefined, actor.image_tag)} alt={`${actor.name} 头像`} loading="lazy" />
                 : <span aria-label={hideImages ? '媒体图片已隐藏' : '缺少头像'}>{hideImages ? <ImageOff size={26} /> : <Users size={26} />}</span>}
                 <small className={actor.has_image ? 'ready' : 'missing'}>{actor.has_image ? '已有头像' : '缺少头像'}</small><small className="count">{actor.movie_count} 部</small>
               </div>

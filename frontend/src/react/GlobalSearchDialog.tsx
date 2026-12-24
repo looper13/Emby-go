@@ -241,8 +241,8 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
     const imageType = item.movie?.PosterPath ? 'Primary' : 'Thumb'
     const imageTag = item.movie ? imageTags[item.movie.id]?.[imageType] : undefined
     const imageSource = item.movie
-      ? item.movie.PosterPath || item.movie.LandscapePath ? imageURL(item.movie.id, imageType, 120, imageTag) : item.movie.cover_url
-      : item.actor?.has_image ? imageURL(entityIdOf('person', item.actor.name), 'Primary', 120, item.actor.image_tag) : ''
+      ? item.movie.PosterPath || item.movie.LandscapePath ? imageURL(item.movie.id, imageType, undefined, imageTag) : item.movie.cover_url
+      : item.actor?.has_image ? imageURL(entityIdOf('person', item.actor.name), 'Primary', undefined, item.actor.image_tag) : ''
     return <button key={item.key} id={`global-search-result-${index}`} type="button" role="option" tabIndex={-1}
       className={`search-dialog-item${selected ? ' is-selected' : ''}`} aria-selected={selected}
       onMouseEnter={() => setSelectedIndex(index)} onClick={() => selectItem(item)}>

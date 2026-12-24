@@ -20,11 +20,8 @@ interface Props {
 
 function MediaPoster({ movie, tags, title }: { movie: MovieDto; tags?: Record<string, string>; title: string }) {
   const hideImages = useReactPreferencesStore((state) => state.hideImages)
-  const cardSize = useReactPreferencesStore((state) => state.cardSize)
-  // 按卡片档位取约两倍槽宽，避免紧凑卡片固定下载 480px 图片。
-  const imageWidth = cardSize === 'compact' ? 320 : cardSize === 'large' ? 480 : 384
-  const primary = movie.PosterPath ? imageURL(movie.id, 'Primary', imageWidth, tags?.Primary) : ''
-  const thumb = movie.LandscapePath ? imageURL(movie.id, 'Thumb', imageWidth, tags?.Thumb) : ''
+  const primary = movie.PosterPath ? imageURL(movie.id, 'Primary', undefined, tags?.Primary) : ''
+  const thumb = movie.LandscapePath ? imageURL(movie.id, 'Thumb', undefined, tags?.Thumb) : ''
   const fallback = movie.cover_url || ''
   const image = useImageRetry(thumb || primary || fallback, fallback, hideImages)
 

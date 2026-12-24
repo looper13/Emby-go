@@ -328,7 +328,7 @@ export function FavoritesPage() {
       return <article className="react-favorite-card" key={item.Id}>
         <Link to={to}>
           <div className="react-favorite-art">{!hideImages && item.ImageTags.Primary
-            ? <img src={imageURL(item.Id, 'Primary', 360, item.ImageTags.Primary)} alt={item.Name} loading="lazy" />
+            ? <img src={imageURL(item.Id, 'Primary', undefined, item.ImageTags.Primary)} alt={item.Name} loading="lazy" />
             : <Film size={33} aria-hidden="true" />}</div>
           <div className="react-favorite-copy"><strong title={item.Name}>{item.Name}</strong><small>{favoriteTypeLabels[item.Type] || item.Type}</small></div>
         </Link>

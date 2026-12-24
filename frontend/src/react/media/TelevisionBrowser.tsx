@@ -155,7 +155,7 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
             <button type="button" className="react-tv-card" data-tv-id={item.Id} onClick={() => select(item)}>
               <span className="react-tv-cover">
                 {!hideImages && imageTag
-                  ? <img src={imageURL(item.Id, imageType, 320, imageTag)} loading="lazy" alt="" />
+                  ? <img src={imageURL(item.Id, imageType, undefined, imageTag)} loading="lazy" alt="" />
                   : <span>{item.Name}</span>}
               </span>
               <strong>{selected ? `${item.IndexNumber}. ${item.Name}` : item.Name}</strong>

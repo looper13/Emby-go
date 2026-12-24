@@ -82,9 +82,9 @@ describe('React television browser', () => {
 
     await screen.findByText('1. Pilot')
     expect(view.container.querySelector('[data-tv-id="5"] img')?.getAttribute('src'))
-      .toBe('/Items/5/Images/Thumb?tag=episode-thumb&maxWidth=320')
+      .toBe('/Items/5/Images/Thumb?tag=episode-thumb')
     expect(view.container.querySelector('[data-tv-id="6"] img')?.getAttribute('src'))
-      .toBe('/Items/6/Images/Primary?tag=episode-poster&maxWidth=320')
+      .toBe('/Items/6/Images/Primary?tag=episode-poster')
     expect(view.container.querySelector('[data-tv-id="7"] img')).toBeNull()
 
     act(() => useReactPreferencesStore.setState({ hideImages: true }))

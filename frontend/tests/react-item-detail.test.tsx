@@ -82,16 +82,17 @@ function mockDetailAndAvdb() {
 }
 
 describe('React item detail', () => {
-  it('uses a bounded backdrop thumbnail and keeps the lightbox original', async () => {
+  it('uses the original backdrop in the gallery and lightbox', async () => {
     mockDetailAndAvdb()
     const user = userEvent.setup()
     render(<Harness initialEntry="/item/5?library_id=1" />)
 
     const thumbnail = await screen.findByRole('img', { name: '剧照 1' })
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('maxWidth=320'))
+    expect(thumbnail.getAttribute('src')).toContain('/Items/5/Images/Backdrop/0?tag=')
+    expect(thumbnail.getAttribute('src')).not.toContain('maxWidth=')
     await user.click(screen.getByRole('button', { name: '查看剧照 1' }))
     const original = screen.getByRole('dialog').querySelector('.react-artwork-image')
-    expect(original?.getAttribute('src')).not.toContain('maxWidth=')
+    expect(original).toHaveAttribute('src', thumbnail.getAttribute('src'))
   })
 
   it('renders the detail hero and returns to the wall with its filters', async () => {
