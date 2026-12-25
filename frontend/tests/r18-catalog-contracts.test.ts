@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readR18CatalogQuery, serializeR18CatalogQuery } from '../src/composables/r18-catalog'
+import { readR18CatalogQuery, serializeR18CatalogQuery } from '../src/lib/r18-catalog'
 
 describe('AVdb catalog query contract', () => {
   it('normalizes default mode, page bounds, and supported sorts', () => {

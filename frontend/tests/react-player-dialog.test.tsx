@@ -183,4 +183,23 @@ describe('React player dialog', () => {
     act(() => instance.videos[0]!.dispatchEvent(new Event('loadedmetadata')))
     expect(request.mock.calls.every(([path]) => !String(path).includes('/Subtitles/'))).toBe(true)
   })
+
+  it('plays trailers directly without reading PlaybackInfo or marking the feature movie played', async () => {
+    setAuthenticated()
+    const request = mockPlaybackInfo({ ...source, Container: 'm3u8', ResumePositionTicks: 600_000_000 })
+    const instance = playerFactory()
+    const loadFactory = vi.spyOn(playerLib, 'loadPlayerFactory').mockResolvedValue(instance.factory)
+    const { unmount } = render(<PlayerDialog options={{ id: 1, itemId: '5', kind: 'trailer', title: '预告片 · Sample', url: '/Videos/5/trailer', type: 'mp4' }} onClose={vi.fn()} />)
+
+    await waitFor(() => expect(instance.videos).toHaveLength(1))
+    expect(loadFactory).toHaveBeenCalledWith('mp4')
+    act(() => {
+      instance.videos[0]!.dispatchEvent(new Event('loadedmetadata'))
+      instance.videos[0]!.dispatchEvent(new Event('playing'))
+      Object.defineProperty(instance.videos[0]!, 'currentTime', { value: 30, writable: true, configurable: true })
+      instance.videos[0]!.dispatchEvent(new Event('ended'))
+    })
+    unmount()
+    expect(request).not.toHaveBeenCalled()
+  })
 })

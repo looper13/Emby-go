@@ -181,16 +181,18 @@ export const useReactAuthStore = create<AuthState>()((set, get) => {
       set({ token, user: null, phase: token ? 'idle' : 'anonymous', error: '' })
     },
     storageChanged(event) {
-      if (event.key !== TOKEN_KEY) return
+      if (event.key !== TOKEN_KEY && event.key !== null) return
+      const nextToken = event.key === null ? storedToken() : event.newValue
+      if (nextToken === get().token) return
       generation += 1
       set((state) => ({
-        token: event.newValue,
+        token: nextToken,
         user: null,
-        phase: event.newValue ? 'idle' : 'anonymous',
+        phase: nextToken ? 'idle' : 'anonymous',
         error: '',
-        expiration: event.newValue ? state.expiration : state.expiration + 1,
+        expiration: nextToken ? state.expiration : state.expiration + 1,
       }))
-      if (event.newValue) void get().checkSession().catch(() => {})
+      if (nextToken) void get().checkSession().catch(() => {})
     },
   }
 })

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,6 +38,24 @@ type webUIBuildFile struct {
 	Immutable bool   `json:"immutable"`
 }
 
+// webUICachedAsset 缓存编译期不可变静态资源的响应元数据与字节内容，避免每次请求重复计算 SHA-256 与解析 build-info.json。
+type webUICachedAsset struct {
+	data         []byte
+	contentType  string
+	digest       string
+	cacheControl string
+}
+
+// isStaticEmbeddedWebUI 判断给定文件系统是否为编译期只读嵌入的前端资源（即 staticWebUIFS）。
+func isStaticEmbeddedWebUI(files fs.FS) bool {
+	if files == nil {
+		return false
+	}
+	marker, ok := files.(interface{ isStaticEmbeddedWebUI() bool })
+	return ok && marker.isStaticEmbeddedWebUI()
+}
+
+// registerWebUIRoutes 注册前端控制台入口、历史 Vue 重定向及 `/web/ui/*` 静态资源路由。
 func registerWebUIRoutes(r gin.IRoutes, files fs.FS) {
 	handler := webUIHandler(files)
 	for _, entry := range []string{"/", "/web", "/admin", "/web/index.html"} {
@@ -62,6 +81,19 @@ func registerWebUIRoutes(r gin.IRoutes, files fs.FS) {
 }
 
 func webUIHandler(files fs.FS) gin.HandlerFunc {
+	staticAssets := isStaticEmbeddedWebUI(files)
+	var (
+		manifestOnce sync.Once
+		manifestMap  map[string]webUIBuildFile
+		assetCache   sync.Map
+	)
+	loadStaticManifest := func() map[string]webUIBuildFile {
+		manifestOnce.Do(func() {
+			manifestMap = parseWebUIManifest(files)
+		})
+		return manifestMap
+	}
+
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("X-Content-Type-Options", "nosniff")
@@ -85,6 +117,13 @@ func webUIHandler(files fs.FS) gin.HandlerFunc {
 			}
 		}
 
+		if staticAssets {
+			if cached, ok := assetCache.Load(name); ok {
+				serveCachedWebUIAsset(c, cached.(webUICachedAsset))
+				return
+			}
+		}
+
 		data, err := readWebUIFile(files, name)
 		if err != nil {
 			if entry {
@@ -95,22 +134,43 @@ func webUIHandler(files fs.FS) gin.HandlerFunc {
 			return
 		}
 		contentType := webUIContentType(name)
+		asset := webUICachedAsset{
+			data:         data,
+			contentType:  contentType,
+			cacheControl: "no-store",
+		}
 		if !strings.HasPrefix(contentType, "text/html") {
 			sum := sha256.Sum256(data)
-			digest := hex.EncodeToString(sum[:])
-			cacheControl := "no-cache"
-			if webUIImmutable(files, name, digest, int64(len(data))) {
-				cacheControl = "public, max-age=31536000, immutable"
+			asset.digest = hex.EncodeToString(sum[:])
+			asset.cacheControl = "no-cache"
+			var immutable bool
+			if staticAssets {
+				immutable = webUIImmutableFromMap(loadStaticManifest(), name, asset.digest, int64(len(data)))
+			} else {
+				immutable = webUIImmutable(files, name, asset.digest, int64(len(data)))
 			}
-			c.Header("Cache-Control", cacheControl)
-			c.Header("ETag", `"`+digest+`"`)
-			if ifNoneMatchHit(c.GetHeader("If-None-Match"), digest) {
-				c.Status(http.StatusNotModified)
-				return
+			if immutable {
+				asset.cacheControl = "public, max-age=31536000, immutable"
 			}
 		}
-		writeWebUIData(c, http.StatusOK, contentType, data)
+		if staticAssets {
+			assetCache.Store(name, asset)
+		}
+		serveCachedWebUIAsset(c, asset)
 	}
+}
+
+// serveCachedWebUIAsset 输出已准备好的前端静态资源响应，并处理非 HTML 资源的 ETag 304 协商缓存。
+func serveCachedWebUIAsset(c *gin.Context, asset webUICachedAsset) {
+	if !strings.HasPrefix(asset.contentType, "text/html") {
+		c.Header("Cache-Control", asset.cacheControl)
+		c.Header("ETag", `"`+asset.digest+`"`)
+		if ifNoneMatchHit(c.GetHeader("If-None-Match"), asset.digest) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	writeWebUIData(c, http.StatusOK, asset.contentType, asset.data)
 }
 
 func validWebUIPath(name string) bool {
@@ -144,31 +204,53 @@ func readWebUIFile(files fs.FS, name string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
+// parseWebUIManifest 读取并校验 `build-info.json`，返回路径唯一有效的构建文件映射；格式非法或存在重复路径时返回 nil。
+func parseWebUIManifest(files fs.FS) map[string]webUIBuildFile {
+	data, err := readWebUIFile(files, "build-info.json")
+	if err != nil {
+		return nil
+	}
+	var info webUIBuildInfo
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	if decoder.Decode(&info) != nil || info.SchemaVersion != 1 {
+		return nil
+	}
+	var extra any
+	if decoder.Decode(&extra) != io.EOF {
+		return nil
+	}
+	entries := make(map[string]webUIBuildFile, len(info.Files))
+	duplicated := make(map[string]bool)
+	for _, file := range info.Files {
+		if duplicated[file.Path] {
+			continue
+		}
+		if _, exists := entries[file.Path]; exists {
+			delete(entries, file.Path)
+			duplicated[file.Path] = true
+			continue
+		}
+		entries[file.Path] = file
+	}
+	return entries
+}
+
+// webUIImmutableFromMap 基于已解析的构建清单校验指定资源是否满足一年期不可变缓存条件。
+func webUIImmutableFromMap(manifest map[string]webUIBuildFile, name, digest string, size int64) bool {
+	if manifest == nil || !webUIHashedName.MatchString(path.Base(name)) {
+		return false
+	}
+	match, ok := manifest[name]
+	return ok && match.Immutable && match.SHA256 == digest && match.Size == size
+}
+
 func webUIImmutable(files fs.FS, name, digest string, size int64) bool {
 	if !webUIHashedName.MatchString(path.Base(name)) {
 		return false
 	}
-	data, err := readWebUIFile(files, "build-info.json")
-	if err != nil {
-		return false
-	}
-	var info webUIBuildInfo
-	if json.Unmarshal(data, &info) != nil || info.SchemaVersion != 1 {
-		return false
-	}
-	// Recheck bytes and the manifest on each request so a dev rebuild cannot
-	// accidentally give changed or partially published content a one-year cache.
-	var match *webUIBuildFile
-	for i := range info.Files {
-		file := &info.Files[i]
-		if file.Path == name {
-			if match != nil {
-				return false
-			}
-			match = file
-		}
-	}
-	return match != nil && match.Immutable && match.SHA256 == digest && match.Size == size
+	// Recheck bytes and the manifest on each request in dynamic/dev filesystems so a
+	// dev rebuild cannot accidentally give changed or partially published content a one-year cache.
+	return webUIImmutableFromMap(parseWebUIManifest(files), name, digest, size)
 }
 
 func writeWebUIData(c *gin.Context, status int, contentType string, data []byte) {

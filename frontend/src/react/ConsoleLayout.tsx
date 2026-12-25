@@ -1,17 +1,21 @@
 import {
-  Clapperboard, Compass, Film, Heart, Image, ImageOff, LogOut,
+  Clapperboard, Compass, Film, Heart, Image, ImageOff, LoaderCircle, LogOut,
   Moon, PanelLeft, Search, Settings, Sun, UserRound, Users, X,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AppLoading } from './AppLoading'
 import { useReactAuthStore } from './auth-store'
 import { useAppRuntimeStore } from './app-store'
 import { useReactPreferencesStore } from './preferences-store'
+import { useReactTasksStore } from './tasks-store'
 import { useThemeStore } from './theme-store'
-import { GlobalSearchDialog } from './GlobalSearchDialog'
 import './console-layout.css'
+
+const GlobalSearchDialog = lazy(() =>
+  import('./GlobalSearchDialog').then((module) => ({ default: module.GlobalSearchDialog })),
+)
 
 const ADMIN_SETTINGS_PAGES = new Set([
   'settings',
@@ -36,6 +40,55 @@ const links = [
   { page: 'account', label: '我的账号', icon: UserRound, memberOnly: true },
 ] as const
 
+/**
+ * 顶栏后台任务进度胶囊：仅订阅活动任务的进度字段，向管理员实时展示扫描、探测或刮削进度。
+ *
+ * @returns 当存在可见的扫描/探测/刮削任务时返回跳转到 `/tasks` 的进度胶囊，否则返回 `null`。
+ */
+function TaskProgressPill() {
+  const administrator = useReactAuthStore((state) => state.user?.Policy.IsAdministrator === true)
+  const scanVisible = useReactTasksStore((state) => state.visible)
+  const scanSubmitting = useReactTasksStore((state) => state.submitting)
+  const scanKind = useReactTasksStore((state) => state.kind)
+  const scanProgress = useReactTasksStore((state) => state.progress)
+  const probeVisible = useReactTasksStore((state) => state.probe.visible)
+  const probeSubmitting = useReactTasksStore((state) => state.probe.submitting)
+  const probeProgress = useReactTasksStore((state) => state.probe.progress)
+  const scrapeVisible = useReactTasksStore((state) => state.scrape.visible)
+  const scrapeSubmitting = useReactTasksStore((state) => state.scrape.submitting)
+  const scrapeProgress = useReactTasksStore((state) => state.scrape.progress)
+
+  if (!administrator) return null
+
+  let label = ''
+  let running = false
+  if (scanSubmitting || scanVisible || scanProgress?.running) {
+    const prefix = scanKind === 'reindex' ? '重建索引' : '扫描'
+    const done = scanProgress?.done ?? 0
+    const total = scanProgress?.total ?? 0
+    running = scanSubmitting || Boolean(scanProgress?.running)
+    label = total > 0 ? `${prefix} ${done}/${total}` : running ? `${prefix}进行中…` : `${prefix}完成`
+  } else if (scrapeSubmitting || scrapeVisible || scrapeProgress?.running) {
+    const done = scrapeProgress?.done ?? 0
+    const total = scrapeProgress?.total ?? 0
+    running = scrapeSubmitting || Boolean(scrapeProgress?.running)
+    label = total > 0 ? `刮削 ${done}/${total}` : running ? '刮削进行中…' : '刮削完成'
+  } else if (probeSubmitting || probeVisible || probeProgress?.running) {
+    const done = probeProgress?.done ?? 0
+    const total = probeProgress?.total ?? 0
+    running = probeSubmitting || Boolean(probeProgress?.running)
+    label = total > 0 ? `探测 ${done}/${total}` : running ? '探测进行中…' : '探测完成'
+  }
+
+  if (!label) return null
+  return (
+    <Link className={`react-task-pill${running ? ' is-running' : ''}`} to="/tasks" role="status" aria-live="polite" title="查看任务日志">
+      {running ? <LoaderCircle size={14} aria-hidden="true" /> : null}
+      <span>{label}</span>
+    </Link>
+  )
+}
+
 export function ConsoleLayout() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -52,6 +105,7 @@ export function ConsoleLayout() {
   const showToast = useAppRuntimeStore((state) => state.showToast)
   const [searchOpen, setSearchOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const mobileDrawerRef = useRef<HTMLElement>(null)
 
   const visibleLinks = links.filter((entry) => {
     if ('adminOnly' in entry && entry.adminOnly) return administrator
@@ -72,14 +126,47 @@ export function ConsoleLayout() {
 
   useEffect(() => {
     if (!mobileNavOpen) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileNavOpen(false) }
+    const previousOverflow = document.body.style.overflow
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    document.body.style.overflow = 'hidden'
+    const first = mobileDrawerRef.current?.querySelector<HTMLElement>('button, a[href]')
+    first?.focus()
+
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.getElementById('global-search-dialog')) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMobileNavOpen(false)
+        return
+      }
+      if (event.key !== 'Tab' || !mobileDrawerRef.current) return
+      const focusable = Array.from(mobileDrawerRef.current.querySelectorAll<HTMLElement>(
+        'button, a[href], input, select, [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => !element.hasAttribute('disabled') && element.tabIndex >= 0)
+      const head = focusable[0]
+      const tail = focusable.at(-1)
+      if (event.shiftKey && (document.activeElement === head || !mobileDrawerRef.current.contains(document.activeElement))) {
+        event.preventDefault()
+        tail?.focus()
+      } else if (!event.shiftKey && (document.activeElement === tail || !mobileDrawerRef.current.contains(document.activeElement))) {
+        event.preventDefault()
+        head?.focus()
+      }
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previousOverflow
+      queueMicrotask(() => {
+        if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+      })
+    }
   }, [mobileNavOpen])
 
   useEffect(() => {
     function handleGlobalKey(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.isComposing) {
+        if (document.getElementById('player-overlay') || document.getElementById('scrape-overlay') || document.getElementById('artwork-overlay')) return
         event.preventDefault()
         setSearchOpen((open) => !open)
       }
@@ -207,6 +294,7 @@ export function ConsoleLayout() {
             </div>
 
             <div className="react-console-actions">
+              <TaskProgressPill />
               <button
                 className={`react-outline-icon-button${hideImages ? ' is-selected' : ''}`}
                 type="button"
@@ -242,7 +330,7 @@ export function ConsoleLayout() {
             aria-label="关闭导航"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="react-mobile-drawer-panel" role="dialog" aria-modal="true" aria-label="站点导航">
+          <aside ref={mobileDrawerRef} className="react-mobile-drawer-panel" role="dialog" aria-modal="true" aria-label="站点导航">
             {brandBlock(
               <button
                 className="react-icon-button"
@@ -260,8 +348,8 @@ export function ConsoleLayout() {
         </div>
       )}
 
-      <nav className="react-mobile-nav" aria-label="移动端导航">
-        {(['items', 'favorites', administrator ? 'settings' : 'account'] as const).map((page) => {
+      <nav className="react-mobile-nav" aria-label="移动端导航" data-admin={administrator}>
+        {(administrator ? (['overview', 'items', 'r18', 'settings'] as const) : (['items', 'r18', 'favorites', 'account'] as const)).map((page) => {
           const entry = links.find((link) => link.page === page)!
           const Icon = entry.icon
           const active = isRouteActive(page)
@@ -273,7 +361,11 @@ export function ConsoleLayout() {
           )
         })}
       </nav>
-      <GlobalSearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

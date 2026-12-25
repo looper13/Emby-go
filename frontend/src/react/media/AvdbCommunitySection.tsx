@@ -12,6 +12,7 @@ import { r18Api } from '../../api/r18'
 import { usePageRequest } from '../hooks/use-page-request'
 import { useReactAuthStore } from '../auth-store'
 import { useAppRuntimeStore } from '../app-store'
+import { useReactPreferencesStore } from '../preferences-store'
 import { FavoriteToggleButton } from './FavoriteToggleButton'
 import './avdb-community.css'
 
@@ -28,6 +29,7 @@ type Phase = 'loading' | 'matching' | 'ready' | 'unavailable' | 'error'
 
 export function AvdbCommunitySection({ itemId, number, localLibraryId, savedList, onOpen }: Props) {
   const administrator = useReactAuthStore((state) => state.user?.Policy.IsAdministrator === true)
+  const hideImages = useReactPreferencesStore((state) => state.hideImages)
   const showToast = useAppRuntimeStore((state) => state.showToast)
   const matchScope = usePageRequest()
   const reviewScope = usePageRequest()
@@ -388,7 +390,7 @@ export function AvdbCommunitySection({ itemId, number, localLibraryId, savedList
             {listMovies && !listMovies.items.length && !listMovies.has_more && !movieBusy && !movieError && <p className="react-avdb-state">这份清单暂无影片。</p>}
             {listMovies?.items.length ? <div className="react-avdb-movies">{listMovies.items.map((movie) => <article key={movie.id} className="react-avdb-movie-card" data-avdb-movie={movie.id}>
               <Link className="react-avdb-movie-link" to={`/r18/${listMovies.library_id}/item/${movie.id}`} aria-label={`查看 ${movie.title || movie.number} 的 AVdb 详情`}>
-                <span className="react-avdb-cover">{movie.cover_url ? <img src={movie.cover_url} loading="lazy" alt={`${movie.title || movie.number} 封面`} /> : <Film size={24} aria-hidden="true" />}
+                <span className="react-avdb-cover">{!hideImages && movie.cover_url ? <img src={movie.cover_url} loading="lazy" alt={`${movie.title || movie.number} 封面`} /> : <Film size={24} aria-hidden="true" />}
                   <span className={`react-avdb-local-badge${movie.has_local ? ' is-local' : ''}`} title={movie.has_local ? '本库已有可播放的 STRM 文件' : '本库没有可播放的 STRM 文件'}>
                     {movie.has_local && <Play size={11} fill="currentColor" aria-hidden="true" />}{movie.has_local ? '本地可播放' : '无本地 STRM'}
                   </span>

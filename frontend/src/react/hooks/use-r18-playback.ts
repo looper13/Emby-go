@@ -119,10 +119,22 @@ export function useR18Playback(library: string, video: string, title: string, re
 
   useEffect(() => {
     if (!enabled) return
-    const needsPoll = waiting || state.tasks.some(task => offlineActive(task) || task.status === 'cleanup_pending' || Boolean(task.expires_at && task.status !== 'expired'))
+    const needsPoll = Boolean(waiting) || state.tasks.some(task => offlineActive(task) || task.status === 'cleanup_pending')
     if (!needsPoll || busy) return
-    const timer = window.setTimeout(() => { if (!document.hidden) void load() }, waiting ? 1200 : 5000)
-    return () => window.clearTimeout(timer)
+    const delay = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      ? 12_000
+      : waiting ? 1200 : 5000
+    const timer = window.setTimeout(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void load()
+    }, delay)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [busy, enabled, load, state.tasks, waiting])
 
   const play = useCallback(async (version: R18PlaybackVersion) => {

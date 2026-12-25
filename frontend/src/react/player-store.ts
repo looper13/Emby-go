@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type { MovieDto } from '../api/contracts'
 import type { R18LocalSource } from '../api/r18'
-import { playbackType, type PlayerOptions } from '../lib/player'
+import { playbackType } from '../lib/playback-type'
+import type { PlayerOptions } from '../lib/player'
 import type { TrackSelection } from '../lib/player-tracks'
 
 interface PlayerState {
@@ -47,6 +48,7 @@ export const useReactPlayerStore = create<PlayerState>()((set, get) => ({
       url: `/Videos/${encodeURIComponent(String(movie.id))}/trailer`,
       type: playbackType(url),
       itemId: String(movie.id),
+      kind: 'trailer',
     })
   },
   open(options) {

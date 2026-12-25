@@ -1,5 +1,9 @@
 #scrape-overlay.scrape-overlay {
+  position: fixed;
+  inset: 0;
   z-index: var(--z-lightbox, 90);
+  display: grid;
+  place-items: center;
   padding: 24px;
   background: var(--scrim);
   backdrop-filter: blur(4px);
@@ -7,7 +11,7 @@
 
 .scrape-overlay .scrape-modal {
   width: min(1080px, 100%);
-  height: min(740px, calc(100dvh - 48px));
+  max-height: min(740px, calc(100dvh - 48px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -99,6 +103,21 @@
   background: var(--panel);
 }
 .scrape-overlay .scrape-foot .hint { margin: 0; margin-right: auto; }
+.scrape-overlay .scrape-foot .switch-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.scrape-overlay .scrape-foot .switch-lg input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
 .scrape-overlay .scrape-foot .btn { min-height: 32px; padding: 0 14px; border-radius: var(--radius-sm); font-size: 12px; }
 
 .react-scrape-placeholder { display: grid !important; place-items: center; color: var(--muted); }
@@ -107,6 +126,6 @@
 
 @media (max-width: 800px) {
   #scrape-overlay.scrape-overlay { padding: 8px; }
-  .scrape-overlay .scrape-modal { height: min(760px, calc(100dvh - 16px)); }
+  .scrape-overlay .scrape-modal { max-height: min(760px, calc(100dvh - 16px)); }
   .scrape-overlay .scrape-cols { grid-template-columns: minmax(0, 1fr); }
 }

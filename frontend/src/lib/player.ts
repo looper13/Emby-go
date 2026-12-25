@@ -1,15 +1,52 @@
 import type { TrackEngine, TrackSelection } from './player-tracks';
 import { bindNativeTracks } from './player-tracks';
-export interface PlayerOptions { title: string; url: string; type: string; proxyURL?: string; itemId?: string; sourceItemId?: string; resumeTicks?: number; selection?: TrackSelection; onTracks?: (engine: TrackEngine) => void; hlsStartPosition?: number; onLoaded?: () => void; onFirstFrame?: () => void }
+import { playbackType } from './playback-type';
+
+export { playbackType };
+
+/**
+ * 播放器启动与轨道绑定选项。
+ */
+export interface PlayerOptions {
+  /** 弹窗顶栏展示的媒体标题。 */
+  title: string;
+  /** 主播放流地址。 */
+  url: string;
+  /** 播放器流类型（`'mp4'` | `'m3u8'` | `'webm'`）。 */
+  type: string;
+  /** 直连失败时的可选服务端代理播放地址。 */
+  proxyURL?: string;
+  /** 关联的 Emby 媒体条目 ID；存在且非预告片时启用选轨与进度回写。 */
+  itemId?: string;
+  /** 多版本播放时实际媒体源条目 ID。 */
+  sourceItemId?: string;
+  /** 播放内容类别：`'trailer'` 表示预告片预览，不读取正片选轨亦不回写正片观看进度。 */
+  kind?: 'media' | 'trailer';
+  /** 初始续播位置（单位：100ns ticks）。 */
+  resumeTicks?: number;
+  /** 详情页预先选择的音轨与字幕轨道。 */
+  selection?: TrackSelection;
+  /** 原生或 HLS 轨道就绪时的回调。 */
+  onTracks?: (engine: TrackEngine) => void;
+  /** HLS 起始播放秒数。 */
+  hlsStartPosition?: number;
+  /** 播放器实例挂载完成回调。 */
+  onLoaded?: () => void;
+  /** 首帧画面渲染完成回调。 */
+  onFirstFrame?: () => void;
+}
 export interface PlayerHandle { url: string; muted: boolean; video?: HTMLVideoElement; on: (name: string, callback: () => void) => void; play: () => Promise<unknown>; destroy: () => void }
 export type PlayerFactory = (stage: HTMLElement, options: PlayerOptions) => PlayerHandle;
-export function playbackType(containerOrURL: unknown = '') {
-  const name = typeof containerOrURL === 'string' ? containerOrURL.trim().toLowerCase().split(/[?#]/u)[0]?.split('/').pop() : '';
-  const extension = name?.split('.').pop();
-  if (extension === 'm3u8' || extension === 'm3u') return 'm3u8';
-  return extension === 'webm' ? 'webm' : 'mp4';
-}
-export function playbackErrorMessage(code: number | undefined, url: string, protocol = location.protocol) {
+
+/**
+ * 将 HTMLMediaError 错误码转换为面向用户的中文诊断提示。
+ *
+ * @param code 浏览器 `HTMLMediaElement.error.code` 错误码（1~4）。
+ * @param url 当前尝试加载的媒体地址。
+ * @param protocol 当前页面协议（默认 `location.protocol`）。
+ * @returns 可读的中文错误说明文本。
+ */
+function playbackErrorMessage(code: number | undefined, url: string, protocol = location.protocol) {
   if (protocol === 'https:' && /^http:/i.test(url)) return '播放失败：HTTPS 页面无法加载此 HTTP 视频地址，请使用 HTTPS 源';
   if (code === 2) return '视频加载失败，请检查网络或源地址是否失效';
   if (code === 3) return '视频解码失败，浏览器可能不支持该编码';

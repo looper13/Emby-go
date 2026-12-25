@@ -18,7 +18,7 @@ export function parseScanProgress(value: unknown): ScanProgress {
     cancelled: v.cancelled == null ? false : boolean(v.cancelled), error: v.error == null ? '' : string(v.error) };
 }
 export const taskApi = {
-  async progress(signal?: AbortSignal) { return parseScanProgress(await apiClient.request('/api/admin/scan/progress', { auth: 'required', signal })); },
+  async progress(signal?: AbortSignal) { return parseScanProgress(await apiClient.request('/api/admin/scan/progress', { auth: 'required', signal, timeoutMs: 12_000 })); },
   async run(kind: 'scan' | 'reindex', libraryId?: number, signal?: AbortSignal) {
     const suffix = kind === 'scan' && libraryId ? `?library_id=${encodeURIComponent(libraryId)}` : '';
     return parseScanResult(await apiClient.request(`/api/admin/${kind}${suffix}`, { auth: 'required', method: 'POST', signal }));

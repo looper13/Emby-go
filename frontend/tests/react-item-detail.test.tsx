@@ -256,4 +256,47 @@ describe('React item detail', () => {
     expect(await screen.findByText('影片番号或 AVdb 资料来源已更新，请重新匹配后查看评论。')).toBeInTheDocument()
     expect(screen.queryByText('错误关联评论')).not.toBeInTheDocument()
   })
+
+  it('surfaces ingest diagnostics at the top and edits NFO number and title inline', async () => {
+    useReactAuthStore.setState({ token: 'test-token', user: authFixture.User, phase: 'authenticated' })
+    const pendingDetail: DetailDto = {
+      ...detail,
+      playable: false,
+      movie: {
+        ...detail.movie,
+        Status: 'pending',
+        Number: '',
+        last_scrape_error: '未匹配到候选番号',
+      },
+    }
+    const detailSpy = vi.spyOn(catalogApi, 'detail')
+      .mockResolvedValueOnce(pendingDetail)
+      .mockResolvedValue({ ...detail, movie: { ...detail.movie, Number: 'ABF-999', Title: '修正后的标题' } })
+    vi.spyOn(catalogApi, 'items').mockResolvedValue({ items: [], total: 0, image_tags: {} })
+    vi.spyOn(mediaApi, 'similar').mockResolvedValue([])
+    vi.spyOn(r18Api, 'libraries').mockResolvedValue({ items: [], total: 0 })
+    const editSpy = vi.spyOn(mediaApi, 'edit').mockResolvedValue('success')
+    const user = userEvent.setup()
+    render(<Harness initialEntry="/item/5?library_id=1" />)
+
+    const diagnostic = await screen.findByRole('status', { name: '入库与刮削诊断' })
+    expect(diagnostic).toHaveTextContent('待补录')
+    expect(diagnostic).toHaveTextContent('未匹配到候选番号')
+
+    await user.click(screen.getByRole('button', { name: '编辑信息' }))
+    const numberInput = screen.getByRole('textbox', { name: '番号' })
+    const titleInput = screen.getByRole('textbox', { name: '标题' })
+    await user.clear(numberInput)
+    await user.type(numberInput, 'ABF-999')
+    await user.clear(titleInput)
+    await user.type(titleInput, '修正后的标题')
+    await user.click(screen.getByRole('button', { name: '写入 NFO' }))
+
+    await waitFor(() => expect(editSpy).toHaveBeenCalledWith(5, expect.objectContaining({
+      number: 'ABF-999',
+      title: '修正后的标题',
+    })))
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('heading', { name: '修正后的标题' })).toBeInTheDocument()
+  })
 })

@@ -68,18 +68,18 @@ export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Prop
     }
   }, [itemId, onSelection])
 
+  const loadedItemRef = useRef<number | undefined>(undefined)
+
   useEffect(() => {
-    void load()
+    const preserve = loadedItemRef.current === itemId
+    loadedItemRef.current = itemId
+    void load(preserve)
     return () => { request.current?.abort(); onSelection(undefined) }
   }, [itemId, refreshKey, load, onSelection])
 
-  function change() { onSelection(selection()) }
   function closeMenu(restoreFocus = false) {
     setExpanded(false)
     if (restoreFocus) toggle.current?.focus()
-  }
-  function outside(event: PointerEvent) {
-    if (event.target instanceof Node && !root.current?.contains(event.target)) closeMenu()
   }
   function focusout(event: FocusEvent<HTMLDivElement>) {
     if (!root.current?.contains(event.relatedTarget as Node | null)) closeMenu()
@@ -98,9 +98,13 @@ export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Prop
   }
 
   useEffect(() => {
+    if (!expanded) return
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setExpanded(false)
+    }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
-  })
+  }, [expanded])
 
   return (
     <div ref={root} className="react-detail-playback" aria-busy={loading} onKeyDown={keydown} onBlur={focusout}>

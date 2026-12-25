@@ -32,6 +32,8 @@ interface MediaWallState {
   needsRefresh: () => boolean
   loadMore: (signal: AbortSignal, retry?: boolean) => Promise<boolean>
   refresh: (signal: AbortSignal) => Promise<boolean>
+  patchItem: (movie: MovieDto, tags?: Record<string, string>) => void
+  removeItem: (id: number) => void
   recordWrite: (event: ApiWriteEvent) => void
 }
 
@@ -50,7 +52,12 @@ function emptyUserData(): WallUserData {
 export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
   let librariesToken: string | null = null
   let librariesLoadedAt = 0
-  let librariesRead: { token: string | null; signal: AbortSignal; promise: Promise<LibraryDto[]> } | undefined
+  let librariesRead: {
+    token: string | null
+    controller: AbortController
+    waiters: number
+    promise: Promise<LibraryDto[]>
+  } | undefined
 
   function pageQuery(offset: number, limit: number): URLSearchParams {
     const query = new URLSearchParams(get().queryKey)
@@ -164,6 +171,7 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
       randomSeed = 0
     },
     invalidateLibraries() {
+      librariesRead?.controller.abort()
       librariesRead = undefined
       librariesToken = null
       librariesLoadedAt = 0
@@ -175,30 +183,66 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
       const token = useReactAuthStore.getState().token
       const previous = get().libraries
       if (token && librariesToken === token && previous && Date.now() - librariesLoadedAt < LIBRARIES_TTL_MS) return previous
-      if (librariesRead?.token === token && !librariesRead.signal.aborted) return librariesRead.promise
 
-      const promise = catalogApi.libraries(signal).then((result) => {
-        signal.throwIfAborted()
-        if (librariesRead?.promise !== promise || useReactAuthStore.getState().token !== token) {
-          throw new DOMException('库目录请求已取消', 'AbortError')
+      let shared = librariesRead
+      if (!shared || shared.token !== token || shared.controller.signal.aborted) {
+        const internalController = new AbortController()
+        const entry = {
+          token,
+          controller: internalController,
+          waiters: 0,
+          promise: undefined as unknown as Promise<LibraryDto[]>,
         }
-        const visible = (result.items ?? []).filter((library) => library.Enabled !== false)
-        const scopeChanged = previous && (previous.length !== visible.length || previous.some((library, index) => {
-          const next = visible[index]
-          return library.Id !== next?.Id || library.Type !== next.Type || library.SourceType !== next.SourceType
-        }))
-        librariesToken = token
-        librariesLoadedAt = Date.now()
-        if (scopeChanged) {
-          get().clear()
-          set((state) => ({ libraries: visible, librariesRevision: state.librariesRevision + 1 }))
-        } else set({ libraries: visible })
-        return visible
-      }).finally(() => {
-        if (librariesRead?.promise === promise) librariesRead = undefined
+        entry.promise = catalogApi.libraries(internalController.signal).then((result) => {
+          internalController.signal.throwIfAborted()
+          if (librariesRead !== entry || useReactAuthStore.getState().token !== token) {
+            throw new DOMException('库目录请求已取消', 'AbortError')
+          }
+          const visible = (result.items ?? []).filter((library) => library.Enabled !== false)
+          const scopeChanged = previous && (previous.length !== visible.length || previous.some((library, index) => {
+            const next = visible[index]
+            return library.Id !== next?.Id || library.Type !== next.Type || library.SourceType !== next.SourceType
+          }))
+          librariesToken = token
+          librariesLoadedAt = Date.now()
+          if (scopeChanged) {
+            get().clear()
+            set((state) => ({ libraries: visible, librariesRevision: state.librariesRevision + 1 }))
+          } else set({ libraries: visible })
+          return visible
+        }).finally(() => {
+          if (librariesRead === entry) librariesRead = undefined
+        })
+        librariesRead = entry
+        shared = entry
+      }
+
+      const activeShared = shared
+      activeShared.waiters += 1
+      return new Promise<LibraryDto[]>((resolve, reject) => {
+        let settled = false
+        const onAbort = () => {
+          if (settled) return
+          settled = true
+          activeShared.waiters = Math.max(0, activeShared.waiters - 1)
+          if (activeShared.waiters === 0) activeShared.controller.abort()
+          reject(signal.reason instanceof Error ? signal.reason : new DOMException('库目录请求已取消', 'AbortError'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        activeShared.promise.then((value) => {
+          signal.removeEventListener('abort', onAbort)
+          if (settled) return
+          settled = true
+          activeShared.waiters = Math.max(0, activeShared.waiters - 1)
+          resolve(value)
+        }, (cause) => {
+          signal.removeEventListener('abort', onAbort)
+          if (settled) return
+          settled = true
+          activeShared.waiters = Math.max(0, activeShared.waiters - 1)
+          reject(cause)
+        })
       })
-      librariesRead = { token, signal, promise }
-      return promise
     },
     markDirty() { set({ dirty: true }) },
     prepare(query, restore) {
@@ -220,6 +264,40 @@ export const useReactMediaWallStore = create<MediaWallState>()((set, get) => {
     },
     loadMore(signal, retry = false) { return fetchItems(signal, false, retry) },
     refresh(signal) { return fetchItems(signal, true) },
+    patchItem(movie, tags) {
+      const id = String(movie.id)
+      set((state) => {
+        const index = state.items.findIndex((entry) => entry.id === movie.id)
+        if (index < 0) return state
+        const nextItems = state.items.slice()
+        nextItems[index] = movie
+        return {
+          items: nextItems,
+          imageTags: tags ? { ...state.imageTags, [id]: tags } : state.imageTags,
+          dirty: false,
+        }
+      })
+    },
+    removeItem(id) {
+      const key = String(id)
+      set((state) => {
+        if (!state.items.some((entry) => entry.id === id)) return state
+        const nextTags = { ...state.imageTags }
+        const nextUserdata = { ...state.userdata }
+        delete nextTags[key]
+        delete nextUserdata[key]
+        const nextItems = state.items.filter((entry) => entry.id !== id)
+        const nextTotal = Math.max(0, state.total - 1)
+        return {
+          items: nextItems,
+          imageTags: nextTags,
+          userdata: nextUserdata,
+          total: nextTotal,
+          done: nextItems.length >= nextTotal,
+          dirty: false,
+        }
+      })
+    },
     recordWrite({ path, method, json }) {
       if (/^\/api\/admin\/(?:r18\/)?libraries(?:\/|$)|^\/api\/admin\/users(?:\/|$)|^\/Users\/[^/]+\/Policy$/u.test(path)) {
         get().invalidateLibraries()

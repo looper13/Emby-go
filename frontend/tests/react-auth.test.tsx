@@ -115,7 +115,7 @@ describe('React authentication flow', () => {
     const wall = await screen.findByRole('region', { name: '影视库' }, { timeout: 10_000 })
     const movie = detailFixture.movie
     itemResponse.resolve(json({ items: [movie], total: 1, image_tags: {} }))
-    const card = await within(wall).findByRole('button', { name: `查看 ${movie.Title} 详情` }, { timeout: 10_000 })
+    const card = await within(wall).findByRole('article', { name: `查看 ${movie.Title} 详情` }, { timeout: 10_000 })
     expect(card).toHaveTextContent(movie.Title)
     expect(window.location.hash).toBe('#/items?search=sample')
     const loginCall = fetcher.mock.calls.find(([path]) => path === '/Users/AuthenticateByName')

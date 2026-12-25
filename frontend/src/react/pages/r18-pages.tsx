@@ -20,9 +20,9 @@ import { PageHeading, PageState } from './PageState'
 import {
   isR18Chart, readR18CatalogQuery, r18BasicFilters, r18Modes, r18SpecialGroups,
   r18Sorts, r18Types, serializeR18CatalogQuery, type R18BrowseMode, type R18CatalogQuery,
-} from '../../composables/r18-catalog'
+} from '../../lib/r18-catalog'
 import { magnetHash } from '../../lib/r18-playback'
-import { playbackType } from '../../lib/player'
+import { playbackType } from '../../lib/playback-type'
 import './basic-pages.css'
 import './r18-pages.css'
 

@@ -797,22 +797,26 @@ func (a *App) adminEdit(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Title *string `json:"title"`
-		Plot  *string `json:"plot"`
-		Year  *int    `json:"year"`
+		Number *string `json:"number"`
+		Title  *string `json:"title"`
+		Plot   *string `json:"plot"`
+		Year   *int    `json:"year"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		c.JSON(400, gin.H{"error": "invalid json"})
 		return
 	}
-	if _, e = nfo.Read(m.NFOPath); e != nil {
-		c.JSON(400, gin.H{"error": "nfo not found"})
-		return
+	nfoPath := strings.TrimSpace(m.NFOPath)
+	if nfoPath == "" {
+		nfoPath = strings.TrimSuffix(m.SourcePath, filepath.Ext(m.SourcePath)) + ".nfo"
 	}
 	// 走标签级更新而不是「读成结构体 → 整体重写」：NFO 里可能有外部工具写的
-	// 扩展标签，整体重写会静默丢掉它们（见 internal/nfo/update.go 的说明）。
-	// 空值表示「本次不修改该字段」，不删除已有内容。
+	// 扩展标签，整体重写会静默丢掉它们（见 internal/nfo/update.go 的说明）；
+	// UpdateScraped 在 NFO 文件尚不存在时也会原子新建，支持对 pending 待补录条目先补番号再刮削。
 	fields := nfo.ScrapeFields{Overwrite: true, ManualEdit: true}
+	if req.Number != nil {
+		fields.Number = strings.TrimSpace(*req.Number)
+	}
 	if req.Title != nil {
 		fields.Title = strings.TrimSpace(*req.Title)
 	}
@@ -822,13 +826,19 @@ func (a *App) adminEdit(c *gin.Context) {
 	if req.Year != nil {
 		fields.Year = *req.Year
 	}
-	if fields.Title == "" && fields.Plot == "" && fields.Year == 0 {
+	if fields.Number == "" && fields.Title == "" && fields.Plot == "" && fields.Year == 0 {
 		c.JSON(400, gin.H{"error": "没有可写入的字段"})
 		return
 	}
-	if e = nfo.UpdateScraped(m.NFOPath, fields); e != nil {
+	if e = nfo.UpdateScraped(nfoPath, fields); e != nil {
 		c.JSON(500, gin.H{"error": e.Error()})
 		return
+	}
+	if m.NFOPath == "" {
+		m.NFOPath = nfoPath
+	}
+	if fields.Number != "" {
+		m.Number = fields.Number
 	}
 	if fields.Title != "" {
 		m.Title = fields.Title
@@ -839,8 +849,12 @@ func (a *App) adminEdit(c *gin.Context) {
 	if fields.Year > 0 {
 		m.Year = fields.Year
 	}
+	if m.Status == "pending" && m.Title != "" {
+		m.Status = "manual"
+	}
 	size, mtime := scanner.SourceStat(m.SourcePath)
 	a.invalidateMovieDisk(m.ID)
+	a.invalidateDiskPaths([]string{nfoPath}, false)
 	_, e = a.db.UpsertMovie(m, size, mtime)
 	if e == nil {
 		e = a.db.BumpVersion(m.LibraryID)

@@ -24,6 +24,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [message, setMessage] = useState('')
+  const [messageTone, setMessageTone] = useState<'error' | 'info'>('error')
   const [checking, setChecking] = useState(true)
   const [needsRetry, setNeedsRetry] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -38,6 +39,7 @@ export function LoginPage() {
       setChecking(true)
       setNeedsRetry(false)
       setMessage('')
+      setMessageTone('error')
       try {
         if (token) {
           if (retry === 0 && phase === 'unavailable') {
@@ -74,29 +76,38 @@ export function LoginPage() {
     event.preventDefault()
     if (busy || needsRetry) return
     setMessage('')
-    if (Array.from(username.trim()).length < 3 || Array.from(password).length < 9) {
+    setMessageTone('error')
+    const trimmedUser = username.trim()
+    if (Array.from(trimmedUser).length < 3 || Array.from(password).length < 9) {
       setMessage('账号至少 3 个字符，密码至少 9 个字符')
+      return
+    }
+    if (initializing && new TextEncoder().encode(password).length > 72) {
+      setMessage('密码长度不能超过 72 字节')
       return
     }
     if (initializing && password !== confirmation) {
       setMessage('两次输入的密码不一致')
       return
     }
-    const credentials = { Username: username, Pw: password }
+    const credentials = { Username: trimmedUser, Pw: password }
     try {
       if (initializing) {
         await initialize(credentials)
+        setUsername(trimmedUser)
+        setMessageTone('info')
         setMessage('初始化完成，请使用新账户登录')
       } else if (await login(credentials)) {
         navigate(resolveLoginTarget(returnTo), { replace: true })
       }
     } catch (cause) {
+      setMessageTone('error')
       setMessage(cause instanceof Error ? cause.message : '网络错误')
     }
   }
 
   return (
-    <main id="auth-root" className="auth-root react-auth-page" aria-live="polite">
+    <main id="auth-root" className="auth-root react-auth-page">
       <div className="auth-theme-switch">
         <button
           className="icon-btn theme-toggle"
@@ -110,9 +121,9 @@ export function LoginPage() {
       </div>
       <section className="auth-card">
         <div className="auth-card-header">
-          <h1>{initializing ? '建立管理员账户' : '欢迎回来'}</h1>
+          <h1>{initialized === null && checking ? '正在连接服务…' : initializing ? '建立管理员账户' : '欢迎回来'}</h1>
           <p className="auth-card-description">
-            {initializing ? '请创建首个管理员账户' : '请输入您的账号和密码继续访问'}
+            {initialized === null && checking ? '正在检查实例认证状态' : initializing ? '请创建首个管理员账户' : '请输入您的账号和密码继续访问'}
           </p>
         </div>
         <form id="auth-form" className="auth-form" onSubmit={submit}>
@@ -163,7 +174,7 @@ export function LoginPage() {
               />
             </div>
           )}
-          {message ? <p className="auth-error" role="alert">{message}</p> : null}
+          {message ? <p className={`auth-error${messageTone === 'info' ? ' is-info' : ''}`} role="alert">{message}</p> : null}
           <button className="btn btn-accent" type="submit" disabled={busy || needsRetry}>
             {busy ? '请稍候…' : initializing ? '完成初始化' : '登录'}
           </button>

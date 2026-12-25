@@ -110,4 +110,12 @@ describe('React media poster recovery', () => {
     const { container } = renderCard({ ...fixture, AdditionalParts: [], additional_parts_count: 2 })
     expect(container).toHaveTextContent('CD×3')
   })
+
+  it('defers the blurred backdrop CSS background until the lazy foreground image loads', () => {
+    const { container } = renderCard({ ...fixture, PosterPath: '/poster.jpg', LandscapePath: '', cover_url: '' })
+    expect(container.querySelector('.wall-art-blur')).toBeNull()
+    const img = container.querySelector('img')!
+    fireEvent.load(img)
+    expect(container.querySelector('.wall-art-blur')).not.toBeNull()
+  })
 })

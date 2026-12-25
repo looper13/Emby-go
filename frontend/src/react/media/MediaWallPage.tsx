@@ -42,11 +42,14 @@ function apiQuery(locationSearch: string) {
   const query = new URLSearchParams(locationSearch)
   query.delete('limit')
   query.delete('offset')
+  query.delete('tv_series')
+  query.delete('tv_season')
   return query
 }
 
 function isTelevisionView(library: LibraryDto | undefined, query: URLSearchParams) {
   return (library?.Type === 'tvshows' || library?.Type === 'mixed') && query.get('view') !== 'index'
+    && !query.get('media_type')
     && !query.get('status') && !entityParams.some(([key]) => query.get(key)) && !query.get('scrape') && query.get('favorite') !== 'true'
 }
 
@@ -93,6 +96,8 @@ export function MediaWallPage() {
   const wallPrepare = useReactMediaWallStore((state) => state.prepare)
   const wallLoadMore = useReactMediaWallStore((state) => state.loadMore)
   const wallRefresh = useReactMediaWallStore((state) => state.refresh)
+  const wallPatchItem = useReactMediaWallStore((state) => state.patchItem)
+  const wallRemoveItem = useReactMediaWallStore((state) => state.removeItem)
   const wallCancel = useReactMediaWallStore((state) => state.cancel)
   const markDirty = useReactMediaWallStore((state) => state.markDirty)
 
@@ -269,18 +274,23 @@ export function MediaWallPage() {
   }, [maybeLoad, pageReady, items.length, loading, done])
 
   function goFilter(key: string, nextValue: string, toggle = false) {
+    const pendingSearch = searchTimer.current !== undefined
     clearTimeout(searchTimer.current)
+    searchTimer.current = undefined
     if (key === 'library_id' && libraries.some((item) => String(item.Id) === nextValue && item.SourceType === 'avdb_javdb')) {
       navigate(`/r18?library_id=${encodeURIComponent(nextValue)}`)
       return
     }
     const next = new URLSearchParams(location.search)
+    if (pendingSearch) {
+      if (search.trim()) next.set('search', search.trim())
+      else next.delete('search')
+    }
     if (nextValue && !(toggle && query.get(key) === nextValue)) next.set(key, nextValue)
     else next.delete(key)
     next.delete('limit')
     next.delete('offset')
     if (key === 'library_id' || key === 'view') { next.delete('tv_series'); next.delete('tv_season') }
-    if (key === 'status') next.delete('search')
     if (key === 'sort') next.delete('order')
     navigate(`/items${next.size ? `?${next}` : ''}`)
   }
@@ -289,6 +299,7 @@ export function MediaWallPage() {
     setSearch(nextSearch)
     clearTimeout(searchTimer.current)
     searchTimer.current = setTimeout(() => {
+      searchTimer.current = undefined
       const next = new URLSearchParams(location.search)
       next.delete('tv_series')
       next.delete('tv_season')
@@ -310,17 +321,19 @@ export function MediaWallPage() {
   function clearFilters() {
     clearTimeout(searchTimer.current)
     const next = new URLSearchParams(location.search)
-    for (const key of ['library_id', 'status', 'scrape', 'favorite', 'genre', 'tag', 'studio', 'person', 'collection', 'source_protocol']) next.delete(key)
+    for (const key of ['library_id', 'status', 'scrape', 'favorite', 'genre', 'tag', 'studio', 'person', 'collection', 'source_protocol', 'year']) next.delete(key)
     navigate(`/items${next.size ? `?${next}` : ''}`)
   }
 
   function browseSeries(series: string, season: string) {
+    const previousSeries = query.get('tv_series') || ''
     const next = new URLSearchParams(location.search)
     if (series) next.set('tv_series', series)
     else next.delete('tv_series')
     if (season) next.set('tv_season', season)
     else next.delete('tv_season')
-    navigate(`/items${next.size ? `?${next}` : ''}`, { replace: true })
+    // 进入或退出剧集层级时使用 PUSH 支持浏览器返回到剧集网格；同一剧集内切换季号使用 REPLACE。
+    navigate(`/items${next.size ? `?${next}` : ''}`, { replace: Boolean(previousSeries) === Boolean(series) })
   }
 
   function shuffle() {
@@ -350,14 +363,16 @@ export function MediaWallPage() {
     setRandomPlaying(true)
     try {
       const randomQuery = apiQuery(location.search)
+      if (!randomQuery.get('status')) randomQuery.set('status', 'success')
       randomQuery.set('sort', 'random')
       randomQuery.set('seed', String((crypto.getRandomValues(new Uint32Array(1))[0]! & 0x7fffffff) || 1))
       randomQuery.set('limit', '1')
       randomQuery.set('offset', '0')
       const result = await catalogApi.items(randomQuery, controller.signal)
       if (controller.signal.aborted) return
+      const playableItems = items.filter((entry) => entry.Status === 'success' || entry.Status === 'manual')
       if (result.items[0]) playerMedia(result.items[0])
-      else if (items[0]) playerMedia(items[Math.floor(Math.random() * items.length)]!)
+      else if (playableItems[0]) playerMedia(playableItems[Math.floor(Math.random() * playableItems.length)]!)
       else showToast('未找到可播放的影片', 'error')
     } catch (cause) {
       if (!controller.signal.aborted) showToast(cause instanceof Error ? cause.message : '随机播放失败', 'error')
@@ -375,20 +390,44 @@ export function MediaWallPage() {
     setBusy(busyRef.current)
     try {
       if (kind === 'probe') showToast('正在探测…')
+      let nextStatus = ''
       if (kind === 'probe') showToast(probeSummary(await mediaApi.probe(id)))
       else if (kind === 'reread') {
-        const status = await mediaApi.reread(id)
-        showToast(`状态已更新：${statusText[status] || status}`)
+        nextStatus = await mediaApi.reread(id)
+        showToast(`状态已更新：${statusText[nextStatus] || nextStatus}`)
       } else {
         await mediaApi.remove(id)
         showToast('已删除影片及文件')
       }
       if (activeRef.current && owner === locationRef.current) {
-        markDirty()
         const request = requestRef.current
-        if (request?.isCurrent()) {
-          await wallRefresh(request.signal)
+        const currentParams = new URLSearchParams(locationRef.current.split('?')[1] || '')
+        const statusFilter = currentParams.get('status') || ''
+        if (kind === 'remove') {
+          wallRemoveItem(id)
           maybeLoadRef.current()
+        } else if (kind === 'reread' && statusFilter && nextStatus && statusFilter !== nextStatus) {
+          wallRemoveItem(id)
+          maybeLoadRef.current()
+        } else if (request?.isCurrent() && !currentParams.get('scrape')) {
+          try {
+            const detail = await catalogApi.detail(String(id), request.signal)
+            const nextTags: Record<string, string> = {}
+            for (const image of detail.images ?? []) {
+              if (image.ImageTag && !nextTags[image.ImageType]) nextTags[image.ImageType] = image.ImageTag
+            }
+            wallPatchItem(detail.movie, Object.keys(nextTags).length ? nextTags : undefined)
+          } catch {
+            markDirty()
+            await wallRefresh(request.signal)
+            maybeLoadRef.current()
+          }
+        } else {
+          markDirty()
+          if (request?.isCurrent()) {
+            await wallRefresh(request.signal)
+            maybeLoadRef.current()
+          }
         }
       }
     } catch (cause) {
@@ -399,7 +438,7 @@ export function MediaWallPage() {
       busyRef.current = next
       setBusy(next)
     }
-  }, [markDirty, showToast, wallRefresh])
+  }, [markDirty, showToast, wallPatchItem, wallRefresh, wallRemoveItem])
 
   const mediaType = query.get('media_type') || ''
   const activeStatus = query.get('status') || ''
@@ -436,13 +475,13 @@ export function MediaWallPage() {
 
       <div className="react-wall-controls">
         <div className="react-wall-type-tabs" role="tablist" aria-label="媒体类型">
-          <button type="button" role="tab" aria-selected={!mediaType} aria-pressed={!mediaType} onClick={() => goFilter('media_type', '')}>
+          <button type="button" role="tab" aria-selected={!mediaType} onClick={() => goFilter('media_type', '')}>
             <Layers3 size={14} aria-hidden="true" /><span>全部</span>{!mediaType && <small>{total.toLocaleString()}</small>}
           </button>
-          <button type="button" role="tab" aria-selected={mediaType === 'Movie'} aria-pressed={mediaType === 'Movie'} onClick={() => goFilter('media_type', 'Movie')}>
+          <button type="button" role="tab" aria-selected={mediaType === 'Movie'} onClick={() => goFilter('media_type', 'Movie')}>
             <Film size={14} aria-hidden="true" /><span>电影</span>{mediaType === 'Movie' && <small>{total.toLocaleString()}</small>}
           </button>
-          <button type="button" role="tab" aria-selected={mediaType === 'Episode'} aria-pressed={mediaType === 'Episode'} onClick={() => goFilter('media_type', 'Episode')}>
+          <button type="button" role="tab" aria-selected={mediaType === 'Episode'} onClick={() => goFilter('media_type', 'Episode')}>
             <Tv size={14} aria-hidden="true" /><span>剧集</span>{mediaType === 'Episode' && <small>{total.toLocaleString()}</small>}
           </button>
         </div>
@@ -455,11 +494,11 @@ export function MediaWallPage() {
               ? { ...current, UserData: { ...current.UserData, IsFavorite: favorite } } : current)} /> : null} />
       </div>
 
-      {televisionLibrary && !query.get('status') && !activeEntity && <div className="react-tv-view-tabs" role="tablist" aria-label="媒体视图">
-        <button type="button" role="tab" aria-selected={browseTelevision} aria-pressed={browseTelevision} onClick={() => goFilter('view', '')}>
+      {televisionLibrary && !query.get('status') && !activeEntity && !mediaType && <div className="react-tv-view-tabs" role="tablist" aria-label="媒体视图">
+        <button type="button" role="tab" aria-selected={browseTelevision} onClick={() => goFilter('view', '')}>
           {library?.Type === 'mixed' ? '影片与电视节目' : '电视节目'}
         </button>
-        <button type="button" role="tab" aria-selected={!browseTelevision} aria-pressed={!browseTelevision} onClick={() => goFilter('view', 'index')}>全部媒体索引</button>
+        <button type="button" role="tab" aria-selected={!browseTelevision} onClick={() => goFilter('view', 'index')}>全部媒体索引</button>
       </div>}
 
       {browseTelevision && library && <TelevisionBrowser key={library.Id} library={library.Id} search={query.get('search') || ''}

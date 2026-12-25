@@ -305,8 +305,8 @@ export function LibrariesPage() {
           <header><span className={`react-library-icon ${online ? 'online' : library.Type || 'movies'}`}><Icon size={19} /></span><div><strong>{library.Name}</strong><small>#{library.Id} · {online ? 'AVdb 在线资料库' : library.Type === 'tvshows' ? '电视节目' : library.Type === 'mixed' ? '混合内容' : '影片'}</small></div></header>
           <div className="react-library-paths">{paths.map((path, index) => <code key={path} data-lib-path={index + 1} title={path}><span>{paths.length > 1 ? `路径 ${index + 1}` : '路径'}</span>{path}</code>)}</div>
           {!online && <div className="react-library-switches">
-            <label><input type="checkbox" checked={library.ProxyEnabled === true} disabled={busyLibrary === library.Id || editing?.toString() === String(library.Id)} onChange={event => void togglePlayback(library, 'ProxyEnabled', event.currentTarget.checked)} />播放代理</label>
-            <label><input type="checkbox" checked={library.ResolveRedirects === true} disabled={busyLibrary === library.Id || editing?.toString() === String(library.Id)} onChange={event => void togglePlayback(library, 'ResolveRedirects', event.currentTarget.checked)} />解析直链</label>
+            <label><input type="checkbox" checked={library.ProxyEnabled === true} disabled={busyLibrary === library.Id || (editing !== null && editing !== 'new' && editing.Id === library.Id)} onChange={event => void togglePlayback(library, 'ProxyEnabled', event.currentTarget.checked)} />播放代理</label>
+            <label><input type="checkbox" checked={library.ResolveRedirects === true} disabled={busyLibrary === library.Id || (editing !== null && editing !== 'new' && editing.Id === library.Id)} onChange={event => void togglePlayback(library, 'ResolveRedirects', event.currentTarget.checked)} />解析直链</label>
           </div>}
           <footer>
             <Link className="react-detail-action" to={{ pathname: online ? '/r18' : '/items', search: `?library_id=${library.Id}` }}><Folder size={14} />浏览</Link>
@@ -539,10 +539,9 @@ export function SettingsPage() {
     ]
   }, [runtime.data])
   return <div>
-    <PageHeading title="设置" description="系统配置、运行状态与网盘连接。" />
-    <section className="react-page-panel"><PageHeading title="系统配置" description={config?.writable ? `配置文件：${config.config_path}` : '正在读取配置'} />
+    <section className="react-page-panel"><PageHeading title="系统配置" description={config ? (config.writable ? `配置文件：${config.config_path}` : `配置文件只读：${config.config_path || '当前部署不支持在线写入'}`) : '正在读取配置'} />
       <PageState loading={configRead.loading && !config} error={configRead.error} empty={false} retry={() => void configRead.load()} label="配置" />
-      {config && <ConfigEditor state={config} onSaved={next => setConfig(next)} onReload={async () => {
+      {config && <ConfigEditor state={config} onSaved={next => { setConfig(next); void runtime.load() }} onReload={async () => {
         const next = await configRead.loadData()
         if (!next) throw new Error('重新加载配置失败')
         setConfig(next)

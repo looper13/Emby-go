@@ -1,7 +1,9 @@
 import {
   Activity, CirclePlus, Clock3, Folder, KeyRound, Radar, Settings, Sparkles, UserRound, Users,
 } from 'lucide-react'
+import { Suspense } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { AppLoading } from '../AppLoading'
 import { useReactAuthStore } from '../auth-store'
 import './settings-shell.css'
 
@@ -53,7 +55,7 @@ export function SettingsShell() {
           </nav>
         )}
         <div className="miyabi-settings-content">
-          <Outlet />
+          <Suspense fallback={<AppLoading />}><Outlet /></Suspense>
         </div>
       </div>
     </div>

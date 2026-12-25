@@ -19,7 +19,7 @@ import { parseJavdbListFavorites, parseJavdbListMovies, parseJavdbMatch, parseJa
 import { parseR18Page, parseR18Tags, parseR18Video, r18Api, safeR18URL } from '../src/api/r18'
 import { entityIdOf, numberUnlessInTitle, titleCarriesNumber } from '../src/lib/media'
 import { manualPayload } from '../src/lib/manual'
-import { readR18CatalogQuery, serializeR18CatalogQuery } from '../src/composables/r18-catalog'
+import { readR18CatalogQuery, serializeR18CatalogQuery } from '../src/lib/r18-catalog'
 import tasksFixture from './fixtures/json/tasks.json'
 import probesFixture from './fixtures/json/probe.json'
 import settingsFixture from './fixtures/json/settings.json'

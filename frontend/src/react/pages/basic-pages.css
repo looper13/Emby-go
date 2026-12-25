@@ -130,6 +130,17 @@
 .react-page-field input::placeholder,
 .react-page-field textarea::placeholder { color: var(--console-muted); }
 
+@media (max-width: 760px) {
+  .react-page-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .react-page-field input:not([type="checkbox"]):not([type="radio"]),
+  .react-page-field select,
+  .react-page-field textarea {
+    font-size: 16px;
+  }
+}
+
 .react-page-check {
   min-width: 0;
   min-height: 32px;
@@ -310,6 +321,22 @@
   font: 700 24px/1.2 var(--font-sans, sans-serif);
   font-variant-numeric: tabular-nums;
 }
+.react-page-stat.is-link {
+  text-decoration: none;
+  transition: border-color var(--console-dur) var(--console-ease),
+    background-color var(--console-dur) var(--console-ease);
+}
+.react-page-stat.is-link:hover {
+  border-color: var(--console-line-strong);
+  background: var(--console-hover);
+}
+.react-page-table-wrap td a {
+  color: inherit;
+  text-decoration: none;
+}
+.react-page-table-wrap td a:hover {
+  text-decoration: underline;
+}
 
 /* ------------------------------------------------------------------ 媒体库货架 / 收藏页 */
 .miyabi-shelf {
@@ -376,6 +403,13 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 20px;
   }
+  :root[data-card-size="compact"] .react-favorites-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+  :root[data-card-size="large"] .react-favorites-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (min-width: 1280px) {
@@ -383,6 +417,13 @@
   .react-favorites-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 24px;
+  }
+  :root[data-card-size="compact"] .react-favorites-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 18px;
+  }
+  :root[data-card-size="large"] .react-favorites-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -508,7 +549,11 @@
   transition: opacity 0.16s ease, background-color 0.16s ease;
 }
 .react-favorite-card:hover .react-favorite-remove,
+.react-favorite-card:focus-within .react-favorite-remove,
 .react-favorite-remove:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .react-favorite-remove { opacity: 1; }
+}
 .react-favorite-remove:hover { color: #fda4af; background: rgba(0, 0, 0, 0.78); }
 
 .react-page-auth-sections { min-width: 0; max-width: 900px; }

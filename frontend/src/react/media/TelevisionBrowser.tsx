@@ -55,6 +55,11 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
     }
   }, [library, scope, search])
 
+  const requestedSeasonRef = useRef(requestedSeason)
+  requestedSeasonRef.current = requestedSeason
+  const onBrowseRef = useRef(onBrowse)
+  onBrowseRef.current = onBrowse
+
   const loadSeasons = useCallback(async () => {
     if (!series) return
     const current = scope.begin()
@@ -68,13 +73,14 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
       if (!current.isCurrent()) return
       setSelected(item)
       setSeasons(result.items)
-      const chosen = result.items.find((entry) => entry.Id === requestedSeason)?.Id
+      const targetSeason = requestedSeasonRef.current
+      const chosen = result.items.find((entry) => entry.Id === targetSeason)?.Id
         ?? result.items.find((entry) => entry.IndexNumber > 0)?.Id
         ?? result.items[0]?.Id
         ?? ''
       setSeason(chosen)
-      if (requestedSeason && chosen !== requestedSeason) {
-        onBrowse(item.Id, chosen)
+      if (targetSeason && chosen !== targetSeason) {
+        onBrowseRef.current(item.Id, chosen)
         setLoading(false)
         return
       }
@@ -91,7 +97,7 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
         setLoading(false)
       }
     }
-  }, [library, load, onBrowse, requestedSeason, scope, series])
+  }, [library, load, scope, series])
 
   const enter = useCallback(() => {
     setSelected(undefined)
@@ -110,6 +116,29 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
     return () => scope.cancel()
   }, [enter, scope, revision])
 
+  const lastRequestedSeasonRef = useRef(requestedSeason)
+
+  // 同一剧集内切换季号（含清空为默认季或传入非法季号）时仅拉取对应季单集列表，保留剧集头与季标签栏不失焦。
+  useEffect(() => {
+    const previousRequested = lastRequestedSeasonRef.current
+    lastRequestedSeasonRef.current = requestedSeason
+    if (previousRequested === requestedSeason) return
+    if (!series || !selected || selected.Id !== series || !seasons.length) return
+    const defaultMain = seasons.find((entry) => entry.IndexNumber > 0)?.Id ?? seasons[0]?.Id ?? ''
+    const chosen = requestedSeason
+      ? seasons.find((entry) => entry.Id === requestedSeason)?.Id ?? defaultMain
+      : defaultMain
+    if (requestedSeason && chosen !== requestedSeason) {
+      setSeason(chosen)
+      onBrowseRef.current(selected.Id, chosen)
+      return
+    }
+    if (chosen && chosen !== season) {
+      setSeason(chosen)
+      void load(false, selected, chosen)
+    }
+  }, [load, requestedSeason, season, seasons, selected, series])
+
   function select(item: TelevisionItem) {
     if (item.Type === 'Episode') onOpen(Number(item.Id))
     else onBrowse(item.Id, '')
@@ -127,7 +156,8 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
       <div className="react-tv-heading">
         {(selected || series) && <button className="react-icon-button" type="button" title="返回电视节目" aria-label="返回电视节目" onClick={back}><ArrowLeft size={16} /></button>}
         <h3>{title}</h3>
-        {selected && <FavoriteToggleButton itemId={selected.Id} favorite={selected.Favorite} label={selected.Name} />}
+        {selected && <FavoriteToggleButton itemId={selected.Id} favorite={selected.Favorite} label={selected.Name}
+          onChanged={(favorite) => setSelected((current) => current ? { ...current, Favorite: favorite } : current)} />}
         <span className="react-tv-count">{total} {selected ? '集' : '部'}</span>
       </div>
 
@@ -139,7 +169,8 @@ export function TelevisionBrowser({ library, search, revision, series = '', seas
       {selected && season && <div className="react-tv-season-favorite">
         <strong>{seasons.find((entry) => entry.Id === season)?.Name}</strong>
         <FavoriteToggleButton itemId={season} favorite={seasons.find((entry) => entry.Id === season)?.Favorite}
-          label={seasons.find((entry) => entry.Id === season)?.Name} />
+          label={seasons.find((entry) => entry.Id === season)?.Name}
+          onChanged={(favorite) => setSeasons((current) => current.map((entry) => entry.Id === season ? { ...entry, Favorite: favorite } : entry))} />
       </div>}
 
       {error && <p className="react-tv-error" role="alert">{error}<button type="button" onClick={retry}><RefreshCw size={13} />重试</button></p>}

@@ -15,15 +15,48 @@ interface Props {
   onClose: () => void
 }
 
+/**
+ * 将秒数格式化为 `MM:SS` 或 `H:MM:SS` 播放时间字符串。
+ *
+ * @param seconds 非负播放秒数。
+ * @returns 格式化后的时间字符串。
+ */
 function clock(seconds: number) {
   const value = Math.max(0, Math.floor(seconds))
-  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  const secs = String(value % 60).padStart(2, '0')
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`
 }
 
+/**
+ * 拼接带当前登录用户 ID 的 Emby 用户级接口路径。
+ *
+ * @param suffix `/Users/{userId}/` 之后的子路径。
+ * @returns 完整请求路径；未登录时抛出错误。
+ */
 function userPath(suffix: string) {
   const id = useReactAuthStore.getState().user?.Id
   if (!id) throw new Error('登录已失效')
   return `/Users/${encodeURIComponent(id)}/${suffix}`
+}
+
+/**
+ * 校验并提取服务端音轨重封装会话响应字段，防止异常字段产生 `NaN` 偏移量。
+ *
+ * @param raw 服务端 `POST /Videos/{id}/Playback` 原始响应。
+ * @returns 经类型校验的重封装会话描述。
+ */
+function parseRemuxResponse(raw: unknown): { SessionId: string; Url: string; StartTimeTicks: number } {
+  if (!raw || typeof raw !== 'object') throw new Error('重封装会话响应无效')
+  const record = raw as Record<string, unknown>
+  const sessionId = typeof record.SessionId === 'string' ? record.SessionId : ''
+  const url = typeof record.Url === 'string' ? record.Url : ''
+  const startTimeTicks = typeof record.StartTimeTicks === 'number' && Number.isFinite(record.StartTimeTicks)
+    ? record.StartTimeTicks
+    : 0
+  if (!sessionId || !url) throw new Error('重封装会话响应缺少播放地址')
+  return { SessionId: sessionId, Url: url, StartTimeTicks: startTimeTicks }
 }
 
 export function PlayerDialog({ options, onClose }: Props) {
@@ -43,7 +76,10 @@ export function PlayerDialog({ options, onClose }: Props) {
   const [remuxSession, setRemuxSession] = useState('')
   const [duration, setDuration] = useState(0)
   const [position, setPosition] = useState(0)
+  const [dragPosition, setDragPosition] = useState<number | null>(null)
+  const draggingSeekRef = useRef(false)
   const seekRef = useRef<(seek: number) => void>(() => {})
+  const trackFeatureMedia = Boolean(options.itemId) && options.kind !== 'trailer'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -64,6 +100,8 @@ export function PlayerDialog({ options, onClose }: Props) {
     let disableNativeSubtitles = false
     let began = false
     let resumed = false
+    let lastReportedTicks = -1
+    const isMediaItem = Boolean(options.itemId) && options.kind !== 'trailer'
     const baseOptions = { ...options }
 
     // Captured once: effect cleanup must never re-query a node React may already have moved or dropped,
@@ -84,7 +122,7 @@ export function PlayerDialog({ options, onClose }: Props) {
     }
 
     function reportProgress(stopped = false) {
-      if (useReactAuthStore.getState().token !== mountedToken.current) return
+      if (!isMediaItem || useReactAuthStore.getState().token !== mountedToken.current) return
       if (!stopped && remuxID && options.itemId) {
         void apiClient.request(`/Videos/${encodeURIComponent(options.sourceItemId || options.itemId)}/Playback/${encodeURIComponent(remuxID)}`, {
           auth: 'required', method: 'PATCH', readOnly: true,
@@ -92,16 +130,19 @@ export function PlayerDialog({ options, onClose }: Props) {
       }
       const video = session?.player.video
       if (!began || !options.itemId || !video || !Number.isFinite(video.currentTime) || video.currentTime <= 0) return
+      const ticks = Math.round((offset + video.currentTime) * 10_000_000)
+      if (!stopped && video.paused && ticks === lastReportedTicks) return
+      lastReportedTicks = ticks
       void apiClient.request(`/Sessions/Playing/${stopped ? 'Stopped' : 'Progress'}`, {
         auth: 'required', method: 'POST', json: {
           ItemId: options.itemId,
-          PositionTicks: Math.round((offset + video.currentTime) * 10_000_000),
+          PositionTicks: ticks,
         },
       }).catch(() => {})
     }
 
     async function markPlayed() {
-      if (!active || useReactAuthStore.getState().token !== mountedToken.current || !options.itemId) return
+      if (!isMediaItem || !active || useReactAuthStore.getState().token !== mountedToken.current || !options.itemId) return
       try {
         await apiClient.request(userPath(`PlayedItems/${encodeURIComponent(options.itemId)}`), { auth: 'required', method: 'POST' })
       } catch { /* Progress reporting must not interrupt playback. */ }
@@ -227,17 +268,17 @@ export function PlayerDialog({ options, onClose }: Props) {
     }
 
     async function chooseAudio(value: string, seek?: number) {
-      if (changingAudioRef.current || !options.itemId || !value.startsWith('server:')) return
+      if (changingAudioRef.current || !isMediaItem || !options.itemId || !value.startsWith('server:')) return
       changingAudioRef.current = true
       setTrackError('')
       setChangingAudio(true)
       const state = playbackState()
       const start = seek ?? offset + (state?.time ?? 0)
       try {
-        const result = await apiClient.request(`/Videos/${encodeURIComponent(options.sourceItemId || options.itemId)}/Playback`, {
+        const result = parseRemuxResponse(await apiClient.request(`/Videos/${encodeURIComponent(options.sourceItemId || options.itemId)}/Playback`, {
           auth: 'required', method: 'POST', readOnly: true, signal: controller.signal,
           json: { AudioStreamIndex: Number(value.slice(7)), StartTimeTicks: Math.round(start * 10_000_000), PreviousSession: remuxID },
-        }) as { SessionId: string; Url: string; StartTimeTicks: number }
+        }))
         if (!active) return
         remuxID = result.SessionId
         offset = result.StartTimeTicks / 10_000_000
@@ -265,7 +306,7 @@ export function PlayerDialog({ options, onClose }: Props) {
     seekRef.current = (seek) => { void chooseAudio(selectedAudio, seek) }
 
     function keyboard(event: KeyboardEvent) {
-      if (document.getElementById('scrape-overlay')) return
+      if (document.getElementById('scrape-overlay') || document.getElementById('global-search-dialog')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -293,7 +334,7 @@ export function PlayerDialog({ options, onClose }: Props) {
 
     async function start() {
       try {
-        if (options.itemId) {
+        if (isMediaItem && options.itemId) {
           try {
             source = parsePlaybackSource(await apiClient.request(`/Items/${encodeURIComponent(options.sourceItemId || options.itemId)}/PlaybackInfo`, {
               auth: 'required', method: 'POST', readOnly: true, signal: controller.signal,
@@ -315,7 +356,7 @@ export function PlayerDialog({ options, onClose }: Props) {
           }
         }
         if (!session) await mountPlayback(baseOptions)
-        if (active && options.itemId) progressTimer = setInterval(() => reportProgress(), 10_000)
+        if (active && isMediaItem) progressTimer = setInterval(() => reportProgress(), 10_000)
       } catch {
         if (active) {
           showToast('播放器加载失败，请刷新后重试', 'error')
@@ -331,7 +372,7 @@ export function PlayerDialog({ options, onClose }: Props) {
       controller.abort()
       subtitleRequest?.abort()
       clearSubtitle()
-      if (useReactAuthStore.getState().token === mountedToken.current && remuxID && options.itemId) {
+      if (isMediaItem && useReactAuthStore.getState().token === mountedToken.current && remuxID && options.itemId) {
         void apiClient.request(`/Videos/${encodeURIComponent(options.sourceItemId || options.itemId)}/Playback/${encodeURIComponent(remuxID)}`, {
           auth: 'required', method: 'DELETE', readOnly: true,
         }).catch(() => {})
@@ -371,14 +412,40 @@ export function PlayerDialog({ options, onClose }: Props) {
             {!trackHost && <div className="react-player-loading" role="status"><LoaderCircle size={19} aria-hidden="true" />
               <span>{changingAudio ? '正在准备所选音轨…' : '正在加载播放器…'}</span></div>}
           </div>
-          {trackHost && options.itemId && (changingAudio || trackError || remuxSession) && (
+          {trackHost && trackFeatureMedia && (changingAudio || trackError || remuxSession) && (
             <div className="react-player-track-toolbar" onKeyDown={stopTrackEvent} onClick={(event) => event.stopPropagation()}>
               {changingAudio && <span role="status">正在切换音轨…</span>}
               {trackError && <span className="react-player-track-error" role="alert">{trackError}</span>}
               {remuxSession && duration > 0 && <label className="react-player-track-seek">播放位置
-                <input aria-label="重封装播放位置" type="range" min="0" max={Math.max(0, duration - 1)} step="1" value={position} disabled={changingAudio}
-                  onChange={(event) => seekRef.current(Number(event.currentTarget.value))} />
-                <span>{clock(position)} / {clock(duration)}</span>
+                <input
+                  aria-label="重封装播放位置"
+                  type="range"
+                  min="0"
+                  max={Math.max(0, duration - 1)}
+                  step="1"
+                  value={dragPosition ?? position}
+                  disabled={changingAudio}
+                  onPointerDown={() => { draggingSeekRef.current = true }}
+                  onPointerUp={() => {
+                    if (!draggingSeekRef.current) return
+                    draggingSeekRef.current = false
+                    if (dragPosition !== null) {
+                      const target = dragPosition
+                      setDragPosition(null)
+                      seekRef.current(target)
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    draggingSeekRef.current = false
+                    setDragPosition(null)
+                  }}
+                  onChange={(event) => {
+                    const target = Number(event.currentTarget.value)
+                    if (draggingSeekRef.current) setDragPosition(target)
+                    else seekRef.current(target)
+                  }}
+                />
+                <span>{clock(dragPosition ?? position)} / {clock(duration)}</span>
               </label>}
             </div>
           )}

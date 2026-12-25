@@ -1,5 +1,6 @@
 import { Film, X } from 'lucide-react'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { numberUnlessInTitle } from '../lib/media'
 import { useReactPreferencesStore } from './preferences-store'
 import { useReactScrapePreviewStore } from './scrape-preview-store'
@@ -23,6 +24,7 @@ export function ScrapePreviewDialog() {
   const error = useReactScrapePreviewStore((state) => state.error)
   const overwrite = useReactScrapePreviewStore((state) => state.overwrite)
   const select = useReactScrapePreviewStore((state) => state.select)
+  const retry = useReactScrapePreviewStore((state) => state.retry)
   const setOverwrite = useReactScrapePreviewStore((state) => state.setOverwrite)
   const confirm = useReactScrapePreviewStore((state) => state.confirm)
   const close = useReactScrapePreviewStore((state) => state.close)
@@ -37,10 +39,11 @@ export function ScrapePreviewDialog() {
     closeButton.current?.focus()
 
     function keyboard(event: KeyboardEvent) {
+      if (document.getElementById('global-search-dialog')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()
-        close()
+        if (!useReactScrapePreviewStore.getState().writing) close()
         return
       }
       if (event.key !== 'Tab' || !shell.current) return
@@ -68,7 +71,7 @@ export function ScrapePreviewDialog() {
   if (!current) return null
 
   function closeFromBackdrop(event: MouseEvent<HTMLDivElement>) {
-    if (event.target === event.currentTarget) close()
+    if (event.target === event.currentTarget && !writing) close()
   }
 
   const candidateButtons = preview?.candidates.map((candidate) => {
@@ -82,21 +85,21 @@ export function ScrapePreviewDialog() {
     </button>
   })
 
-  return <div id="scrape-overlay" className="scrape-overlay" onClick={closeFromBackdrop}>
+  return createPortal(<div id="scrape-overlay" className="scrape-overlay react-theme-scope" onMouseDown={closeFromBackdrop}>
     <div ref={shell} className="scrape-modal"
       role="dialog" aria-modal="true" aria-labelledby="scrape-preview-title">
       <div className="scrape-head">
         <strong id="scrape-preview-title">刮削预览与确认</strong>
-        <button ref={closeButton} id="scrape-close" className="icon-btn" type="button" title="取消 (Esc)" aria-label="取消 (Esc)" onClick={close}>
+        <button ref={closeButton} id="scrape-close" className="icon-btn" type="button" title="取消 (Esc)" aria-label="取消 (Esc)" disabled={writing} onClick={() => close()}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
       <div id="scrape-body" className="scrape-body">
         {error && <p className="hint is-error" role="alert">
-          {error} <button className="btn btn-sm" type="button" onClick={() => void useReactScrapePreviewStore.getState().open(current.movieId, current.confirmed)}>重试</button>
+          {error} <button className="btn btn-sm" type="button" disabled={writing} onClick={() => void retry()}>重试</button>
         </p>}
         {loading && <p className="hint" role="status">{preview ? '正在读取详情…' : '正在搜索候选…'}</p>}
-        {preview && !preview.candidates.length && <p className="hint">没有搜到候选（搜索词：{preview.query || '—'}）。可先在详情里补番号，或在 NFO 里填好番号后重试。</p>}
+        {preview && !preview.candidates.length && <p className="hint">没有搜到候选（搜索词：{preview.query || '—'}）。可在详情页点击「编辑信息」修正标题或番号，或在 NFO 中补充番号后重试。</p>}
         {preview?.candidates.length ? <div className="scrape-cols">
           <div className="scrape-col-candidates">
             <p className="hint scrape-query-hint">候选 {preview.candidates.length} 条 · 搜索词 <code>{preview.query}</code>
@@ -137,11 +140,11 @@ export function ScrapePreviewDialog() {
       <div className="scrape-foot">
         {inspect && <label className="switch-lg"><input id="scrape-force" type="checkbox" checked={overwrite} disabled={writing}
           onChange={(event) => setOverwrite(event.currentTarget.checked)} /> 强制覆盖（不勾选 = 只补缺失）</label>}
-        <button id="scrape-cancel-btn" className="btn" type="button" onClick={close}>取消</button>
+        <button id="scrape-cancel-btn" className="btn" type="button" disabled={writing} onClick={() => close()}>取消</button>
         <button id="scrape-confirm" className="btn btn-accent" type="button" disabled={!inspect || loading || writing || mutationBusy} onClick={() => void confirm()}>
           {writing ? '正在写入…' : '确认写入'}
         </button>
       </div>
     </div>
-  </div>
+  </div>, document.body)
 }

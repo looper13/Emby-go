@@ -10,6 +10,7 @@ import type { LibraryDto } from '../../api/contracts'
 import { scrapeApi, type ActorImportPreview, type Candidate, type ScrapeSettings, type SourceTest } from '../../api/scrape'
 import { scheduledApi, type ScheduledPayload, type ScheduledTask } from '../../api/scheduled'
 import { useAdminRead } from '../hooks/use-admin-read'
+import { useBeforeUnload, useConfirmLeave } from '../hooks/use-confirm-leave'
 import { usePageRequest } from '../hooks/use-page-request'
 import { useAppRuntimeStore } from '../app-store'
 import { useReactPreferencesStore } from '../preferences-store'
@@ -113,7 +114,9 @@ function AvatarSettings({ settings, onSave, onTest, setDirty, busy, testing }: {
 export function ActorsPage() {
   const toast = useAppRuntimeStore(state => state.showToast)
   const hideImages = useReactPreferencesStore(state => state.hideImages)
-  const tasks = useReactTasksStore()
+  const mutationBusy = useReactTasksStore(state => state.mutationBusy)
+  const scrapeSubmitting = useReactTasksStore(state => state.scrape.submitting)
+  const runScrapeTask = useReactTasksStore(state => state.scrape.run)
   const taskRevision = useReactTasksStore(state => state.revision)
   const [libraryId, setLibraryId] = useState(0)
   const [status, setStatus] = useState<ActorStatus>('all')
@@ -127,6 +130,9 @@ export function ActorsPage() {
   const [importError, setImportError] = useState('')
   const [avatarSaving, setAvatarSaving] = useState(false)
   const [testing, setTesting] = useState(false)
+  const importScope = usePageRequest()
+  useConfirmLeave(avatarDirty, '放弃未保存的头像来源设置？', avatarSaving)
+  useBeforeUnload(avatarDirty)
   const settingsRead = useAdminRead(async signal => {
     const [settings, libs] = await Promise.all([scrapeApi.settings(signal), adminApi.libraries(signal)])
     return { settings, libraries: libs.items ?? [] }
@@ -175,12 +181,18 @@ export function ActorsPage() {
     finally { setTesting(false) }
   }
   async function checkImport() {
+    const request = importScope.begin()
     setImportLoading(true); setImportError(''); setImportPreview(undefined)
-    const controller = new AbortController()
-    try { setImportPreview(await scrapeApi.importPreview(controller.signal)) }
-    catch (cause) { setImportError(cause instanceof Error ? cause.message : '检查旧头像失败') }
-    finally { setImportLoading(false) }
+    try {
+      const preview = await scrapeApi.importPreview(request.signal)
+      if (request.isCurrent()) setImportPreview(preview)
+    } catch (cause) {
+      if (request.isCurrent()) setImportError(cause instanceof Error ? cause.message : '检查旧头像失败')
+    } finally {
+      if (request.isCurrent()) setImportLoading(false)
+    }
   }
+  useEffect(() => () => importScope.cancel(), [importScope])
 
   return <div className="miyabi-page">
     <header className="miyabi-page-header">
@@ -189,7 +201,7 @@ export function ActorsPage() {
         <p>浏览演员详细信息、头像来源与作品</p>
       </div>
     </header>
-    <section className="react-page-panel"><PageHeading title="演员头像管理" description={`头像来源：${sourceName} · 批量任务按所选媒体库筛选候选，不受搜索或分页影响。`} action={<button className="react-primary-button actor-avatar-start" type="button" disabled={tasks.mutationBusy || avatarDirty || avatarSaving || !settingsRead.data?.settings.avatar_configured || !actorData?.stats.total} onClick={() => void tasks.scrape.run({ library_id: libraryId }, true)}><Sparkles size={14} /><span>{tasks.scrape.submitting ? '正在启动…' : '一键补齐头像'}</span></button>} />
+    <section className="react-page-panel"><PageHeading title="演员头像管理" description={`头像来源：${sourceName} · 批量任务按所选媒体库筛选候选，不受搜索或分页影响。`} action={<button className="react-primary-button actor-avatar-start" type="button" disabled={mutationBusy || avatarDirty || avatarSaving || !settingsRead.data?.settings.avatar_configured || !actorData?.stats.total} onClick={() => void runScrapeTask({ library_id: libraryId }, true)}><Sparkles size={14} /><span>{scrapeSubmitting ? '正在启动…' : '一键补齐头像'}</span></button>} />
       <PageState loading={settingsRead.loading} error={settingsRead.error} empty={false} retry={() => void settingsRead.load()} label="头像设置" />
       {!settingsRead.data?.settings.avatar_configured && settingsRead.data && <p className="react-page-banner warning">请先保存可用的头像来源配置。GFriends 无需 MetaTube Token。</p>}
       {avatarDirty && <p className="react-page-banner warning" role="status">头像设置有未保存修改，请保存或恢复后再启动批量任务。</p>}
@@ -201,14 +213,14 @@ export function ActorsPage() {
     </section>
 
     {settingsRead.data && <details className="react-actor-config actor-config" id="actor-config"><summary>头像来源与存储设置</summary><div className="react-actor-config-body">
-      <AvatarSettings settings={settingsRead.data.settings} onSave={saveAvatar} onTest={testGfriends} setDirty={setAvatarDirty} busy={avatarSaving || testing || tasks.mutationBusy || settingsRead.loading} testing={testing} />
+      <AvatarSettings settings={settingsRead.data.settings} onSave={saveAvatar} onTest={testGfriends} setDirty={setAvatarDirty} busy={avatarSaving || testing || mutationBusy || settingsRead.loading} testing={testing} />
       <section className="react-page-panel"><PageHeading title="旧头像导入" description="按当前演员姓名复制可用图片；保留原文件与影片 NFO。" />
         <p className="react-page-mono" data-private-path>{settingsRead.data.settings.avatars_dir || '(默认旧头像目录)'}</p>
-        <button id="actor-import-preview" className="react-detail-action" type="button" disabled={avatarDirty || avatarSaving || importLoading || tasks.mutationBusy} onClick={() => void checkImport()}><Search size={14} />{importLoading ? '正在检查…' : '检查可导入头像'}</button>
+        <button id="actor-import-preview" className="react-detail-action" type="button" disabled={avatarDirty || avatarSaving || importLoading || mutationBusy} onClick={() => void checkImport()}><Search size={14} />{importLoading ? '正在检查…' : '检查可导入头像'}</button>
         {importError && <p className="react-page-banner danger" role="alert">{importError}</p>}
         {importPreview && <><p id="actor-import-summary" className="react-page-muted" role="status">待导入 {importPreview.ready} · 已存在 {importPreview.existing} · 冲突 {importPreview.conflicts} · 损坏 {importPreview.damaged} · 无旧图 {importPreview.missing}</p>
           {importPreview.samples.length > 0 && <ul>{importPreview.samples.map(sample => <li key={sample}>{sample}</li>)}</ul>}
-          <button id="actor-import-start" className="react-primary-button" type="button" disabled={avatarDirty || !importPreview.ready || tasks.mutationBusy} onClick={() => void tasks.scrape.run({}, 'import')}><Plus size={14} /><span>开始复制导入</span></button>
+          <button id="actor-import-start" className="react-primary-button" type="button" disabled={avatarDirty || !importPreview.ready || mutationBusy} onClick={() => void runScrapeTask({}, 'import')}><Plus size={14} /><span>开始复制导入</span></button>
         </>}
       </section>
     </div></details>}
@@ -236,7 +248,14 @@ export function ActorsPage() {
                 <span>{actor.movie_count} 部影片</span>
               </div>
             </Link>
-            <FavoriteToggleButton itemId={id} favorite={actor.favorite === true} label={actor.name} />
+            <FavoriteToggleButton itemId={id} favorite={actor.favorite === true} label={actor.name} onChanged={favorite => {
+              if (!actorsRead.active()) return
+              if (favoritesOnly && !favorite) void actorsRead.load()
+              else actorsRead.setData(current => current ? {
+                ...current,
+                items: current.items.map(entry => entry.name === actor.name ? { ...entry, favorite } : entry),
+              } : current)
+            }} />
           </article>
         })}</div>
         {(actorData.total > pageSize || offset > 0) && <nav className="react-page-pager" aria-label="演员分页">
@@ -251,7 +270,8 @@ export function ActorsPage() {
 
 export function ScrapePage() {
   const toast = useAppRuntimeStore(state => state.showToast)
-  const tasks = useReactTasksStore()
+  const mutationBusy = useReactTasksStore(state => state.mutationBusy)
+  const runScrapeTask = useReactTasksStore(state => state.scrape.run)
   const revision = useReactTasksStore(state => state.revision)
   const read = useAdminRead(async signal => {
     const [settings, libraries] = await Promise.all([scrapeApi.settings(signal), adminApi.libraries(signal)])
@@ -268,6 +288,8 @@ export function ScrapePage() {
   const [countError, setCountError] = useState('')
   const candidatesScope = usePageRequest()
   const dirty = Boolean(draft && JSON.stringify(draft) !== baseline)
+  useConfirmLeave(dirty, '放弃未保存的刮削设置？', saving)
+  useBeforeUnload(dirty)
 
   useEffect(() => { if (read.data) { const next = safeScrapeDraft(read.data.settings); setDraft(next); setBaseline(JSON.stringify(next)) } }, [read.data])
   const loadCandidates = useCallback(async (library: number, missing: boolean) => {
@@ -300,12 +322,11 @@ export function ScrapePage() {
   }
   if (!draft && read.data) return null
   return <div>
-    <PageHeading title="刮削" description="影片元数据来源、翻译与批量执行。" />
     <PageState loading={read.loading && !read.data} error={read.error} empty={false} retry={() => void read.load()} label="刮削配置" />
     {draft && read.data && <>
       <section className="react-page-panel"><PageHeading title="影片刮削配置" description="刮削写入影片 NFO 和本地资源；密钥字段留空表示保留已保存凭据。" action={<div className="react-page-actions">
-        <button id="test-metatube" className="react-detail-action" type="button" disabled={saving || testing.has('metatube')} onClick={() => void test('metatube')}><RefreshCw size={14} />测试 MetaTube</button>
-        <button id="test-translate" className="react-detail-action" type="button" disabled={saving || testing.has('translate')} onClick={() => void test('translate')}><RefreshCw size={14} />测试翻译</button>
+        <button id="test-metatube" className="react-detail-action" type="button" title={dirty ? '请先保存修改后再测试连接' : undefined} disabled={dirty || saving || testing.has('metatube')} onClick={() => void test('metatube')}><RefreshCw size={14} />测试 MetaTube</button>
+        <button id="test-translate" className="react-detail-action" type="button" title={dirty ? '请先保存修改后再测试连接' : undefined} disabled={dirty || saving || testing.has('translate')} onClick={() => void test('translate')}><RefreshCw size={14} />测试翻译</button>
       </div>} />
         <form className="react-page-form" onSubmit={event => void save(event)}>
           <label className="react-page-field full">MetaTube 地址<input type="url" value={draft.metatube_url} disabled={saving} onChange={event => patch('metatube_url', event.currentTarget.value)} /></label>
@@ -333,7 +354,7 @@ export function ScrapePage() {
         <div className="react-page-toolbar"><label className="react-page-field">媒体库<select id="sc-lib" value={libraryId} onChange={event => setLibraryId(Number(event.currentTarget.value))}><option value={0}>全部媒体库</option>{read.data.libraries.map(library => <option key={library.Id} value={library.Id}>{library.Name}</option>)}</select></label>
           <label className="react-page-check"><input id="sc-only-missing" type="checkbox" checked={onlyMissing} onChange={event => setOnlyMissing(event.currentTarget.checked)} />仅处理缺失元数据</label>
           <label className="react-page-check"><input id="sc-force" type="checkbox" checked={force} onChange={event => setForce(event.currentTarget.checked)} />本次强制覆盖</label>
-          <button id="scrape-start" className="react-primary-button" type="button" disabled={tasks.mutationBusy || count === 0 || dirty} onClick={() => void tasks.scrape.run({ library_id: libraryId, only_missing: onlyMissing, overwrite: force })}><Sparkles size={14} /><span>开始刮削</span></button>
+          <button id="scrape-start" className="react-primary-button" type="button" disabled={mutationBusy || count === 0 || dirty} onClick={() => void runScrapeTask({ library_id: libraryId, only_missing: onlyMissing, overwrite: force })}><Sparkles size={14} /><span>开始刮削</span></button>
         </div>
         <BackgroundProgress kind="scrape" />
       </section>
@@ -358,8 +379,9 @@ export function ScheduledPage() {
     const [scheduled, libraries] = await Promise.all([scheduledApi.list(signal), adminApi.libraries(signal)])
     return { ...scheduled, libraries: libraries.items ?? [] }
   })
+  const pollScope = usePageRequest()
   const toast = useAppRuntimeStore(state => state.showToast)
-  const tasks = useReactTasksStore()
+  const restoreAllTasks = useReactTasksStore(state => state.restoreAll)
   const revision = useReactTasksStore(state => state.revision)
   const initialRevision = useRef(revision)
   const editingId = useReactScheduledStore(state => state.editingId)
@@ -370,6 +392,12 @@ export function ScheduledPage() {
   const [cronStatus, setCronStatus] = useState('标准 5 段（分 时 日 月 周）或 @daily/@hourly 等描述符。')
   const [cronInvalid, setCronInvalid] = useState(false)
   const editing = read.data?.items.find(task => task.id === editingId) ?? null
+  const scheduleDirty = useMemo(() => {
+    const baseline = editing ? scheduleDraft(editing) : emptySchedule
+    return JSON.stringify(draft) !== JSON.stringify(baseline)
+  }, [draft, editing])
+  useConfirmLeave(scheduleDirty, '放弃未保存的计划任务草稿？', Boolean(busyKey))
+  useBeforeUnload(scheduleDirty)
   useEffect(() => {
     if (revision === initialRevision.current) return
     initialRevision.current = revision
@@ -398,10 +426,50 @@ export function ScheduledPage() {
   }, [draft.cron])
   const running = read.data?.items.some(task => task.last_status === 'running') ?? false
   useEffect(() => {
-    if (!running) return
-    const timer = setInterval(() => void read.load(), 1500)
-    return () => clearInterval(timer)
-  }, [running, read.load])
+    if (!running) {
+      pollScope.cancel()
+      return
+    }
+    let stopped = false
+    let timer: number | undefined
+    const scheduleNext = () => {
+      if (stopped) return
+      const delay = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 8000 : 1500
+      timer = window.setTimeout(() => { void pollOnce() }, delay)
+    }
+    const pollOnce = async () => {
+      if (stopped) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        scheduleNext()
+        return
+      }
+      const request = pollScope.begin()
+      try {
+        const scheduled = await scheduledApi.list(request.signal)
+        if (!stopped && request.isCurrent() && read.active()) {
+          read.setData(current => current ? { ...current, ...scheduled } : current)
+        }
+      } catch {
+        /* 后台轮询忽略瞬时网络错误，等待下一周期重试 */
+      } finally {
+        if (!stopped && request.isCurrent()) scheduleNext()
+      }
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer)
+        void pollOnce()
+      }
+    }
+    scheduleNext()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stopped = true
+      if (timer !== undefined) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      pollScope.cancel()
+    }
+  }, [pollScope, read, running])
 
   function edit(task?: ScheduledTask) {
     const id = task?.id ?? null
@@ -438,16 +506,15 @@ export function ScheduledPage() {
     setBusyKey(`${kind}:${task.id}`)
     try {
       await scheduledApi.action(task.id, kind)
-      if (kind === 'run') { toast('已触发执行，可在「任务」页查看进度'); void tasks.restoreAll() }
+      if (kind === 'run') { toast('已触发执行，可在「任务」页查看进度'); void restoreAllTasks() }
       else if (kind === 'delete') { if (editingId === task.id) edit(); toast('计划任务已删除') }
-      else toast(`计划任务已${task.enabled ? '启用' : '禁用'}`)
+      else toast(`计划任务已${!task.enabled ? '启用' : '禁用'}`)
       await read.load()
     } catch (cause) { toast(cause instanceof Error ? cause.message : '计划任务操作失败', 'error'); if (read.active()) await read.load() }
     finally { setBusyKey('') }
   }
   const types = read.data?.types ?? {}
   return <div>
-    <PageHeading title="计划任务" description="按 cron 定时执行扫描、探测与刮削。" />
     <PageState loading={read.loading && !read.data} error={read.error} empty={false} retry={() => void read.load()} label="计划任务" />
     <section className="react-page-panel"><PageHeading title={editing ? `编辑计划任务 · ${editing.name}` : '新建计划任务'} description="任务到点后自动执行并立即生效；上轮未结束时会跳过下一次触发。" action={editing ? <button className="react-detail-action" type="button" disabled={!!busyKey} onClick={() => edit()}><RotateCcw size={14} />取消编辑</button> : undefined} />
       {read.data && <form className="react-page-form" onSubmit={event => void submit(event)}>

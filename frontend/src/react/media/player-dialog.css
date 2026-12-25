@@ -22,6 +22,10 @@
 }
 
 .react-player-shell {
+  --player-fg: #fafafa;
+  --player-fg-muted: rgba(255, 255, 255, 0.72);
+  --player-line: rgba(255, 255, 255, 0.16);
+  --player-accent: #60a5fa;
   position: relative;
   width: min(1600px, 96vw);
   max-height: calc(100dvh - 2 * clamp(8px, 2.2vw, 28px));
@@ -30,7 +34,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-xl, 16px);
-  color: #fafafa;
+  color: var(--player-fg);
   color-scheme: dark;
   background: #000;
   box-shadow: var(--shadow-dialog);
@@ -52,8 +56,8 @@
 }
 
 .react-player-title-wrap { display: flex; align-items: center; gap: var(--sp-2, 8px); min-width: 0; flex: 1; }
-.react-player-title-wrap > svg { flex: 0 0 auto; color: var(--accent); opacity: .9; }
-.react-player-title-wrap strong { overflow: hidden; color: var(--text); font: 400 var(--fs-base, 14px)/1.35 var(--font-sans, sans-serif); text-overflow: ellipsis; white-space: nowrap; }
+.react-player-title-wrap > svg { flex: 0 0 auto; color: var(--player-accent); opacity: .95; }
+.react-player-title-wrap strong { overflow: hidden; color: var(--player-fg); font: 500 var(--fs-base, 14px)/1.35 var(--font-sans, sans-serif); text-overflow: ellipsis; white-space: nowrap; }
 
 /* 关闭钮：圆形 34px */
 .react-player-close {
@@ -63,15 +67,15 @@
   flex: 0 0 34px;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--line-overlay);
+  border: 1px solid var(--player-line);
   border-radius: var(--radius-pill, 999px);
-  color: var(--text);
-  background: rgba(255, 255, 255, .08);
+  color: var(--player-fg);
+  background: rgba(255, 255, 255, .1);
   cursor: pointer;
   transition: background-color var(--dur-fast, .14s) var(--ease, ease), color var(--dur-fast, .14s) var(--ease, ease);
 }
-.react-player-close:hover { color: #fff; background: rgba(255, 255, 255, .2); }
-.react-player-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.react-player-close:hover { color: #fff; background: rgba(255, 255, 255, .22); }
+.react-player-close:focus-visible { outline: 2px solid var(--player-accent); outline-offset: 2px; }
 
 /* 舞台 */
 .react-player-body { position: relative; display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
@@ -113,14 +117,14 @@
   margin: 0;
   padding: 10px var(--sp-4, 16px);
   transform: translate(-50%, -50%);
-  border: 1px solid var(--line-overlay);
+  border: 1px solid var(--player-line);
   border-radius: var(--radius-sm);
-  color: var(--text);
+  color: var(--player-fg);
   background: rgba(20, 20, 20, .95);
   font-size: var(--fs-xs, 12px);
   pointer-events: none;
 }
-.react-player-loading svg { color: var(--accent); animation: react-player-spin 1s linear infinite; }
+.react-player-loading svg { color: var(--player-accent); animation: react-player-spin 1s linear infinite; }
 
 /* 轨道工具条：贴在舞台底部中央 */
 .react-player-track-toolbar {
@@ -134,17 +138,17 @@
   gap: var(--sp-2, 8px) var(--sp-3, 12px);
   width: min(560px, calc(100% - 2 * var(--sp-5, 20px)));
   padding: 10px var(--sp-4, 16px);
-  border: 1px solid var(--line-overlay);
+  border: 1px solid var(--player-line);
   border-radius: var(--radius-sm);
-  color: var(--text);
+  color: var(--player-fg);
   background: rgba(20, 20, 20, .95);
   font-size: var(--fs-xs, 12px);
 }
-.react-player-track-error { flex-basis: 100%; color: var(--danger-text); font-weight: 600; }
+.react-player-track-error { flex-basis: 100%; color: #fda4af; font-weight: 600; }
 .react-player-track-toolbar .react-player-track-seek { flex-basis: 100%; display: flex; align-items: center; gap: var(--sp-2, 8px); min-width: 0; white-space: nowrap; }
-.react-player-track-seek input { flex: 1; min-width: 30px; accent-color: var(--accent); }
-.react-player-track-seek input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.react-player-track-seek span { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.react-player-track-seek input { flex: 1; min-width: 30px; accent-color: var(--player-accent); }
+.react-player-track-seek input:focus-visible { outline: 2px solid var(--player-accent); outline-offset: 2px; }
+.react-player-track-seek span { color: var(--player-fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 body.player-open { overflow: hidden; }
 

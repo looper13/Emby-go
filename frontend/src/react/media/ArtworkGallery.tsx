@@ -1,3 +1,4 @@
+import { Film } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArtworkLightbox } from './ArtworkLightbox'
 import './artwork-gallery.css'
@@ -7,6 +8,36 @@ interface Props {
   originalSources?: string[]
   hidden?: boolean
   label?: string
+}
+
+/**
+ * 剧照缩略图按钮内容：图片加载失败时退化为清晰占位提示而非破损图标。
+ *
+ * @param props 缩略图地址与序号。
+ * @param props.source 图片 URL。
+ * @param props.index 0 基剧照序号。
+ * @returns 图像或失败占位节点。
+ */
+function ArtworkThumbImage({ source, index }: { source: string; index: number }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [source])
+  if (failed) {
+    return (
+      <span className="react-detail-image-placeholder" role="img" aria-label={`剧照 ${index + 1} 加载失败`}>
+        <Film size={22} aria-hidden="true" />
+      </span>
+    )
+  }
+  return (
+    <img
+      src={source}
+      alt={`剧照 ${index + 1}`}
+      loading="lazy"
+      fetchPriority="low"
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  )
 }
 
 export function ArtworkGallery({ sources, originalSources = sources, hidden = false, label = '剧照' }: Props) {
@@ -43,7 +74,7 @@ export function ArtworkGallery({ sources, originalSources = sources, hidden = fa
         {sources.map((source, index) => <button key={`${index}:${source}`} ref={element => { triggers.current[index] = element }}
           type="button" className="react-detail-artwork-thumb" title={`查看剧照 ${index + 1}`} aria-label={`查看剧照 ${index + 1}`}
           onClick={() => { originIndex.current = index; setActive(index) }}>
-          <img src={source} alt={`剧照 ${index + 1}`} loading="lazy" fetchPriority="low" decoding="async" />
+          <ArtworkThumbImage source={source} index={index} />
         </button>)}
       </div>
     </section>

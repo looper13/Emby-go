@@ -8,7 +8,7 @@ export function parseBackgroundProgress(value: unknown): BackgroundProgress {
 }
 const path = (kind: BackgroundKind) => kind === 'probe' ? 'probe/media' : 'scrape';
 export const backgroundApi = {
-  async progress(kind: BackgroundKind, signal: AbortSignal) { return parseBackgroundProgress(await apiClient.request(`/api/admin/${path(kind)}/progress`, { auth: 'required', signal })); },
+  async progress(kind: BackgroundKind, signal: AbortSignal) { return parseBackgroundProgress(await apiClient.request(`/api/admin/${path(kind)}/progress`, { auth: 'required', signal, timeoutMs: 12_000 })); },
   async start(kind: BackgroundKind, avatar: boolean | 'import', json: Record<string, unknown>, signal: AbortSignal) {
     const v = record(await apiClient.request(`/api/admin/${kind === 'probe' ? path(kind) : avatar === 'import' ? 'actors/import' : avatar ? 'scrape/avatars' : 'scrape/run'}`, { auth: 'required', method: 'POST', json, signal }));
     return { total: count(v.total), message: optionalString(v.message) };

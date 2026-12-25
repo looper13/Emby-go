@@ -49,11 +49,12 @@ export function WallFilters({
     value('status') ? { key: 'status', label: `入库：${statusText[value('status')] || value('status')}` } : null,
     value('scrape') ? { key: 'scrape', label: `刮削：${scrapeStates.find(([key]) => key === value('scrape'))?.[1] || value('scrape')}` } : null,
     value('favorite') === 'true' ? { key: 'favorite', label: '仅收藏' } : null,
+    value('year') ? { key: 'year', label: `年份：${value('year')}` } : null,
+    value('source_protocol') ? { key: 'source_protocol', label: `协议：${value('source_protocol').toUpperCase()}` } : null,
   ].filter((filter): filter is { key: string; label: string } => filter !== null)
   const sort = value('sort') || 'datecreated'
   const order = value('order') || (sort === 'title' ? 'asc' : 'desc')
-  const activeCount = Number(Boolean(value('library_id'))) + Number(Boolean(value('status')))
-    + Number(Boolean(value('scrape'))) + Number(value('favorite') === 'true') + Number(Boolean(activeEntity))
+  const activeCount = activeFilters.length + Number(Boolean(activeEntity))
 
   return (
     <section className="wall-filters-workspace" aria-label="媒体筛选">

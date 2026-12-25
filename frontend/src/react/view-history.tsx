@@ -92,7 +92,18 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
       positionByKey.current.set(location.key, 0)
     } else if (navigationType === 'PUSH') {
       currentPosition.current += 1
-      positionByKey.current.set(location.key, currentPosition.current)
+      const nextPos = currentPosition.current
+      // 回退后再次发生 PUSH 时，清理已废弃的未来分支索引，避免旧分支路径干扰 backTo 判断。
+      for (const pos of Array.from(visited.current)) {
+        if (pos >= nextPos) {
+          visited.current.delete(pos)
+          pathByPosition.current.delete(pos)
+        }
+      }
+      for (const [key, pos] of Array.from(positionByKey.current.entries())) {
+        if (pos >= nextPos && key !== location.key) positionByKey.current.delete(key)
+      }
+      positionByKey.current.set(location.key, nextPos)
     } else if (navigationType === 'REPLACE') {
       positionByKey.current.set(location.key, currentPosition.current)
     } else {
@@ -118,36 +129,60 @@ export function ViewHistoryProvider({ children, wallCount = () => 0 }: Props) {
   }, [])
 
   useEffect(() => {
-    let frame = 0
+    let scrollTimer = 0
+    let focusFrame = 0
     const scrollRestoration = window.history.scrollRestoration
     if (scrollRestoration) window.history.scrollRestoration = 'manual'
-    const scheduleSave = () => {
+    const clearPending = () => {
+      if (scrollTimer) {
+        window.clearTimeout(scrollTimer)
+        scrollTimer = 0
+      }
+      if (focusFrame) {
+        cancelFrame(focusFrame)
+        focusFrame = 0
+      }
+    }
+    // 滚动期间采用 160ms 防抖合并写盘，避免每帧调用 history.replaceState 触发 Safari/WebKit 频率限制（100 次 / 30s）。
+    const scheduleScrollSave = () => {
       const routeKey = route.current.key
-      if (frame) cancelFrame(frame)
-      frame = requestFrame(() => {
-        frame = 0
+      if (scrollTimer) window.clearTimeout(scrollTimer)
+      scrollTimer = window.setTimeout(() => {
+        scrollTimer = 0
+        if (route.current.key === routeKey && isCurrentHistoryEntry(routeKey)) saveCurrent()
+      }, 160)
+    }
+    const scheduleFocusSave = () => {
+      const routeKey = route.current.key
+      if (focusFrame) cancelFrame(focusFrame)
+      focusFrame = requestFrame(() => {
+        focusFrame = 0
         if (route.current.key === routeKey && isCurrentHistoryEntry(routeKey)) saveCurrent()
       })
     }
-    const saveBeforeAction = () => saveCurrent()
+    const saveBeforeAction = () => {
+      clearPending()
+      saveCurrent()
+    }
     const readPopState = (event: PopStateEvent) => {
-      if (frame) cancelFrame(frame)
-      frame = 0
+      clearPending()
       popTarget.current = { key: historyEntryKey(event.state), position: readViewPosition(event.state?.__embyView) }
     }
-    window.addEventListener('scroll', scheduleSave, { passive: true })
+    window.addEventListener('scroll', scheduleScrollSave, { passive: true })
     window.addEventListener('popstate', readPopState)
+    window.addEventListener('pagehide', saveBeforeAction)
     window.addEventListener('beforeunload', saveBeforeAction)
-    document.addEventListener('focusin', scheduleSave)
+    document.addEventListener('focusin', scheduleFocusSave)
     document.addEventListener('click', saveBeforeAction, true)
     document.addEventListener('submit', saveBeforeAction, true)
     return () => {
-      if (frame) cancelFrame(frame)
+      clearPending()
       if (scrollRestoration) window.history.scrollRestoration = scrollRestoration
-      window.removeEventListener('scroll', scheduleSave)
+      window.removeEventListener('scroll', scheduleScrollSave)
       window.removeEventListener('popstate', readPopState)
+      window.removeEventListener('pagehide', saveBeforeAction)
       window.removeEventListener('beforeunload', saveBeforeAction)
-      document.removeEventListener('focusin', scheduleSave)
+      document.removeEventListener('focusin', scheduleFocusSave)
       document.removeEventListener('click', saveBeforeAction, true)
       document.removeEventListener('submit', saveBeforeAction, true)
     }

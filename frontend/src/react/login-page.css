@@ -106,6 +106,11 @@
   font: 400 13px/1.5 var(--font-sans, sans-serif);
 }
 
+.auth-root.react-auth-page .auth-error.is-info {
+  color: var(--ok-text, #047857);
+  background: var(--ok-soft, rgba(16, 185, 129, 0.14));
+}
+
 .auth-root.react-auth-page .auth-form .btn {
   width: 100%;
   min-height: 36px;

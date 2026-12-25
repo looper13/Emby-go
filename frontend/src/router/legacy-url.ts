@@ -4,6 +4,7 @@ const pages = new Set([
 ]);
 const filterKeys = new Set([
   'library_id', 'status', 'search', 'sort', 'order', 'source_protocol',
+  'media_type',
   'genre', 'tag', 'studio', 'person', 'collection', 'scrape', 'limit', 'offset',
   'year',
   'view', 'tv_series', 'tv_season', 'favorite', 'type',

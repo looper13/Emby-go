@@ -243,7 +243,14 @@
 *::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
 ::-webkit-scrollbar-corner { background: transparent; }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html {
+  min-height: 100%;
   scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
   font-family: var(--font-sans);
@@ -321,6 +328,15 @@ select {
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
 select {
   height: var(--control-h);
+  padding: 0 10px;
+}
+
+@media (max-width: 760px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 textarea {

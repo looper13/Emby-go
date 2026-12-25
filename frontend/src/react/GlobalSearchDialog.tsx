@@ -6,12 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { actorsApi, type ActorEntry } from '../api/actors'
-import { adminApi } from '../api/admin'
 import { catalogApi } from '../api/catalog'
 import type { LibraryDto, MovieDto } from '../api/contracts'
 import { entityIdOf } from '../lib/media'
 import { imageURL } from '../lib/image-url'
 import { useReactAuthStore } from './auth-store'
+import { useReactMediaWallStore } from './media-wall-store'
 import { useReactPreferencesStore } from './preferences-store'
 import './global-search.css'
 
@@ -31,10 +31,22 @@ const quickNavItems: Array<SearchResultItem & { adminOnly?: boolean }> = [
   { key: 'nav:items', category: 'nav', title: '媒体墙', subtitle: '全部已入库影片与单集', icon: Film, target: '/items' },
   { key: 'nav:favorites', category: 'nav', title: '我的收藏', subtitle: '标有爱心的影片与演员', icon: Heart, target: '/favorites' },
   { key: 'nav:actors', category: 'nav', title: '演职人员', subtitle: '演员列表与头像管理', icon: Users, target: '/actors', adminOnly: true },
-  { key: 'nav:tv', category: 'nav', title: '电视节目', subtitle: '剧集与季集浏览', icon: Tv, target: '/items?view=' },
+  { key: 'nav:tv', category: 'nav', title: '电视节目', subtitle: '剧集与季集浏览', icon: Tv, target: '/items?media_type=Episode' },
   { key: 'nav:settings', category: 'nav', title: '系统设置', subtitle: '转码、监控与运行状态', icon: Settings, target: '/settings', adminOnly: true },
   { key: 'nav:scheduled', category: 'nav', title: '计划任务', subtitle: '定时扫描与刮削排程', icon: Clock3, target: '/scheduled', adminOnly: true },
 ]
+
+/**
+ * 生成媒体库对应的跳转目标路径：在线 AVdb 资料库直达 `/r18`，其余进入 `/items`。
+ *
+ * @param library 媒体库元数据条目。
+ * @returns 前端路由跳转路径与查询参数。
+ */
+function libraryTarget(library: LibraryDto): string {
+  return library.SourceType === 'avdb_javdb'
+    ? `/r18?library_id=${library.Id}`
+    : `/items?library_id=${library.Id}`
+}
 
 function movieSubtitle(movie: MovieDto) {
   const parts = movie.television
@@ -53,7 +65,6 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
   const activeRequest = useRef<AbortController | undefined>(undefined)
   const libraryRequest = useRef<AbortController | undefined>(undefined)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const libraryCache = useRef<LibraryDto[]>([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(false)
   const [movies, setMovies] = useState<MovieDto[]>([])
@@ -69,16 +80,13 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
   onCloseRef.current = onClose
 
   const loadLibraries = useCallback((signal: AbortSignal) => {
-    if (libraryCache.current.length > 0) return
     libraryRequest.current?.abort()
     const controller = new AbortController()
     libraryRequest.current = controller
     signal.addEventListener('abort', () => controller.abort(), { once: true })
-    void adminApi.libraries(controller.signal).then((result) => {
+    void useReactMediaWallStore.getState().readLibraries(controller.signal).then((visible) => {
       if (controller.signal.aborted) return
-      const next = result.items ?? []
-      libraryCache.current = next
-      setLibraries(next)
+      setLibraries(visible)
     }).catch(() => {
       if (!controller.signal.aborted) setLibraries([])
     })
@@ -94,12 +102,18 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
 
   const results = useMemo<SearchResultItem[]>(() => {
     if (!term) {
+      const tvLibrary = libraries.find((library) => library.Type === 'tvshows')
       const libraryResults = libraries.slice(0, 4).map((library): SearchResultItem => ({
         key: `lib:${library.Id}`, category: 'library', title: library.Name,
         subtitle: library.Path || (library.SourceType === 'avdb_javdb' ? 'AVdb 在线资料库' : ''),
-        library, target: `/items?library_id=${library.Id}`,
+        library, target: libraryTarget(library),
       }))
-      return [...libraryResults, ...quickNavItems.filter((item) => !item.adminOnly || administrator)]
+      const navResults = quickNavItems
+        .filter((item) => !item.adminOnly || administrator)
+        .map((item) => item.key === 'nav:tv' && tvLibrary
+          ? { ...item, target: `/items?library_id=${tvLibrary.Id}` }
+          : item)
+      return [...libraryResults, ...navResults]
     }
     return [
       ...movies.map((movie): SearchResultItem => ({
@@ -114,7 +128,7 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
       ...matchedLibraries.map((library): SearchResultItem => ({
         key: `lib:${library.Id}`, category: 'library', title: library.Name,
         subtitle: library.Path || (library.SourceType === 'avdb_javdb' ? 'AVdb 在线资料库' : ''),
-        library, target: `/items?library_id=${library.Id}`,
+        library, target: libraryTarget(library),
       })),
     ]
   }, [actors, administrator, libraries, matchedLibraries, movies, term])
@@ -184,9 +198,12 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
       const controller = new AbortController()
       activeRequest.current = controller
       setLoading(true)
+      const actorPromise = administrator
+        ? actorsApi.list({ library_id: 0, search: searchTerm, status: 'all', offset: 0, limit: 4 }, controller.signal)
+        : Promise.resolve({ items: [] as ActorEntry[], total: 0, stats: { total: 0, ready: 0, missing: 0 } })
       void Promise.allSettled([
         catalogApi.items(new URLSearchParams({ search: searchTerm, limit: '6' }), controller.signal),
-        actorsApi.list({ library_id: 0, search: searchTerm, status: 'all', offset: 0, limit: 4 }, controller.signal),
+        actorPromise,
       ]).then(([wallResult, actorResult]) => {
         if (controller.signal.aborted || queryRef.current.trim() !== searchTerm) return
         if (wallResult.status === 'fulfilled') {
@@ -201,7 +218,7 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
     }, 160)
     searchTimer.current = timer
     return () => clearTimeout(timer)
-  }, [open, query])
+  }, [administrator, open, query])
 
   useEffect(() => {
     if (!open || !results[selectedIndex]) return
@@ -214,8 +231,10 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
+      event.stopPropagation()
       onCloseRef.current()
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -264,7 +283,8 @@ export function GlobalSearchDialog({ open, onClose }: { open: boolean; onClose: 
     <div ref={shell} id="global-search-dialog" className="search-modal" role="dialog" aria-modal="true" aria-label="全局搜索" onKeyDown={handleKeyDown}>
       <div className="search-header">
         <Search className="search-header-icon" size={20} aria-hidden="true" />
-        <input ref={input} className="search-input" type="text" value={query} placeholder="搜索影片、剧集、演员、媒体库..."
+        <input ref={input} className="search-input" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
+          value={query} placeholder="搜索影片、剧集、演员、媒体库..."
           aria-label="全局搜索" aria-controls="global-search-results"
           aria-activedescendant={results[selectedIndex] ? `global-search-result-${selectedIndex}` : undefined}
           autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.currentTarget.value)} />

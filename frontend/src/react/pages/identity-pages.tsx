@@ -7,7 +7,7 @@ import { useAdminRead } from '../hooks/use-admin-read'
 import { useAppRuntimeStore } from '../app-store'
 import { useReactAuthStore } from '../auth-store'
 import { useReactMediaWallStore } from '../media-wall-store'
-import { useConfirmLeave } from '../hooks/use-confirm-leave'
+import { useBeforeUnload, useConfirmLeave } from '../hooks/use-confirm-leave'
 import { PageHeading, PageState } from './PageState'
 import './basic-pages.css'
 import './identity-pages.css'
@@ -20,7 +20,9 @@ function passwordError(password: string) {
 
 export function AccountPage() {
   const { data, setData, loading, error, load, active } = useAdminRead(accountApi.get)
-  const auth = useReactAuthStore()
+  const administrator = useReactAuthStore((state) => state.user?.Policy.IsAdministrator === true)
+  const authToken = useReactAuthStore((state) => state.token)
+  const clearSession = useReactAuthStore((state) => state.clearSession)
   const toast = useAppRuntimeStore((state) => state.showToast)
   const navigate = useNavigate()
   const clearWall = useReactMediaWallStore((state) => state.clear)
@@ -41,11 +43,13 @@ export function AccountPage() {
   }, [data?.user.Name, data?.policy.EnableAllFolders, data?.policy.EnabledFolders])
   const policyDirty = Boolean(data && (allFolders !== data.policy.EnableAllFolders || !equalFolders(folders, data.policy.EnabledFolders)))
   const credentialsDirty = Boolean(data && (username !== data.user.Name || currentPassword || newPassword || confirmation))
-  const allowLeave = useConfirmLeave(policyDirty || credentialsDirty, '放弃未保存的账号设置？')
+  const busy = savingPolicy || savingCredentials
+  const allowLeave = useConfirmLeave(policyDirty || credentialsDirty, '放弃未保存的账号设置？', busy)
+  useBeforeUnload(policyDirty || credentialsDirty)
 
   async function savePolicy(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!data || savingPolicy || !auth.user?.Policy.IsAdministrator) return
+    if (!data || savingPolicy || !administrator) return
     setSavingPolicy(true)
     setFormError('')
     const policy: LibraryPolicy = { EnableAllFolders: allFolders, EnabledFolders: [...folders] }
@@ -67,16 +71,16 @@ export function AccountPage() {
     if (newPassword !== confirmation) { setFormError('两次输入的新密码不一致'); return }
     if (newPassword && passwordError(newPassword)) { setFormError('新密码至少 9 个字符且不超过 72 字节'); return }
     if (!window.confirm('保存账号后，所有已登录设备都需要重新登录。继续？')) return
-    const token = auth.token
+    const token = authToken
     setSavingCredentials(true)
     try {
       const nextUsername = username.trim()
       await accountApi.update({ Username: nextUsername, CurrentPassword: currentPassword, NewPassword: newPassword })
-      if (!active() || auth.token !== token) return
+      if (!active() || useReactAuthStore.getState().token !== token) return
       setUsername(nextUsername)
       setData(current => current ? { ...current, user: { ...current.user, Name: nextUsername } } : current)
       setCurrentPassword(''); setNewPassword(''); setConfirmation('')
-      auth.clearSession(token)
+      clearSession(token)
       toast('账号已更新，请重新登录')
       allowLeave(true)
       try { await navigate('/login', { replace: true }) }
@@ -85,14 +89,12 @@ export function AccountPage() {
     finally { setSavingCredentials(false) }
   }
 
-  const busy = savingPolicy || savingCredentials
   return <div className="react-page-auth-sections">
-    <PageHeading title="我的账号" description="媒体库访问权限与登录凭据。" />
     <PageState loading={loading && !data} error={error} empty={false} retry={() => void load()} label="账号" />
     {data && <>
       {formError && <p className="react-page-banner danger" role="alert">{formError}</p>}
-      <section className="react-page-panel"><PageHeading title="媒体库访问权限" description={auth.user?.Policy.IsAdministrator ? '变更会清空本地浏览快照，下次浏览时重新读取授权内容。' : '管理员可以调整媒体库授权。'} />
-        {auth.user?.Policy.IsAdministrator ? <form onSubmit={(event) => void savePolicy(event)}>
+      <section className="react-page-panel"><PageHeading title="媒体库访问权限" description={administrator ? '变更会清空本地浏览快照，下次浏览时重新读取授权内容。' : '管理员可以调整媒体库授权。'} />
+        {administrator ? <form onSubmit={(event) => void savePolicy(event)}>
           <label className="react-page-check"><input type="checkbox" checked={allFolders} disabled={busy} onChange={(event) => setAllFolders(event.currentTarget.checked)} />允许访问所有媒体库</label>
           <fieldset className="react-page-access-list" disabled={allFolders || busy}><legend>指定媒体库</legend>
             {data.libraries.map((library) => <label className="react-page-check" key={library.Id}><input type="checkbox" checked={folders.includes(library.Id)} onChange={(event) => { const checked = event.currentTarget.checked; setFolders(current => checked ? [...current, library.Id] : current.filter(id => id !== library.Id)) }} />{library.Name}</label>)}
@@ -119,7 +121,10 @@ export function AccountPage() {
 
 export function UsersPage() {
   const { data, setData, loading, error, load, loadData, active } = useAdminRead(usersApi.list)
-  const auth = useReactAuthStore()
+  const administrator = useReactAuthStore((state) => state.user?.Policy.IsAdministrator === true)
+  const currentUserId = useReactAuthStore((state) => state.user?.Id)
+  const authToken = useReactAuthStore((state) => state.token)
+  const clearSession = useReactAuthStore((state) => state.clearSession)
   const toast = useAppRuntimeStore((state) => state.showToast)
   const clearWall = useReactMediaWallStore((state) => state.clear)
   const navigate = useNavigate()
@@ -175,7 +180,7 @@ export function UsersPage() {
   }
   async function saveAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!data || busy || !auth.user?.Policy.IsAdministrator) return
+    if (!data || busy || !administrator) return
     const name = username.trim()
     setFormError('')
     if (Array.from(name).length < 3 || Array.from(name).length > 64) { setFormError('用户名须为 3-64 个字符'); return }
@@ -184,7 +189,7 @@ export function UsersPage() {
     const user = selected
     if (!creating && !user) return
     if (!creating && !window.confirm(`保存后，${user!.Name} 的已登录会话将失效。继续？`)) return
-    const token = auth.token
+    const token = authToken
     setBusy(true)
     try {
       if (creating) {
@@ -195,9 +200,9 @@ export function UsersPage() {
         await usersApi.update(user.Id, { Username: name, NewPassword: password, IsDisabled: disabled })
         if (!active()) return
         replaceUser({ ...user, Name: name, Policy: { ...user.Policy, IsDisabled: disabled } })
-        if (user.Id === auth.user?.Id) {
+        if (user.Id === currentUserId) {
           setUsername(name)
-          auth.clearSession(token); toast('账号已更新，请重新登录')
+          clearSession(token); toast('账号已更新，请重新登录')
           allowLeave(true)
           try { await navigate('/login', { replace: true }) }
           finally { allowLeave(false) }
@@ -208,7 +213,7 @@ export function UsersPage() {
   }
   async function savePolicy(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selected || busy || !auth.user?.Policy.IsAdministrator) return
+    if (!selected || busy || !administrator) return
     setBusy(true); setFormError('')
     const policy = { EnableAllFolders: allFolders, EnabledFolders: [...folders] }
     try {
@@ -216,13 +221,13 @@ export function UsersPage() {
       if (!active()) return
       setData(current => current ? { ...current, users: current.users.map(user => user.Id === selected.Id
         ? { ...user, Policy: { ...user.Policy, ...policy } } : user) } : current)
-      if (selected.Id === auth.user?.Id) clearWall()
+      if (selected.Id === currentUserId) clearWall()
       toast('媒体库权限已保存')
     } catch (cause) { if (active()) setFormError(cause instanceof Error ? cause.message : '保存权限失败') }
     finally { setBusy(false) }
   }
   async function removeUser() {
-    if (!selected || selected.Id === '1' || busy || !auth.user?.Policy.IsAdministrator
+    if (!selected || selected.Id === '1' || busy || !administrator
       || !window.confirm(`删除用户 ${selected.Name} 及其收藏和播放记录？媒体文件不会删除。`)) return
     setBusy(true); setFormError('')
     try { await usersApi.remove(selected.Id); if (active()) { await load(); setSelectedId(''); setCreating(false); toast('用户已删除') } }
@@ -233,6 +238,7 @@ export function UsersPage() {
     : Boolean(selected && (username !== selected.Name || disabled !== selected.Policy.IsDisabled || password || confirmation))
   const policyDirty = Boolean(selected && (allFolders !== selected.Policy.EnableAllFolders || !equalFolders(folders, selected.Policy.EnabledFolders)))
   const allowLeave = useConfirmLeave(credentialDirty || policyDirty, '放弃未保存的用户设置？', busy)
+  useBeforeUnload(credentialDirty || policyDirty)
 
   return <div>
     <PageHeading title="用户管理" description="管理 Emby-go 本地账号、登录凭据与媒体库授权。" />

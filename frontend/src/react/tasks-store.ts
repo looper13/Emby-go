@@ -67,6 +67,20 @@ let scanCompletionAnnounced = false
 let scanObservedRunning = false
 let runtimeRefs = 0
 let detachAuthListener: (() => void) | undefined
+let detachVisibilityListener: (() => void) | undefined
+
+/**
+ * 计算考虑标签页可见性后的轮询间隔：后台隐藏标签页拉长到至少 10 秒以降低空转请求。
+ *
+ * @param baseMs 前台标准轮询毫秒数。
+ * @returns 实际定时器延迟毫秒数。
+ */
+function visiblePollDelay(baseMs: number): number {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return Math.max(baseMs, 10_000)
+  }
+  return baseMs
+}
 
 function backgroundKindName(kind: BackgroundKind) {
   return kind === 'probe' ? '探测' : '刮削'
@@ -161,7 +175,7 @@ export const useReactTasksStore = create<TasksState>()((set, get) => {
       return true
     }).catch(() => {
       if (epoch !== scanGeneration || controller.signal.aborted) return false
-      scanFailures = Math.min(3, scanFailures + 1)
+      scanFailures += 1
       updateScan({ unavailable: true })
       return false
     }).finally(() => {
@@ -179,8 +193,11 @@ export const useReactTasksStore = create<TasksState>()((set, get) => {
     const pending = (async () => {
       const ok = await readScanProgress()
       if (epoch !== scanGeneration) return
-      if (!ok || get().busy) {
-        scanTimer = setTimeout(() => { scanTimer = undefined; void tickScan() }, Math.min(4800, 600 * 2 ** scanFailures))
+      // 未观察到正在运行的扫描且连续失败达到 4 次时停止无限重试，避免后端离线时在后台永久空转。
+      const keepRetrying = !ok && (scanObservedRunning || get().submitting || scanFailures < 4)
+      if (get().busy || keepRetrying) {
+        const backoff = Math.min(4800, 600 * 2 ** Math.min(3, scanFailures))
+        scanTimer = setTimeout(() => { scanTimer = undefined; void tickScan() }, visiblePollDelay(backoff))
       } else {
         clearTimeout(scanHide)
         if (get().visible) scanHide = setTimeout(() => { updateScan({ visible: false }); scanHide = undefined }, 4000)
@@ -234,13 +251,15 @@ export const useReactTasksStore = create<TasksState>()((set, get) => {
       }
     }).catch(() => {
       if (epoch !== runtime.generation || controller.signal.aborted) return
-      runtime.failures = Math.min(runtime.failures + 1, 3)
+      runtime.failures += 1
       updateBackground(kind, { unavailable: true })
     }).finally(() => {
       if (runtime.reading === promise) runtime.reading = undefined
       if (epoch !== runtime.generation) return
-      if (get()[kind].busy || get()[kind].unavailable) {
-        runtime.timer = setTimeout(() => { runtime.timer = undefined; void pollBackground(kind) }, Math.min(interval * 2 ** runtime.failures, 8000))
+      const keepRetrying = get()[kind].unavailable && (runtime.tracking || get()[kind].submitting || runtime.failures < 4)
+      if (get()[kind].busy || keepRetrying) {
+        const backoff = Math.min(interval * 2 ** Math.min(runtime.failures, 3), 8000)
+        runtime.timer = setTimeout(() => { runtime.timer = undefined; void pollBackground(kind) }, visiblePollDelay(backoff))
       }
     })
     runtime.reading = promise
@@ -401,6 +420,19 @@ export function activateTasksRuntime(): () => void {
       useReactTasksStore.getState().reset()
       if (state.token && isAdmin) void useReactTasksStore.getState().restoreAll()
     })
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return
+      const currentAuth = useReactAuthStore.getState()
+      if (!currentAuth.token || !currentAuth.user?.Policy.IsAdministrator) return
+      const currentTasks = useReactTasksStore.getState()
+      if (currentTasks.busy || currentTasks.unavailable) void currentTasks.restore()
+      if (currentTasks.probe.busy || currentTasks.probe.unavailable) void currentTasks.probe.restore()
+      if (currentTasks.scrape.busy || currentTasks.scrape.unavailable) void currentTasks.scrape.restore()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+      detachVisibilityListener = () => document.removeEventListener('visibilitychange', onVisibility)
+    }
     const auth = useReactAuthStore.getState()
     if (auth.token && auth.user?.Policy.IsAdministrator) void useReactTasksStore.getState().restoreAll()
   }
@@ -413,6 +445,8 @@ export function activateTasksRuntime(): () => void {
     if (runtimeRefs !== 0) return
     detachAuthListener?.()
     detachAuthListener = undefined
+    detachVisibilityListener?.()
+    detachVisibilityListener = undefined
     useReactTasksStore.getState().reset()
   }
 }

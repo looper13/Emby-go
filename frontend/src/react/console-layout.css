@@ -361,6 +361,36 @@
   border-color: var(--console-line-strong);
 }
 
+.react-task-pill {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--console-line);
+  border-radius: 999px;
+  color: var(--console-text);
+  background: var(--console-panel-raised);
+  font: 500 12px/1 var(--font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color var(--console-dur) var(--console-ease),
+    border-color var(--console-dur) var(--console-ease);
+}
+.react-task-pill:hover {
+  background: var(--console-hover);
+}
+.react-task-pill.is-running {
+  border-color: var(--console-line-strong);
+}
+.react-task-pill svg {
+  animation: react-task-spin 1s linear infinite;
+}
+@keyframes react-task-spin {
+  to { transform: rotate(360deg); }
+}
+
 .react-primary-button {
   min-height: 32px;
   height: 32px;
@@ -477,7 +507,10 @@
 }
 
 .react-console[data-sidebar-collapsed="true"] .react-console-user {
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 4px;
   padding: 6px 0 2px;
 }
 
@@ -486,8 +519,7 @@
   padding: 4px;
 }
 
-.react-console[data-sidebar-collapsed="true"] .react-user-copy,
-.react-console[data-sidebar-collapsed="true"] .react-console-user .react-icon-button {
+.react-console[data-sidebar-collapsed="true"] .react-user-copy {
   display: none;
 }
 
@@ -567,7 +599,7 @@
     z-index: var(--z-nav, 30);
     inset: auto 0 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
     background: var(--bg);
     border-top: 1px solid var(--console-line);

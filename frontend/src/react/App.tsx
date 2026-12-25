@@ -1,8 +1,8 @@
 import { createHashRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router-dom'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { AppLoading } from './AppLoading'
 import { AppProviders } from './AppProviders'
 import { useAppRuntimeStore } from './app-store'
-import { ConsoleLayout } from './ConsoleLayout'
 import { LoginPage } from './LoginPage'
 import { RequireAuth } from './RequireAuth'
 import { useReactAuthStore } from './auth-store'
@@ -11,14 +11,15 @@ import { useReactMediaWallStore } from './media-wall-store'
 import { useReactPlayerStore } from './player-store'
 import { useReactScheduledStore } from './scheduled-store'
 import { useReactScrapePreviewStore } from './scrape-preview-store'
-import { SettingsShell } from './pages/SettingsShell'
 
+const ConsoleLayout = lazy(() => import('./ConsoleLayout').then(module => ({ default: module.ConsoleLayout })))
+const SettingsShell = lazy(() => import('./pages/SettingsShell').then(module => ({ default: module.SettingsShell })))
 const MediaWallPage = lazy(() => import('./media/MediaWallPage').then(module => ({ default: module.MediaWallPage })))
 const ItemDetailPage = lazy(() => import('./media/ItemDetailPage').then(module => ({ default: module.ItemDetailPage })))
 const PlayerDialog = lazy(() => import('./media/PlayerDialog').then(module => ({ default: module.PlayerDialog })))
 const ScrapePreviewDialog = lazy(() => import('./ScrapePreviewDialog').then(module => ({ default: module.ScrapePreviewDialog })))
 const OverviewPage = lazy(() => import('./pages/basic-pages').then(module => ({ default: module.OverviewPage })))
-const FavoritesPage = lazy(() => import('./pages/basic-pages').then(module => ({ default: module.FavoritesPage })))
+const FavoritesPage = lazy(() => import('./pages/FavoritesPage').then(module => ({ default: module.FavoritesPage })))
 const ManualPage = lazy(() => import('./pages/basic-pages').then(module => ({ default: module.ManualPage })))
 const TasksPage = lazy(() => import('./pages/basic-pages').then(module => ({ default: module.TasksPage })))
 const ProbePage = lazy(() => import('./pages/basic-pages').then(module => ({ default: module.ProbePage })))
@@ -72,13 +73,21 @@ function AppRuntimeEffects() {
   const closePlayer = useReactPlayerStore((state) => state.close)
   const closeScrapePreview = useReactScrapePreviewStore((state) => state.close)
   const resetScheduled = useReactScheduledStore((state) => state.reset)
+  const clearToasts = useAppRuntimeStore((state) => state.clearToasts)
+  const previousToken = useRef(token)
 
   useEffect(() => {
     closePlayer()
     closeScrapePreview()
   }, [location.pathname, location.search, location.hash, token, closePlayer, closeScrapePreview])
 
-  useEffect(() => { resetScheduled() }, [token, resetScheduled])
+  useEffect(() => {
+    resetScheduled()
+    if (previousToken.current && previousToken.current !== token) {
+      clearToasts()
+    }
+    previousToken.current = token
+  }, [token, resetScheduled, clearToasts])
   return <>
     {currentPlayer && token && <Suspense fallback={null}>
       <PlayerDialog key={currentPlayer.id} options={currentPlayer} onClose={closePlayer} />
@@ -95,7 +104,7 @@ const routes = [{
     { path: '/login', element: <LoginPage /> },
     { path: '/', element: <Navigate replace to="/overview" /> },
     {
-      element: <RequireAuth><ConsoleLayout /></RequireAuth>,
+      element: <RequireAuth><Suspense fallback={<AppLoading />}><ConsoleLayout /></Suspense></RequireAuth>,
       children: [
         { path: 'overview', element: <AdminOnlyPage><OverviewPage /></AdminOnlyPage> },
         { path: 'favorites', element: <FavoritesPage /> },

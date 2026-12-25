@@ -1,14 +1,14 @@
 import {
-  Activity, ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Heart, Play,
-  RefreshCw, Search, Star,
+  Activity, AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Edit3, Film,
+  ImagePlus, Play, RefreshCw, RotateCcw, Save, Search, Star, Trash2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { catalogApi } from '../../api/catalog'
-import { mediaApi } from '../../api/media'
-import type { DetailDto, ImageDto, MovieDto, SimilarDto } from '../../api/contracts'
+import { mediaApi, type MediaImageKind } from '../../api/media'
+import type { DetailDto, SimilarDto } from '../../api/contracts'
 import { imageURL } from '../../lib/image-url'
-import { entityIdOf, fmtDuration, numberUnlessInTitle, plotClamped, probeSummary, statusText } from '../../lib/media'
+import { entityIdOf, fmtDuration, fmtSize, numberUnlessInTitle, plotClamped, probeSummary, statusText } from '../../lib/media'
 import { fmtTime } from '../../lib/format'
 import { isValidItemId } from '../../router/legacy-url'
 import { televisionApi, type TelevisionItem } from '../../api/television'
@@ -97,7 +97,11 @@ export function ItemDetailPage() {
   const [selectedVersionId, setSelectedVersionId] = useState<number>()
   const [playbackSelection, setPlaybackSelection] = useState<import('../../lib/player-tracks').TrackSelection>()
   const [busy, setBusy] = useState<Set<string>>(() => new Set())
+  const busyRef = useRef<Set<string>>(new Set())
   const [copiedPath, setCopiedPath] = useState('')
+  const [editingMeta, setEditingMeta] = useState(false)
+  const [editDraft, setEditDraft] = useState({ number: '', title: '', year: '', plot: '' })
+  const [uploadingKind, setUploadingKind] = useState<MediaImageKind | ''>('')
   const mounted = useRef(true)
   const requestRef = useRef<ReturnType<typeof scope.begin> | undefined>(undefined)
   const locationRef = useRef(`${location.pathname}${location.search}`)
@@ -129,14 +133,16 @@ export function ItemDetailPage() {
     ? tvEpisodes[tvIndex + 1]?.Name : wallItems[wallIndex + 1]?.Title
 
   const back = useCallback(() => history.backFromItem(`/items${location.search}`), [history, location.search])
-  const saveAndOpen = useCallback((nextId: number, nextLibraryId?: number) => {
-    saveViewPosition({ scrollY: Math.max(0, window.scrollY), wallCount: wallItems.length, focusID: String(currentId) })
+  const saveAndOpen = useCallback((nextId: number, nextLibraryId?: number, replace = false) => {
+    if (!replace) {
+      saveViewPosition({ scrollY: Math.max(0, window.scrollY), wallCount: wallItems.length, focusID: String(currentId) })
+    }
     const query = new URLSearchParams(location.search)
     query.delete('javdb_library_id')
     query.delete('javdb_list_id')
     query.delete('javdb_related_page')
     if (nextLibraryId) query.set('library_id', String(nextLibraryId))
-    navigate(`/item/${nextId}${query.size ? `?${query}` : ''}`)
+    navigate(`/item/${nextId}${query.size ? `?${query}` : ''}`, { replace })
   }, [currentId, location.search, navigate, wallItems.length])
 
   const loadDetail = useCallback(async (preserve = false) => {
@@ -151,6 +157,9 @@ export function ItemDetailPage() {
       similarLoaded.current = false
       setPlotExpanded(false)
       setFilesExpanded(false)
+      setEditingMeta(false)
+      setSelectedVersionId(undefined)
+      setPlaybackSelection(undefined)
       setTvEpisodes([])
       window.scrollTo(0, 0)
     }
@@ -160,6 +169,9 @@ export function ItemDetailPage() {
       const result = await catalogApi.detail(idValue, current.signal)
       if (!current.isCurrent()) return
       setDetail(result)
+      if (!preserve && (result.movie.Status !== 'success' || Boolean(result.movie.last_scrape_error))) {
+        setFilesExpanded(true)
+      }
       setSelectedVersionId((previous) => preserve && result.versions?.some((entry) => entry.id === previous && entry.playable)
         ? previous : result.versions?.find((entry) => entry.id === result.movie.id && entry.playable)?.id
           ?? result.versions?.find((entry) => entry.playable)?.id ?? result.movie.id)
@@ -209,8 +221,10 @@ export function ItemDetailPage() {
 
   const runAction = useCallback(async (kind: 'probe' | 'reread', movieId: number) => {
     const key = `${kind}:${movieId}`
-    if (busy.has(key)) return
-    setBusy((current) => new Set(current).add(key))
+    if (busyRef.current.has(key)) return
+    const owner = locationRef.current
+    busyRef.current = new Set(busyRef.current).add(key)
+    setBusy(busyRef.current)
     try {
       if (kind === 'probe') {
         showToast('正在探测…')
@@ -219,18 +233,117 @@ export function ItemDetailPage() {
         const status = await mediaApi.reread(movieId)
         showToast(`状态已更新：${statusText[status] || status}`)
       }
-      if (mounted.current) {
-        useReactMediaWallStore.getState().markDirty()
-        const request = requestRef.current
-        if (request?.isCurrent()) await useReactMediaWallStore.getState().refresh(request.signal)
+      if (mounted.current && locationRef.current === owner) {
         await loadRef.current(true)
+        const latest = requestRef.current
+        if (latest?.isCurrent()) {
+          useReactMediaWallStore.getState().markDirty()
+        }
       }
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : '操作失败', 'error')
     } finally {
-      setBusy((current) => { const next = new Set(current); next.delete(key); return next })
+      const next = new Set(busyRef.current)
+      next.delete(key)
+      busyRef.current = next
+      if (mounted.current) setBusy(next)
     }
-  }, [busy, showToast])
+  }, [showToast])
+
+  const removeCurrentMovie = useCallback(async (movieId: number) => {
+    const key = `remove:${movieId}`
+    if (busyRef.current.has(key)) return
+    if (!window.confirm('确定删除该影片？将删除本地文件（STRM/视频、NFO、图片等）并清理关联网盘源文件。')) return
+    busyRef.current = new Set(busyRef.current).add(key)
+    setBusy(busyRef.current)
+    try {
+      await mediaApi.remove(movieId)
+      useReactMediaWallStore.getState().removeItem(movieId)
+      showToast('已删除影片及文件')
+      if (mounted.current) back()
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : '删除失败', 'error')
+    } finally {
+      const next = new Set(busyRef.current)
+      next.delete(key)
+      busyRef.current = next
+      if (mounted.current) setBusy(next)
+    }
+  }, [back, showToast])
+
+  const startEditingMeta = useCallback(() => {
+    if (!detail) return
+    setEditDraft({
+      number: detail.movie.Number || '',
+      title: detail.movie.Title || '',
+      year: detail.movie.Year > 0 ? String(detail.movie.Year) : '',
+      plot: detail.movie.Plot || '',
+    })
+    setEditingMeta(true)
+  }, [detail])
+
+  const submitMetadataEdit = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!detail) return
+    const movieId = detail.movie.id
+    const key = `edit:${movieId}`
+    if (busyRef.current.has(key)) return
+    const owner = locationRef.current
+    const yearValue = editDraft.year.trim() ? Number(editDraft.year.trim()) : 0
+    if (editDraft.year.trim() && (!Number.isInteger(yearValue) || yearValue < 1888 || yearValue > 2100)) {
+      showToast('请输入有效的四位发行年份', 'error')
+      return
+    }
+    const payload = {
+      number: editDraft.number.trim(),
+      title: editDraft.title.trim(),
+      year: yearValue > 0 ? yearValue : undefined,
+      plot: editDraft.plot.trim(),
+    }
+    if (!payload.number && !payload.title && !payload.year && !payload.plot) {
+      showToast('请至少填写一项要写入 NFO 的字段', 'error')
+      return
+    }
+    busyRef.current = new Set(busyRef.current).add(key)
+    setBusy(busyRef.current)
+    try {
+      await mediaApi.edit(movieId, payload)
+      showToast('元数据已写入 NFO')
+      if (mounted.current && locationRef.current === owner) {
+        setEditingMeta(false)
+        await loadRef.current(true)
+        useReactMediaWallStore.getState().markDirty()
+      }
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : '保存元数据失败', 'error')
+    } finally {
+      const next = new Set(busyRef.current)
+      next.delete(key)
+      busyRef.current = next
+      if (mounted.current) setBusy(next)
+    }
+  }, [detail, editDraft, showToast])
+
+  const handleImageUpload = useCallback(async (kind: MediaImageKind, event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file || !detail || uploadingKind) return
+    const owner = locationRef.current
+    const movieId = detail.movie.id
+    setUploadingKind(kind)
+    try {
+      await mediaApi.uploadImage(movieId, kind, file)
+      showToast('图片已上传并转为本地 WebP')
+      if (mounted.current && locationRef.current === owner) {
+        await loadRef.current(true)
+        useReactMediaWallStore.getState().markDirty()
+      }
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : '上传图片失败', 'error')
+    } finally {
+      if (mounted.current) setUploadingKind('')
+    }
+  }, [detail, showToast, uploadingKind])
 
   const openScrape = useCallback(() => {
     if (!detail) return
@@ -248,17 +361,17 @@ export function ItemDetailPage() {
   const next = useCallback(async (delta: -1 | 1) => {
     if (tvIndex >= 0) {
       const target = tvEpisodes[tvIndex + delta]
-      if (target) saveAndOpen(Number(target.Id))
+      if (target) saveAndOpen(Number(target.Id), undefined, true)
       return
     }
     const nextIndex = wallIndex + delta
-    if (nextIndex >= 0 && nextIndex < wallItems.length) { saveAndOpen(wallItems[nextIndex]!.id); return }
+    if (nextIndex >= 0 && nextIndex < wallItems.length) { saveAndOpen(wallItems[nextIndex]!.id, undefined, true); return }
     if (delta === 1 && wallIndex >= 0 && !wallDone) {
       const request = movieScope.begin()
       const loaded = await useReactMediaWallStore.getState().loadMore(request.signal)
       if (loaded) {
         const items = useReactMediaWallStore.getState().items
-        if (items[wallIndex + 1]) saveAndOpen(items[wallIndex + 1]!.id)
+        if (items[wallIndex + 1]) saveAndOpen(items[wallIndex + 1]!.id, undefined, true)
       }
     }
   }, [movieScope, saveAndOpen, tvEpisodes, tvIndex, wallDone, wallIndex, wallItems])
@@ -290,9 +403,14 @@ export function ItemDetailPage() {
   </section>
 
   const movie = detail.movie
+  const targetVersionId = selectedVersionId ?? movie.id
   const metadataGenres = movie.Genres ?? []
   const metadataTags = movie.Tags ?? []
   const metadataStudios = movie.Studios?.length ? movie.Studios : [movie.Maker || movie.Label || ''].filter(Boolean)
+  const primaryImageEntry = detail.images?.find((image) => image.ImageType === 'Primary')
+  const thumbImageEntry = detail.images?.find((image) => image.ImageType === 'Thumb')
+  const primaryArtworkUrl = movie.PosterPath ? imageURL(movie.id, 'Primary', undefined, primaryImageEntry?.ImageTag) : ''
+  const thumbArtworkUrl = movie.LandscapePath ? imageURL(movie.id, 'Thumb', undefined, thumbImageEntry?.ImageTag) : ''
 
   function browseEntity(key: string, value: string) {
     const query = new URLSearchParams()
@@ -357,18 +475,112 @@ export function ItemDetailPage() {
               {detail.playable && <button className="react-detail-play-button" id="detail-play" type="button" onClick={play}><Play size={16} fill="currentColor" /><span>播放</span></button>}
               {!detail.playable && <span className="react-item-unplayable">该媒体不可播放（待补录 / 协议不兼容）</span>}
               {['success', 'manual'].includes(movie.Status) && <FavoriteToggleButton itemId={movie.id} favorite={detail.favorite} label={movie.Title} onChanged={onFavoriteChanged} />}
-              {administrator && <button className="react-detail-action" id="detail-probe" title="探测信息" disabled={busy.has(`probe:${movie.id}`)} onClick={() => void runAction('probe', movie.id)}><Activity size={16} /><span>探测信息</span></button>}
-              {administrator && !movie.television && <button className="react-detail-action" id="detail-scrape" title="刮削" disabled={busy.size > 0} onClick={openScrape}><Search size={16} /><span>刮削</span></button>}
-              {administrator && <button className="react-detail-action" id="detail-reread" title="重读源" disabled={busy.has(`reread:${movie.id}`)} onClick={() => void runAction('reread', movie.id)}><RefreshCw size={16} /><span>重读源</span></button>}
+              {administrator && <button className="react-detail-action" id="detail-probe" type="button" title="探测信息" disabled={busy.has(`probe:${targetVersionId}`)} onClick={() => void runAction('probe', targetVersionId)}><Activity size={16} /><span>探测信息</span></button>}
+              {administrator && !movie.television && <button className="react-detail-action" id="detail-scrape" type="button" title="刮削" disabled={busy.size > 0} onClick={openScrape}><Search size={16} /><span>刮削</span></button>}
+              {administrator && !movie.television && <button className="react-detail-action" id="detail-edit" type="button" title="编辑番号与 NFO 元数据" disabled={busy.size > 0} onClick={() => editingMeta ? setEditingMeta(false) : startEditingMeta()}><Edit3 size={16} /><span>{editingMeta ? '收起编辑' : '编辑信息'}</span></button>}
+              {administrator && <button className="react-detail-action" id="detail-reread" type="button" title="重读源" disabled={busy.has(`reread:${targetVersionId}`)} onClick={() => void runAction('reread', targetVersionId)}><RefreshCw size={16} /><span>重读源</span></button>}
+              {administrator && <button className="react-detail-action danger" id="detail-delete" type="button" title="删除影片及文件" disabled={busy.has(`remove:${movie.id}`)} onClick={() => void removeCurrentMovie(movie.id)}><Trash2 size={16} /><span>删除</span></button>}
             </div>
-            {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={selectedVersionId ?? movie.id} onChange={(event) => setSelectedVersionId(Number(event.currentTarget.value))}>
+            {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={targetVersionId} onChange={(event) => setSelectedVersionId(Number(event.currentTarget.value))}>
               {detail.versions?.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.playable}>{entry.name}{entry.playable ? '' : ' · 不可播放'}</option>)}
             </select></label>}
-            {detail.playable && <DetailPlaybackControls key={selectedVersionId ?? movie.id} itemId={selectedVersionId ?? movie.id} refreshKey={detail} onSelection={onPlaybackSelection} />}
+            {detail.playable && <DetailPlaybackControls key={targetVersionId} itemId={targetVersionId} refreshKey={detail} onSelection={onPlaybackSelection} />}
           </div>
         </div>
       </div>
     </header>
+
+    {administrator && (movie.Status !== 'success' || movie.last_scrape_error) && (
+      <section className={`react-detail-diagnostic${movie.Status === 'incompatible' || movie.last_scrape_error ? ' is-danger' : ' is-warning'}`} role="status" aria-label="入库与刮削诊断">
+        <div className="react-detail-diagnostic-head">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <strong>
+            {movie.Status === 'pending'
+              ? '待补录：缺少有效 NFO 元数据（当前对 Emby 客户端隐藏）'
+              : movie.Status === 'incompatible'
+                ? '不兼容源：当前 .strm 协议或路径无法直接作为 Emby 媒体源'
+                : movie.Status === 'manual'
+                  ? '手动录入条目'
+                  : '最近一次刮削存在异常记录'}
+          </strong>
+        </div>
+        {movie.last_scrape_error && <p className="react-detail-diagnostic-error">刮削错误：{movie.last_scrape_error}</p>}
+        <div className="react-detail-diagnostic-paths">
+          {movie.source_path && <span>源文件：<code className="mono">{movie.source_path}</code></span>}
+          {movie.NFOPath && <span>NFO：<code className="mono">{movie.NFOPath}</code></span>}
+        </div>
+      </section>
+    )}
+
+    {administrator && editingMeta && (
+      <section className="detail-section react-detail-editor" aria-label="编辑影片元数据">
+        <h3>编辑元数据（写入 NFO）</h3>
+        <form className="react-detail-edit-form" onSubmit={(event) => void submitMetadataEdit(event)}>
+          <label className="react-detail-edit-field">
+            <span>番号</span>
+            <input
+              value={editDraft.number}
+              placeholder="如：ABF-005（补充后可直接用于刮削）"
+              maxLength={120}
+              disabled={busy.has(`edit:${movie.id}`)}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setEditDraft((current) => ({ ...current, number: value }))
+              }}
+            />
+          </label>
+          <label className="react-detail-edit-field">
+            <span>发行年份</span>
+            <input
+              type="number"
+              min={1888}
+              max={2100}
+              value={editDraft.year}
+              placeholder="如：2025"
+              disabled={busy.has(`edit:${movie.id}`)}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setEditDraft((current) => ({ ...current, year: value }))
+              }}
+            />
+          </label>
+          <label className="react-detail-edit-field is-full">
+            <span>标题</span>
+            <input
+              value={editDraft.title}
+              placeholder="影片标题"
+              maxLength={500}
+              disabled={busy.has(`edit:${movie.id}`)}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setEditDraft((current) => ({ ...current, title: value }))
+              }}
+            />
+          </label>
+          <label className="react-detail-edit-field is-full">
+            <span>简介</span>
+            <textarea
+              rows={3}
+              value={editDraft.plot}
+              placeholder="影片剧情简介"
+              disabled={busy.has(`edit:${movie.id}`)}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setEditDraft((current) => ({ ...current, plot: value }))
+              }}
+            />
+          </label>
+          <div className="react-detail-edit-actions">
+            <button className="react-primary-button" type="submit" disabled={busy.has(`edit:${movie.id}`)}>
+              <Save size={14} /><span>{busy.has(`edit:${movie.id}`) ? '正在保存…' : '写入 NFO'}</span>
+            </button>
+            <button className="react-detail-action" type="button" disabled={busy.has(`edit:${movie.id}`)} onClick={() => setEditingMeta(false)}>
+              <RotateCcw size={14} /><span>取消</span>
+            </button>
+          </div>
+        </form>
+      </section>
+    )}
 
     <div className="react-item-sections">
       {movie.Plot && <section className="detail-section"><h3>影片简介</h3><p className={`react-detail-plot${plotClamped(movie.Plot) && !plotExpanded ? ' is-clamped' : ''}`} id="item-plot">{movie.Plot}</p>
@@ -380,6 +592,45 @@ export function ItemDetailPage() {
       </button></section>}
 
       <ArtworkGallery key={movie.id} sources={backdropSources} hidden={hideImages} />
+
+      {administrator && !movie.television && (
+        <section className="detail-section react-detail-assets" aria-label="本地图片资产">
+          <h3>本地图片资产</h3>
+          <div className="react-detail-assets-grid">
+            {([
+              ['poster', '竖版海报 (Primary)', primaryArtworkUrl, movie.PosterPath, 'is-poster'],
+              ['landscape', '横版封面 (Thumb)', thumbArtworkUrl, movie.LandscapePath, 'is-wide'],
+              ['backdrop', '背景主图 (Backdrop)', backdropSources[0] || '', movie.BackdropPath, 'is-wide'],
+            ] as const).map(([kind, label, url, diskPath, ratioClass]) => (
+              <article key={kind} className="react-detail-asset-card">
+                <div className={`react-detail-asset-preview ${ratioClass}`}>
+                  {!hideImages && url ? (
+                    <DetailImage src={url} alt={label} loading="lazy" />
+                  ) : (
+                    <span className="react-detail-image-placeholder" aria-label={hideImages ? '图片已隐藏' : '未生成本地文件'}>
+                      <Film size={22} aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                <div className="react-detail-asset-meta">
+                  <strong>{label}</strong>
+                  <small className="mono" title={diskPath || '未落盘'}>{diskPath ? diskPath.split(/[\\/]/u).pop() : '未生成本地文件'}</small>
+                  <label className={`react-detail-action react-detail-upload-btn${uploadingKind ? ' is-disabled' : ''}`}>
+                    <ImagePlus size={14} aria-hidden="true" />
+                    <span>{uploadingKind === kind ? '上传中…' : diskPath ? '替换图片' : '上传图片'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={Boolean(uploadingKind)}
+                      onChange={(event) => void handleImageUpload(kind, event)}
+                    />
+                  </label>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="detail-section"><h3>演职人员 <small>{detail.actors?.length ?? 0}</small></h3>
         {detail.actors?.length ? <div className="react-detail-actors">{detail.actors.map((actor) => <div className="react-detail-actor" key={actor.name}>
@@ -398,8 +649,8 @@ export function ItemDetailPage() {
 
       {administrator && <section className="detail-section"><h3>媒体信息 <small>{detail.files?.length ?? 0} 个文件</small></h3>
         {(detail.files ?? []).map((file) => <article className="react-detail-file" key={file.index}>
-          <div className="react-detail-file-head"><strong>{file.role === 'main' ? '主文件' : `分段 ${file.index - 1}`}</strong><span className="mono">{file.name}</span><small>{file.size ? `${(file.size / 1024 / 1024).toFixed(file.size / 1024 / 1024 < 10 ? 1 : 0)} MB` : '—'}</small>{!file.probed && <span className="status-pending">未探测</span>}</div>
-          {file.streams.length > 0 ? <div className="react-detail-table-wrap"><table><thead><tr><th>#</th><th>类型</th><th>参数</th><th>标记</th></tr></thead><tbody>{file.streams.map((stream, index) => <tr key={`${file.index}:${index}`}>
+          <div className="react-detail-file-head"><strong>{file.role === 'main' ? '主文件' : `分段 ${file.index - 1}`}</strong><span className="mono">{file.name}</span><small>{file.size ? fmtSize(file.size) : '—'}</small>{!file.probed && <span className="status-pending">未探测</span>}</div>
+          {file.streams.length > 0 ? <div className="react-detail-table-wrap"><table><thead><tr><th scope="col">#</th><th scope="col">类型</th><th scope="col">参数</th><th scope="col">标记</th></tr></thead><tbody>{file.streams.map((stream, index) => <tr key={`${file.index}:${index}`}>
             <td className="mono">#{stream.Index ?? ''}</td><td>{stream.Type || '—'}</td><td className="mono">{streamParameters(stream)}</td>
             <td>{[stream.IsDefault ? '默认' : '', stream.IsForced ? '强制' : '', stream.IsExternal ? '外挂' : ''].filter(Boolean).join(' ') || '—'}</td>
           </tr>)}</tbody></table></div> : <p className="react-detail-muted">未探测</p>}

@@ -4,11 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { actorsApi } from '../src/api/actors'
-import { adminApi } from '../src/api/admin'
 import { catalogApi } from '../src/api/catalog'
 import type { LibraryDto, MovieDto } from '../src/api/contracts'
+import { useReactAuthStore } from '../src/react/auth-store'
 import { ConsoleLayout } from '../src/react/ConsoleLayout'
 import { GlobalSearchDialog } from '../src/react/GlobalSearchDialog'
+import { useReactMediaWallStore } from '../src/react/media-wall-store'
+import authFixture from './fixtures/json/auth-login.json'
 import detailFixture from './fixtures/json/item-detail.json'
 
 const library: LibraryDto = { Id: 7, Name: '星际电影库', Path: '/media/星际', Type: 'movies' }
@@ -33,13 +35,16 @@ function LayoutHarness() {
 afterEach(() => {
   cleanup()
   document.body.style.overflow = ''
+  useReactMediaWallStore.getState().invalidateLibraries()
+  useReactAuthStore.setState({ token: null, user: null, initialized: null, phase: 'anonymous', error: '', submitting: false, expiration: 0 })
   vi.restoreAllMocks()
 })
 
 describe('React global search', () => {
   it('loads library shortcuts, returns focus on close, and navigates to a selected library', async () => {
     const user = userEvent.setup()
-    const loadLibraries = vi.spyOn(adminApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
+    useReactAuthStore.setState({ token: 'test-token', user: authFixture.User, phase: 'authenticated' })
+    const loadLibraries = vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
     render(<MemoryRouter initialEntries={['/items']}><SearchHarness /></MemoryRouter>)
 
     const trigger = screen.getByRole('button', { name: '打开搜索' })
@@ -56,9 +61,10 @@ describe('React global search', () => {
     expect(document.body.style.overflow).toBe('')
   })
 
-  it('searches movies and actors, matches library paths, and confirms the highlighted result with Enter', async () => {
+  it('searches movies and actors for admins, skips admin actor API for members, and ignores IME composition Enter', async () => {
     const user = userEvent.setup()
-    vi.spyOn(adminApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
+    useReactAuthStore.setState({ token: 'admin-token', user: authFixture.User, phase: 'authenticated' })
+    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
     const searchMovies = vi.spyOn(catalogApi, 'items').mockResolvedValue({ items: [movie], total: 1, image_tags: {} })
     const searchActors = vi.spyOn(actorsApi, 'list').mockResolvedValue({
       items: [{ name: '星际演员', movie_count: 3, has_image: false, image_tag: '' }],
@@ -66,7 +72,7 @@ describe('React global search', () => {
     })
     render(<MemoryRouter initialEntries={['/items']}><SearchHarness initiallyOpen /></MemoryRouter>)
 
-    const input = await screen.findByRole('textbox', { name: '全局搜索' })
+    const input = await screen.findByRole('combobox', { name: '全局搜索' })
     await user.type(input, '星际')
     expect(await screen.findByRole('option', { name: /星际穿越/ })).toBeInTheDocument()
     expect(await screen.findByRole('option', { name: /星际演员/ })).toBeInTheDocument()
@@ -74,6 +80,10 @@ describe('React global search', () => {
     await waitFor(() => expect(searchMovies).toHaveBeenCalledOnce())
     expect(searchMovies.mock.calls[0]?.[0]).toEqual(new URLSearchParams({ search: '星际', limit: '6' }))
     expect(searchActors).toHaveBeenCalledWith({ library_id: 0, search: '星际', status: 'all', offset: 0, limit: 4 }, expect.any(AbortSignal))
+
+    // 中文输入法选词期间按 Enter 不应直接跳转关闭弹窗
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229, cancelable: true })
+    expect(screen.getByRole('dialog', { name: '全局搜索' })).toBeInTheDocument()
 
     fireEvent.keyDown(input, { key: 'ArrowDown', cancelable: true })
     expect(screen.getByRole('option', { name: /星际演员/ })).toHaveAttribute('aria-selected', 'true')
@@ -83,14 +93,32 @@ describe('React global search', () => {
     expect(screen.queryByRole('dialog', { name: '全局搜索' })).not.toBeInTheDocument()
   })
 
+  it('does not call admin actor endpoint when signed in as a non-admin member', async () => {
+    const user = userEvent.setup()
+    useReactAuthStore.setState({
+      token: 'member-token',
+      user: { ...authFixture.User, Policy: { ...authFixture.User.Policy, IsAdministrator: false } },
+      phase: 'authenticated',
+    })
+    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [library], total: 1 })
+    vi.spyOn(catalogApi, 'items').mockResolvedValue({ items: [movie], total: 1, image_tags: {} })
+    const searchActors = vi.spyOn(actorsApi, 'list')
+    render(<MemoryRouter initialEntries={['/items']}><SearchHarness initiallyOpen /></MemoryRouter>)
+
+    const input = await screen.findByRole('combobox', { name: '全局搜索' })
+    await user.type(input, '星际')
+    expect(await screen.findByRole('option', { name: /星际穿越/ })).toBeInTheDocument()
+    expect(searchActors).not.toHaveBeenCalled()
+  })
+
   it('opens from the Ctrl/Command+K shortcut and from the top-bar button', async () => {
     const user = userEvent.setup()
-    vi.spyOn(adminApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
     render(<LayoutHarness />)
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true, cancelable: true })
     expect(await screen.findByRole('dialog', { name: '全局搜索' })).toBeInTheDocument()
-    fireEvent.keyDown(screen.getByRole('textbox', { name: '全局搜索' }), { key: 'Escape', cancelable: true })
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '全局搜索' }), { key: 'Escape', cancelable: true })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '全局搜索' })).not.toBeInTheDocument())
 
     await user.click(screen.getByRole('button', { name: '全局搜索 (Ctrl + K)' }))
@@ -99,12 +127,12 @@ describe('React global search', () => {
 
   it('keeps Tab focus inside the dialog and restores focus after Escape', async () => {
     const user = userEvent.setup()
-    vi.spyOn(adminApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(catalogApi, 'libraries').mockResolvedValue({ items: [], total: 0 })
     render(<MemoryRouter initialEntries={['/items']}><SearchHarness /></MemoryRouter>)
 
     const trigger = screen.getByRole('button', { name: '打开搜索' })
     await user.click(trigger)
-    const input = await screen.findByRole('textbox', { name: '全局搜索' })
+    const input = await screen.findByRole('combobox', { name: '全局搜索' })
     const close = screen.getByRole('button', { name: '关闭搜索' })
     expect(input).toHaveFocus()
 

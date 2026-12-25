@@ -65,3 +65,4 @@
 .react-artwork-nav.is-prev { left: 16px; }
 .react-artwork-nav.is-next { right: 16px; }
 .react-artwork-preload { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.react-artwork-failed { display: flex; flex-direction: column; align-items: center; gap: 10px; color: rgba(255, 255, 255, 0.72); font-size: 13px; }

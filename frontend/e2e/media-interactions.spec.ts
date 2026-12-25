@@ -42,8 +42,8 @@ test('full detail sections, real reread and failed refresh preserve expansion, r
     const trailer = page.locator('#item-trailer img'); const first = gallery.getByRole('img', { name: '剧照 1' });
     expect(new URL((await trailer.getAttribute('src'))!, live.baseURL).pathname).toBe(new URL((await first.getAttribute('src'))!, live.baseURL).pathname);
     const second = gallery.getByRole('button', { name: '查看剧照 2' });
-    await expect(second.getByRole('img')).toHaveAttribute('src', /[?&]maxWidth=480/u);
-    expect(originalReads).toEqual([]);
+    await expect(second.getByRole('img')).toHaveAttribute('src', new RegExp(`/Items/${m.id}/Images/Backdrop/1\\?tag=`, 'u'));
+    expect((await second.getByRole('img').getAttribute('src')) ?? '').not.toContain('maxWidth=');
     await second.click();
     const lightbox = page.getByRole('dialog', { name: /^剧照 /u });
     await expect(lightbox).toHaveAccessibleName('剧照 2 / 2');
