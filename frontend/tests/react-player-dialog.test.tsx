@@ -90,29 +90,79 @@ describe('React player dialog', () => {
     }
   })
 
-  it('applies a selected external audio stream through a remux and removes its session on unmount', async () => {
-    setAuthenticated()
-    const playbackSource = { ...source, MediaStreams: [
-      { Type: 'Audio', Index: 1, ContainerIndexKnown: true, DisplayTitle: '日语' },
-      { Type: 'Audio', Index: 2, IsExternal: true, ContainerIndexKnown: true, DisplayTitle: '英语 FLAC' },
-    ] }
-    const request = mockPlaybackInfo(playbackSource)
-    const instance = playerFactory()
-    const loadFactory = vi.spyOn(playerLib, 'loadPlayerFactory').mockResolvedValue(instance.factory)
-    const { unmount } = render(<PlayerDialog options={{ id: 1, itemId: '5', sourceItemId: '52', title: 'Sample', url: '/Videos/52/stream', type: 'mp4', resumeTicks: 420_000_000,
-      selection: { sourceId: 'source', revision: 'rev-1', audioIndex: 2, subtitleIndex: -1 } }} onClose={vi.fn()} />)
+  it('applies a selected external audio stream through a remux and removes its session on unmount',
+    /** Verifies a selected television source keeps its source identity through remux creation and cleanup. */
+    async () => {
+      setAuthenticated()
+      const playbackSource = { ...source, Id: 'mediasource_52', MediaStreams: [
+        { Type: 'Audio', Index: 1, ContainerIndexKnown: true, DisplayTitle: '日语' },
+        { Type: 'Audio', Index: 2, IsExternal: true, ContainerIndexKnown: true, DisplayTitle: '英语 FLAC' },
+      ] }
+      const request = mockPlaybackInfo(playbackSource)
+      const instance = playerFactory()
+      const loadFactory = vi.spyOn(playerLib, 'loadPlayerFactory').mockResolvedValue(instance.factory)
+      const selectedMediaSourceId = 'mediasource_52'
+      const { unmount } = render(<PlayerDialog options={{ id: 1, itemId: '5', sourceItemId: '52', mediaSourceId: selectedMediaSourceId, title: 'Sample', url: '/Videos/52/stream', type: 'mp4', resumeTicks: 420_000_000,
+        selection: { sourceId: selectedMediaSourceId, revision: 'rev-1', audioIndex: 2, subtitleIndex: -1 } }} onClose={vi.fn()} />)
 
-    await waitFor(() => expect(loadFactory).toHaveBeenCalledWith('m3u8'))
-    expect(request).toHaveBeenCalledWith('/Videos/52/Playback', expect.objectContaining({ json: {
-      AudioStreamIndex: 2, StartTimeTicks: 420_000_000, PreviousSession: '',
-    } }))
-    await waitFor(() => expect(instance.videos).toHaveLength(1))
-    act(() => instance.videos[0]!.dispatchEvent(new Event('loadedmetadata')))
-    expect(await screen.findByLabelText('重封装播放位置')).toBeInTheDocument()
-    unmount()
-    await waitFor(() => expect(request).toHaveBeenCalledWith('/Videos/52/Playback/remux-1', expect.objectContaining({ method: 'DELETE' })))
-    expect(instance.players[0]!.destroy).toHaveBeenCalledOnce()
-  })
+      await waitFor(
+        /** Confirms the audio remux requires HLS playback. */
+        () => expect(loadFactory).toHaveBeenCalledWith('m3u8'))
+      expect(request).toHaveBeenCalledWith('/Videos/52/Playback', expect.objectContaining({ json: {
+        AudioStreamIndex: 2, StartTimeTicks: 420_000_000, PreviousSession: '', MediaSourceId: selectedMediaSourceId,
+      } }))
+      expect(request).toHaveBeenCalledWith('/Items/52/PlaybackInfo', expect.objectContaining({
+        json: { MediaSourceId: selectedMediaSourceId },
+      }))
+      await waitFor(
+        /** Confirms the source's player has mounted. */
+        () => expect(instance.videos).toHaveLength(1))
+      act(
+        /** Makes the mounted video expose its source metadata. */
+        () => instance.videos[0]!.dispatchEvent(new Event('loadedmetadata')))
+      expect(await screen.findByLabelText('重封装播放位置')).toBeInTheDocument()
+      unmount()
+      await waitFor(
+        /** Confirms cleanup removes the selected source's remux session. */
+        () => expect(request).toHaveBeenCalledWith('/Videos/52/Playback/remux-1', expect.objectContaining({ method: 'DELETE' })))
+      expect(instance.players[0]!.destroy).toHaveBeenCalledOnce()
+    })
+
+  it('keeps the selected source for playback while reporting progress to the logical movie item',
+    /** Verifies alternate movie audio selection and primary-item progress use their respective identities. */
+    async () => {
+      setAuthenticated()
+      const mediaSourceId = 'mediasource_alt_progress'
+      const request = mockPlaybackInfo({ ...source, Id: mediaSourceId, MediaStreams: [
+        { Type: 'Audio', Index: 1, IsDefault: true }, { Type: 'Audio', Index: 2, IsExternal: true },
+      ] })
+      const instance = playerFactory()
+      vi.spyOn(playerLib, 'loadPlayerFactory').mockResolvedValue(instance.factory)
+      const { unmount } = render(<PlayerDialog options={{ id: 1, itemId: '5', sourceItemId: '5', mediaSourceId,
+        title: 'Sample', url: `/Videos/5/stream?MediaSourceId=${mediaSourceId}`, proxyURL: `/Videos/5/proxy?MediaSourceId=${mediaSourceId}`, type: 'mp4',
+        selection: { sourceId: mediaSourceId, revision: source.TrackRevision, audioIndex: 2, subtitleIndex: -1 } }}
+      onClose={vi.fn()} />)
+
+      await waitFor(
+        /** Confirms the alternate source's player has mounted. */
+        () => expect(instance.videos).toHaveLength(1))
+      expect(request).toHaveBeenCalledWith('/Items/5/PlaybackInfo', expect.objectContaining({
+        json: { MediaSourceId: mediaSourceId },
+      }))
+      expect(request).toHaveBeenCalledWith('/Videos/5/Playback', expect.objectContaining({
+        json: { AudioStreamIndex: 2, StartTimeTicks: 0, PreviousSession: '', MediaSourceId: mediaSourceId },
+      }))
+      act(
+        /** Advances the remux stream by thirty seconds after its two-second source offset. */
+        () => {
+        Object.defineProperty(instance.videos[0]!, 'currentTime', { value: 30, writable: true, configurable: true })
+        instance.videos[0]!.dispatchEvent(new Event('playing'))
+      })
+      unmount()
+      expect(request).toHaveBeenCalledWith('/Sessions/Playing/Stopped', expect.objectContaining({
+        json: { ItemId: '5', PositionTicks: 320_000_000 },
+      }))
+    })
 
   it('locks the remux seek slider while an audio selection is pending', async () => {
     setAuthenticated()

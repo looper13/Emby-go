@@ -5,6 +5,7 @@ import { parseActors } from '../src/api/actors'
 import { parseBackgroundProgress } from '../src/api/background'
 import { apiClient } from '../src/api/client'
 import { catalogApi } from '../src/api/catalog'
+import { mediaApi } from '../src/api/media'
 import { useReactAuthStore } from '../src/react/auth-store'
 import { parseDetail, parseLibraries, parseSimilar, parseWall } from '../src/api/contracts'
 import { parseDuplicateGroups, parseDuplicateSelection } from '../src/api/duplicates'
@@ -40,6 +41,18 @@ afterEach(() => {
 })
 
 describe('shared frontend API and DTO contracts', () => {
+  it('includes an optional source identity on one-source probes',
+    /** Confirms alternate probes carry MediaSourceId and default probes preserve the existing endpoint. */
+    async () => {
+      const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ info: { video: { codec: 'h264' } } })
+      await mediaApi.probe(5, 'mediasource_alt_fixture')
+      expect(request).toHaveBeenLastCalledWith('/api/admin/items/5/probe?MediaSourceId=mediasource_alt_fixture',
+        expect.objectContaining({ auth: 'required', method: 'POST' }))
+      await mediaApi.probe(5)
+      expect(request).toHaveBeenLastCalledWith('/api/admin/items/5/probe',
+        expect.objectContaining({ auth: 'required', method: 'POST' }))
+    })
+
   it('parses management DTOs, accepts Go nil slices, and rejects malformed values', () => {
     expect(parseTasks(tasksFixture).items[0]?.type).toBe('scan')
     expect(parseProbes(probesFixture).items[0]?.path).toBe('/no-such-path')
@@ -119,18 +132,31 @@ describe('shared frontend API and DTO contracts', () => {
     expect(favoriteDestination({ Id: favoriteEntityId('person', 'Name'), Name: 'Name', Type: 'Person', ImageTags: {}, UserData: { IsFavorite: false }, ParentId: '', SeriesId: '' })).toEqual({ path: '/items', query: { person: 'Name' } })
   })
 
-  it('keeps television and media DTO validators strict', () => {
-    expect(parseLibraries({ items: [{ Id: 1, Name: 'Library', Path: '/media', Type: 'tvshows' }], total: 1 }).items?.[0]?.Type).toBe('tvshows')
-    expect(() => parseLibraries({ items: [{ Id: 1, Name: 'Library', Path: '/media', Type: 'music' }], total: 1 })).toThrow()
-    const series = { Id: 'tv-series:2:L3Nob3c', Name: 'Drama', Type: 'Series', ImageTags: { Primary: 'cover' } }
-    expect(() => parseTelevision({ Items: [{ ...series, Id: '5' }], TotalRecordCount: 1 })).toThrow()
-    expect(parseDetail(detailFixture).files?.[0]?.streams[0]?.Type).toBe('Video')
-    const legacyWall = parseWall(wallFixture)
-    expect(legacyWall.items.length).toBeGreaterThan(0)
-    expect(legacyWall.items[0]?.additional_parts_count).toBe(legacyWall.items[0]?.AdditionalParts?.length ?? 0)
-    expect(parseSimilar(similarFixture)[0]?.Id).toBe('3')
-    expect(() => parseDetail({ ...detailFixture, actors: [{ name: 'x', has_image: 'false' }] })).toThrow()
-  })
+  it('keeps television and media DTO validators strict',
+    /** Checks playback source identity alongside existing television and catalog DTO validation. */
+    () => {
+      expect(parseLibraries({ items: [{ Id: 1, Name: 'Library', Path: '/media', Type: 'tvshows' }], total: 1 }).items?.[0]?.Type).toBe('tvshows')
+      expect(() => parseLibraries({ items: [{ Id: 1, Name: 'Library', Path: '/media', Type: 'music' }], total: 1 })).toThrow()
+      const series = { Id: 'tv-series:2:L3Nob3c', Name: 'Drama', Type: 'Series', ImageTags: { Primary: 'cover' } }
+      expect(() => parseTelevision({ Items: [{ ...series, Id: '5' }], TotalRecordCount: 1 })).toThrow()
+      expect(parseDetail(detailFixture).files?.[0]?.streams[0]?.Type).toBe('Video')
+      const detailWithVersionSource = parseDetail({
+        ...detailFixture,
+        versions: [{ id: 5, media_source_id: 'mediasource_alt_test', name: 'ABC-123 - U.strm', container: 'mkv', playable: true }],
+      })
+      expect(detailWithVersionSource.versions?.[0]?.media_source_id).toBe('mediasource_alt_test')
+      expect(
+        /** Rejects a non-string source identifier in an otherwise valid detail response. */
+        () => parseDetail({
+          ...detailFixture,
+          versions: [{ id: 5, media_source_id: false, name: 'Version', container: 'mkv', playable: true }],
+        })).toThrow()
+      const legacyWall = parseWall(wallFixture)
+      expect(legacyWall.items.length).toBeGreaterThan(0)
+      expect(legacyWall.items[0]?.additional_parts_count).toBe(legacyWall.items[0]?.AdditionalParts?.length ?? 0)
+      expect(parseSimilar(similarFixture)[0]?.Id).toBe('3')
+      expect(() => parseDetail({ ...detailFixture, actors: [{ name: 'x', has_image: 'false' }] })).toThrow()
+    })
 
   it('parses compact wall rows and requests them without mutating the caller query', async () => {
     const compact = {

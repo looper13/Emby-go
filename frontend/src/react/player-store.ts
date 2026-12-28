@@ -5,12 +5,30 @@ import { playbackType } from '../lib/playback-type'
 import type { PlayerOptions } from '../lib/player'
 import type { TrackSelection } from '../lib/player-tracks'
 
+/** Holds the active player and entry points for catalog, local, and trailer playback. */
 interface PlayerState {
+  /** Currently active player options plus its monotonically increasing dialog ID. */
   current: (PlayerOptions & { id: number }) | null
-  media: (movie: MovieDto, selection?: TrackSelection, source?: { id: number; container: string }) => void
+  /** Opens catalog playback and retains the logical item for watch progress.
+   * @param movie Logical movie or episode.
+   * @param selection Optional source-specific track choices.
+   * @param source Optional selected STRM version and its independent source identity.
+   */
+  media: (movie: MovieDto, selection?: TrackSelection, source?: { id: number; container: string; media_source_id?: string }) => void
+  /** Opens an authenticated local STRM source.
+   * @param source Catalog-local source and its file container.
+   */
   local: (source: R18LocalSource) => void
+  /** Opens an item trailer without movie track or progress association.
+   * @param movie Movie that owns the trailer UI title and route.
+   * @param url Remote trailer URL used to infer its container.
+   */
   trailer: (movie: MovieDto, url: string) => void
+  /** Opens the supplied player options and creates a new dialog identity.
+   * @param options Player title, URL, format, and optional item/source state.
+   */
   open: (options: PlayerOptions) => void
+  /** Closes the active player and restores focus to its launch element when possible. */
   close: () => void
 }
 
@@ -19,15 +37,23 @@ let restoreFocus: HTMLElement | null = null
 
 export const useReactPlayerStore = create<PlayerState>()((set, get) => ({
   current: null,
+  /** Opens a movie using the selected STRM while keeping watch progress on its logical item.
+   * @param movie Logical movie whose metadata and item ID own the playback session.
+   * @param selection Optional audio and subtitle selection for the selected source.
+   * @param source Optional movie or television version, including its MediaSourceId.
+   */
   media(movie, selection, source) {
     const sourceID = source?.id ?? movie.id
+    const mediaSourceId = source?.media_source_id
+    const query = mediaSourceId ? `?MediaSourceId=${encodeURIComponent(mediaSourceId)}` : ''
     get().open({
       title: movie.Title || movie.source_path.split(/[\\/]/u).pop() || '播放',
-      url: `/Videos/${sourceID}/stream`,
-      proxyURL: `/Videos/${sourceID}/proxy`,
+      url: `/Videos/${sourceID}/stream${query}`,
+      proxyURL: `/Videos/${sourceID}/proxy${query}`,
       type: playbackType(source?.container || movie.source_container),
       itemId: String(movie.id),
       sourceItemId: String(sourceID),
+      mediaSourceId,
       selection,
     })
   },

@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -19,6 +21,7 @@ type DuplicateGroups struct {
 	ExtraCopies int              `json:"extra_copies"`
 }
 
+// DuplicateMovie contains one indexed duplicate and all of its playable STRM dependencies.
 type DuplicateMovie struct {
 	ID              int64    `json:"id"`
 	LibraryID       int64    `json:"library_id"`
@@ -28,6 +31,8 @@ type DuplicateMovie struct {
 	SourcePath      string   `json:"source_path"`
 	Status          string   `json:"status"`
 	AdditionalParts []string `json:"additional_parts"`
+	// AlternateVersions supplies same-directory sources for selection signatures and deletion previews.
+	AlternateVersions []AlternateVersion `json:"alternate_versions,omitempty"`
 }
 
 type DuplicateMembers struct {
@@ -85,8 +90,9 @@ func (s *Store) DuplicateMovieGroups(ctx context.Context, libraryID int64, limit
 	return out, tx.Commit()
 }
 
-// Members are paged independently so one number with many copies cannot cause
-// an unbounded response. CD parts belong to their existing single movie row.
+// DuplicateMovieMembers returns a bounded page of indexed movies sharing one normalized number.
+// ctx controls cancellation, libraryID scopes one library or all accessible libraries when zero, key is the normalized number, and limit/offset select the page.
+// It returns the member page or a database/alternate-source decoding error. CD parts and versions remain attached to their primary movie.
 func (s *Store) DuplicateMovieMembers(ctx context.Context, libraryID int64, key string, limit, offset int) (DuplicateMembers, error) {
 	out := DuplicateMembers{Items: []DuplicateMovie{}}
 	if strings.TrimSpace(key) == "" {
@@ -104,20 +110,24 @@ func (s *Store) DuplicateMovieMembers(ctx context.Context, libraryID int64, key 
 		return out, err
 	}
 	queryArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := tx.QueryContext(ctx, `SELECT id,library_id,(SELECT name FROM libraries WHERE libraries.id=movies.library_id),COALESCE(number,''),COALESCE(title,''),source_path,status,additional_parts FROM movies WHERE `+where+` ORDER BY library_id,source_path,id LIMIT ? OFFSET ?`, queryArgs...)
+	rows, err := tx.QueryContext(ctx, `SELECT id,library_id,(SELECT name FROM libraries WHERE libraries.id=movies.library_id),COALESCE(number,''),COALESCE(title,''),source_path,status,additional_parts,COALESCE(alternate_versions,'[]') FROM movies WHERE `+where+` ORDER BY library_id,source_path,id LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var movie DuplicateMovie
-		var parts string
-		if err = rows.Scan(&movie.ID, &movie.LibraryID, &movie.LibraryName, &movie.Number, &movie.Title, &movie.SourcePath, &movie.Status, &parts); err != nil {
+		var parts, alternateVersions string
+		if err = rows.Scan(&movie.ID, &movie.LibraryID, &movie.LibraryName, &movie.Number, &movie.Title, &movie.SourcePath, &movie.Status, &parts, &alternateVersions); err != nil {
 			rows.Close()
 			return out, err
 		}
 		movie.AdditionalParts = parseStrings(parts)
 		if movie.AdditionalParts == nil {
 			movie.AdditionalParts = []string{}
+		}
+		if err := json.Unmarshal([]byte(alternateVersions), &movie.AlternateVersions); err != nil {
+			rows.Close()
+			return out, fmt.Errorf("decode alternate versions for movie %d: %w", movie.ID, err)
 		}
 		out.Items = append(out.Items, movie)
 	}

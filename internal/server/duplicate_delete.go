@@ -103,6 +103,9 @@ func deletionLocalPath(root, source string, allowMissing bool) (string, error) {
 	return source, nil
 }
 
+// deletionPlan resolves all indexed STRM sources to the remote files included in a deletion preview.
+// ctx controls remote reads, id selects the movie, libraryID limits the requested scope (zero means all accessible libraries), and key is its duplicate-number key.
+// It returns the resumable plan and AList client, or a validation or remote lookup error.
 func (a *App) deletionPlan(ctx context.Context, id, libraryID int64, key string) (movieDeletion, *alist.Client, error) {
 	plan := movieDeletion{}
 	movie, err := a.db.Movie(id)
@@ -121,9 +124,9 @@ func (a *App) deletionPlan(ctx context.Context, id, libraryID int64, key string)
 	if err != nil {
 		return plan, nil, err
 	}
-	sources := append([]string{movie.SourcePath}, movie.AdditionalParts...)
+	sources := movie.SourcePaths()
 	if len(sources) > 64 {
-		return plan, nil, errors.New("影片分段超过 64 个，请拆分处理")
+		return plan, nil, errors.New("影片源文件超过 64 个，请拆分处理")
 	}
 	state, err := a.db.MovieDeletionState(id)
 	if err != nil {

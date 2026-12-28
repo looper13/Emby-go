@@ -2,14 +2,17 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
 
 // ScannedSource keeps metadata freshness separate from source-file membership.
 type ScannedSource struct {
-	Fingerprint     string
-	AdditionalParts []string
+	Fingerprint       string
+	AdditionalParts   []string
+	AlternateVersions []AlternateVersion
 }
 
 func fingerprintsOnly(sources map[string]ScannedSource, err error) (map[string]string, error) {
@@ -77,8 +80,11 @@ func (s *Store) SourcePrefixScanSources(libraryID int64, directory string, prefi
 	return s.scanSources("movies.library_id=? AND movies.output_dir=? AND ("+strings.Join(conditions, " OR ")+")", args...)
 }
 
+// scanSources reads persisted fingerprints and all source members selected by condition.
+// condition is an internal SQL predicate and args supplies its bound values.
+// It returns records keyed by primary STRM path, or a query or JSON decoding error.
 func (s *Store) scanSources(condition string, args ...any) (map[string]ScannedSource, error) {
-	rows, err := s.db.Query(`SELECT movies.source_path, COALESCE(scan_fingerprints.fingerprint, ''), COALESCE(movies.additional_parts, '[]')
+	rows, err := s.db.Query(`SELECT movies.source_path, COALESCE(scan_fingerprints.fingerprint, ''), COALESCE(movies.additional_parts, '[]'), COALESCE(movies.alternate_versions, '[]')
 FROM movies LEFT JOIN scan_fingerprints ON scan_fingerprints.movie_id=movies.id WHERE `+condition, args...)
 	if err != nil {
 		return nil, err
@@ -86,13 +92,63 @@ FROM movies LEFT JOIN scan_fingerprints ON scan_fingerprints.movie_id=movies.id 
 	defer rows.Close()
 	sources := make(map[string]ScannedSource)
 	for rows.Next() {
-		var path, fingerprint, parts string
-		if err := rows.Scan(&path, &fingerprint, &parts); err != nil {
+		var path, fingerprint, parts, alternateVersions string
+		if err := rows.Scan(&path, &fingerprint, &parts, &alternateVersions); err != nil {
 			return nil, err
 		}
-		sources[path] = ScannedSource{Fingerprint: fingerprint, AdditionalParts: parseStrings(parts)}
+		var versions []AlternateVersion
+		if alternateVersions != `` && alternateVersions != `[]` {
+			if err := json.Unmarshal([]byte(alternateVersions), &versions); err != nil {
+				return nil, fmt.Errorf("读取影片备选来源失败（%s）: %w", path, err)
+			}
+		}
+		sources[path] = ScannedSource{Fingerprint: fingerprint, AdditionalParts: parseStrings(parts), AlternateVersions: versions}
 	}
 	return sources, rows.Err()
+}
+
+// AlternateVersionConflicts identifies indexed sibling rows that must stay independent during version grouping.
+// libraryID is the owning directory library and paths contains current same-directory alternate STRM paths.
+// The returned set includes rows from other libraries, manually maintained rows, and rows with stored user state, list favorites or deletion work.
+func (s *Store) AlternateVersionConflicts(libraryID int64, paths []string) (map[string]bool, error) {
+	conflicts := make(map[string]bool)
+	// Bound placeholder counts so large directories stay within SQLite parameter limits.
+	const batchSize = 500
+	for start := 0; start < len(paths); start += batchSize {
+		batch := paths[start:min(start+batchSize, len(paths))]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, libraryID)
+		for _, path := range batch {
+			args = append(args, path)
+		}
+		query := `SELECT movies.source_path FROM movies
+WHERE (movies.library_id<>? OR movies.status='manual'
+	OR EXISTS (SELECT 1 FROM userdata WHERE userdata.movie_id=movies.id)
+	OR EXISTS (SELECT 1 FROM movie_deletions WHERE movie_deletions.movie_id=movies.id)
+	OR EXISTS (SELECT 1 FROM javdb_list_favorites WHERE javdb_list_favorites.movie_id=movies.id))
+	AND movies.source_path IN (` + placeholders + `)`
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var path string
+			if err := rows.Scan(&path); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			conflicts[path] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return conflicts, nil
 }
 
 func (s *Store) DeleteScannedSources(libraryID int64, paths []string) (int, error) {

@@ -20,11 +20,16 @@ export function fmtDuration(seconds: number) {
   if (!seconds) return ''; const total = Math.round(seconds); const h = Math.floor(total / 3600); const m = Math.floor(total % 3600 / 60);
   return h ? `${h} 小时 ${m} 分` : `${m} 分钟`;
 }
-export function probeSummary(info: Record<string, unknown>) {
+/** Formats the detected video attributes for a completed probe operation.
+ * @param info Probe response containing optional video and overall bitrate fields.
+ * @param completion Completion label, defaulting to the primary-source NFO write message.
+ * @returns The completion label with the available technical attributes.
+ */
+export function probeSummary(info: Record<string, unknown>, completion = '已写入 NFO') {
   const video = (info.video ?? {}) as Record<string, unknown>; const parts = [];
   if (video.width && video.height) parts.push(`${video.width}x${video.height}`);
   if (video.codec) parts.push(String(video.codec).toUpperCase()); if (video.profile) parts.push(String(video.profile));
   if (video.framerate) parts.push(`${Number(video.framerate).toFixed(2)}fps`);
   const bitrate = Number(info.bitrate || video.bitrate); if (bitrate) parts.push(`${(bitrate / 1000000).toFixed(2)} Mbps`);
-  return parts.length ? '已写入 NFO：' + parts.join(' · ') : '已写入 NFO';
+  return parts.length ? completion + '：' + parts.join(' · ') : completion;
 }

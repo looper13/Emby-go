@@ -91,6 +91,8 @@ func affectedGroups(library store.Library, files []string) map[string]bool {
 
 // affectedGroupsWithScope 在一次刷新事件批次内复用目录分类，避免对同目录
 // 每个 STRM 重复统计祖先目录中的电视标记文件。
+// scope 缓存目录分类且可为 nil，library 提供媒体库范围，files 包含变更文件。
+// 返回受这些 STRM 或 NFO 事件影响的分组键。
 func affectedGroupsWithScope(scope *scanMetadataScope, library store.Library, files []string) map[string]bool {
 	keys := make(map[string]bool)
 	for _, path := range files {
@@ -107,7 +109,49 @@ func affectedGroupsWithScope(scope *scanMetadataScope, library store.Library, fi
 			}
 		}
 	}
+	return addAlternateVersionGroups(files, keys)
+}
+
+// addAlternateVersionGroups expands file events to the exact folder-name anchor when a supported alternate sibling changes.
+// files contains changed STRM or NFO paths, and keys contains affected scan groups.
+// It returns the expanded set so targeted scans refresh every source represented by the same movie.
+func addAlternateVersionGroups(files []string, keys map[string]bool) map[string]bool {
+	for _, path := range files {
+		extension := strings.ToLower(filepath.Ext(path))
+		if extension != ".strm" && extension != ".nfo" {
+			continue
+		}
+		directory := filepath.Dir(path)
+		folder := filepath.Base(directory)
+		stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		if stem != folder {
+			if _, ok := alternateVersionName(stem, folder); !ok {
+				continue
+			}
+		}
+		// A removed anchor still selects its old group so cleanup can preserve
+		// protected user data or reconcile the surviving standalone siblings.
+		keys[filepath.Join(directory, folder+".strm")] = true
+	}
 	return keys
+}
+
+// alternateVersionAnchorKey returns the normalized anchor key for a supported movie source family.
+// path is an indexed or discovered STRM path. It returns an empty key for unrelated files and CD parts.
+func alternateVersionAnchorKey(path string) string {
+	directory := filepath.Dir(path)
+	folder := filepath.Base(directory)
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if cdPartPattern.MatchString(stem) {
+		return ""
+	}
+	if stem == folder {
+		return filepath.Join(directory, folder+".strm")
+	}
+	if _, ok := alternateVersionName(stem, folder); ok {
+		return filepath.Join(directory, folder+".strm")
+	}
+	return ""
 }
 
 // addDirectoryMovieNFOGroups adds source groups from the directory containing movieNFO to keys.

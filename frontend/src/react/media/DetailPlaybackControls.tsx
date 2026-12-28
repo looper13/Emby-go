@@ -8,13 +8,25 @@ import {
 import { externalPlayerURL, externalPlayers } from '../../lib/external-player'
 import './detail-playback.css'
 
+/** Identifies the logical item and selected STRM used by detail-page playback options. */
 interface Props {
+  /** Numeric movie/episode route owning the selected source. */
   itemId: number
+  /** Optional Emby source identity. Omission selects the route's default source. */
+  mediaSourceId?: string
+  /** Detail response revision that requests fresh track metadata. */
   refreshKey: unknown
+  /** Receives the current source's valid track choice or undefined while loading.
+   * @param selection The source/revision and optional selected audio/subtitle indexes.
+   */
   onSelection: (selection: TrackSelection | undefined) => void
 }
 
-export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Props) {
+/** Renders source-specific track choices and external-player links.
+ * @param props Item route, optional source identity, refresh revision, and track-selection callback.
+ * @returns Playback controls for the selected STRM source.
+ */
+export function DetailPlaybackControls({ itemId, mediaSourceId, refreshKey, onSelection }: Props) {
   const [source, setSource] = useState<PlaybackSource>()
   const [selectedAudio, setSelectedAudio] = useState(-1)
   const [selectedSubtitle, setSelectedSubtitle] = useState(-1)
@@ -41,6 +53,10 @@ export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Prop
   const selectionRef = useRef(selection)
   selectionRef.current = selection
 
+  /** Reads playback options for the selected STRM and rejects stale track selections.
+   * @param preserve Whether matching source and track-revision selections may be retained.
+   * @returns Resolves when the source options or request error have been displayed.
+   */
   const load = useCallback(async (preserve = false) => {
     const previous = preserve ? selectionRef.current() : undefined
     request.current?.abort()
@@ -54,6 +70,7 @@ export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Prop
     try {
       const result = parsePlaybackSource(await apiClient.request(`/Items/${encodeURIComponent(itemId)}/PlaybackInfo`, {
         auth: 'required', method: 'POST', readOnly: true, signal: current.signal,
+        ...(mediaSourceId ? { json: { MediaSourceId: mediaSourceId } } : {}),
       }))
       if (current.signal.aborted) return
       setSource(result)
@@ -66,16 +83,21 @@ export function DetailPlaybackControls({ itemId, refreshKey, onSelection }: Prop
     } finally {
       if (!current.signal.aborted) setLoading(false)
     }
-  }, [itemId, onSelection])
+  }, [itemId, mediaSourceId, onSelection])
 
-  const loadedItemRef = useRef<number | undefined>(undefined)
+  const loadedSourceRef = useRef<string | undefined>(undefined)
 
+  /** Reloads track data and preserves choices only within the same item and STRM source.
+   * @returns Cleanup that cancels the request and clears the emitted track selection.
+   */
   useEffect(() => {
-    const preserve = loadedItemRef.current === itemId
-    loadedItemRef.current = itemId
+    const sourceKey = `${itemId}:${mediaSourceId || ''}`
+    const preserve = loadedSourceRef.current === sourceKey
+    loadedSourceRef.current = sourceKey
     void load(preserve)
+    /** Cancels the pending source load and clears the obsolete parent selection. */
     return () => { request.current?.abort(); onSelection(undefined) }
-  }, [itemId, refreshKey, load, onSelection])
+  }, [itemId, mediaSourceId, refreshKey, load, onSelection])
 
   function closeMenu(restoreFocus = false) {
     setExpanded(false)

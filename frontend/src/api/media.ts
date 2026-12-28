@@ -55,10 +55,12 @@ export const mediaApi = {
    * 调用服务端 FFprobe 探测指定影片的音视频流与时长信息。
    *
    * @param id 影片数值 ID。
+   * @param mediaSourceId 可选的 STRM 版本 MediaSourceId；省略时探测主来源。
    * @returns 探测得到的流媒体摘要记录。
    */
-  async probe(id: number) {
-    return record(record(await apiClient.request(`/api/admin/items/${id}/probe`, { auth: 'required', method: 'POST', timeoutMs: 60_000 })).info);
+  async probe(id: number, mediaSourceId?: string) {
+    const query = mediaSourceId ? `?MediaSourceId=${encodeURIComponent(mediaSourceId)}` : '';
+    return record(record(await apiClient.request(`/api/admin/items/${id}/probe${query}`, { auth: 'required', method: 'POST', timeoutMs: 60_000 })).info);
   },
   /**
    * 标签级更新（或在缺失时创建）影片的 NFO 元数据字段。

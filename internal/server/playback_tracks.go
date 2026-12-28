@@ -213,6 +213,9 @@ func (a *App) validSubtitleSignature(c *gin.Context) bool {
 	return err == nil && hmac.Equal(provided, a.subtitleSignature(c.Param("id"), c.Param("source"), c.Param("index"), c.Query("revision"), c.Query("expires")))
 }
 
+// subtitleStream serves a subtitle track belonging to the explicitly selected media source.
+// c provides item, source, track, output-format, and signed or session authentication parameters.
+// It writes subtitle bytes or an HTTP error when the source, track, or capability is invalid.
 func (a *App) subtitleStream(c *gin.Context) {
 	authenticated := a.authOK(c)
 	if authenticated {
@@ -240,8 +243,8 @@ func (a *App) subtitleStream(c *gin.Context) {
 			return
 		}
 	}
-	movie, path, id, ok := a.resolvePlaybackTarget(c.Param("id"))
-	if !ok || !movie.IsVisible() || c.Param("source") != "mediasource_"+id {
+	movie, path, _, ok := a.resolveSelectedPlaybackTarget(c.Param("id"), c.Param("source"))
+	if !ok || !movie.IsVisible() {
 		c.Status(404)
 		return
 	}

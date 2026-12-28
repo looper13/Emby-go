@@ -20,15 +20,26 @@ type signedDuplicateSelection struct {
 	Token string `json:"selection_token"`
 }
 
+// duplicateSelectionToken signs the fixed source identities for a duplicate and its selected keeper.
+// scope is the library filter (zero means all accessible libraries) and item contains both indexed snapshots.
+// It returns a digest that changes when source membership or the selected identities change.
 func (a *App) duplicateSelectionToken(scope int64, item store.DuplicateSelectionItem) string {
+	// identity contains every file-membership field whose change requires a fresh confirmation.
 	type identity struct {
 		ID, LibraryID                              int64
 		Number, SourcePath, CreatedAt, LibraryPath string
 		Parts                                      []string
 		LibraryPaths                               []string
+		Versions                                   []store.AlternateVersion
 	}
+	// snapshot copies m's deletion-relevant identity into a deterministic signing payload.
 	snapshot := func(m store.DuplicateSelectionMovie) identity {
-		return identity{m.ID, m.LibraryID, m.Number, m.SourcePath, m.CreatedAt, m.LibraryPath, append([]string{}, m.AdditionalParts...), append([]string{}, m.LibraryPaths...)}
+		return identity{
+			ID: m.ID, LibraryID: m.LibraryID, Number: m.Number, SourcePath: m.SourcePath,
+			CreatedAt: m.CreatedAt, LibraryPath: m.LibraryPath,
+			Parts: append([]string{}, m.AdditionalParts...), LibraryPaths: append([]string{}, m.LibraryPaths...),
+			Versions: append([]store.AlternateVersion{}, m.AlternateVersions...),
+		}
 	}
 	data, _ := json.Marshal([]identity{snapshot(item.Movie), snapshot(item.Keep)})
 	mac := hmac.New(sha256.New, a.subtitleSigningKey[:])
@@ -74,8 +85,9 @@ func (a *App) adminDuplicateSelection(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"rule": rule, "library_id": libraryID, "items": out, "total": len(out), "groups": groups})
 }
 
-// A batch uses fixed target/keeper identities, not a freshly recomputed rule.
-// Reject changed or missing keepers even when resuming a partial deletion.
+// validateDuplicateSelection verifies the original target and keeper before continuing a batch deletion.
+// id identifies the target, scope limits the library (zero means all accessible), key is the duplicate-number key, keepID identifies the retained copy and token signs both snapshots.
+// It returns a validation error if either identity or any indexed source member has changed.
 func (a *App) validateDuplicateSelection(id, scope int64, key string, keepID int64, token string) error {
 	if keepID == 0 && token == "" {
 		return nil
@@ -83,6 +95,7 @@ func (a *App) validateDuplicateSelection(id, scope int64, key string, keepID int
 	if keepID <= 0 || keepID == id || len(token) != sha256.Size*2 {
 		return errors.New("批量选择凭据无效，请重新全量选择")
 	}
+	// read loads id's current source membership within the authorized duplicate scope or returns a validation error.
 	read := func(id int64) (store.DuplicateSelectionMovie, error) {
 		movie, err := a.db.Movie(id)
 		if err != nil || !a.db.CanAccessLibrary(movie.LibraryID) || scope != 0 && movie.LibraryID != scope || movie.Television != nil || store.NormalizeDuplicateNumber(movie.Number) != key {
@@ -92,7 +105,7 @@ func (a *App) validateDuplicateSelection(id, scope int64, key string, keepID int
 		if err != nil {
 			return store.DuplicateSelectionMovie{}, errors.New("媒体库不存在或不可访问")
 		}
-		return store.DuplicateSelectionMovie{DuplicateMovie: store.DuplicateMovie{ID: movie.ID, LibraryID: movie.LibraryID, LibraryName: lib.Name, Number: movie.Number, Title: movie.Title, SourcePath: movie.SourcePath, Status: movie.Status, AdditionalParts: movie.AdditionalParts}, CreatedAt: movie.CreatedAt, PathLength: utf8.RuneCountInString(movie.SourcePath), LibraryPath: lib.RootForPath(movie.SourcePath), LibraryPaths: lib.DirectoryPaths()}, nil
+		return store.DuplicateSelectionMovie{DuplicateMovie: store.DuplicateMovie{ID: movie.ID, LibraryID: movie.LibraryID, LibraryName: lib.Name, Number: movie.Number, Title: movie.Title, SourcePath: movie.SourcePath, Status: movie.Status, AdditionalParts: movie.AdditionalParts, AlternateVersions: movie.AlternateVersions}, CreatedAt: movie.CreatedAt, PathLength: utf8.RuneCountInString(movie.SourcePath), LibraryPath: lib.RootForPath(movie.SourcePath), LibraryPaths: lib.DirectoryPaths()}, nil
 	}
 	movie, err := read(id)
 	if err != nil {
@@ -104,7 +117,7 @@ func (a *App) validateDuplicateSelection(id, scope int64, key string, keepID int
 	}
 	expected := a.duplicateSelectionToken(scope, store.DuplicateSelectionItem{Key: key, Movie: movie, Keep: keep})
 	if !hmac.Equal([]byte(token), []byte(expected)) {
-		return errors.New("待删或保留副本的路径、分段或加入时间已变化，请重新全量选择")
+		return errors.New("待删或保留副本的路径、分段、版本或加入时间已变化，请重新全量选择")
 	}
 	return nil
 }

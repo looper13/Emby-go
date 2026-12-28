@@ -11,7 +11,11 @@ import { useReactAuthStore } from '../auth-store'
 import './player-dialog.css'
 
 interface Props {
+  /** Player options, including logical item and selected source IDs where available. */
   options: PlayerOptions & { id: number }
+  /** Called when the player close action is requested.
+   * @returns Nothing; the owning player store closes its active dialog.
+   */
   onClose: () => void
 }
 
@@ -59,6 +63,10 @@ function parseRemuxResponse(raw: unknown): { SessionId: string; Url: string; Sta
   return { SessionId: sessionId, Url: url, StartTimeTicks: startTimeTicks }
 }
 
+/** Mounts the selected source's player and keeps watch data on its logical item ID.
+ * @param props Player options including item/source identities and the dialog-close callback.
+ * @returns A modal media player with source-specific track handling.
+ */
 export function PlayerDialog({ options, onClose }: Props) {
   const token = useReactAuthStore((state) => state.token)
   const showToast = useAppRuntimeStore((state) => state.showToast)
@@ -267,6 +275,11 @@ export function PlayerDialog({ options, onClose }: Props) {
       session.player.on('video:ended', () => { if (serial === generation) void markPlayed() })
     }
 
+    /** Starts a source-specific audio remux while preserving the logical playback position.
+     * @param value Server audio index encoded as `server:{index}`.
+     * @param seek Optional absolute playback position in seconds.
+     * @returns Resolves after remux playback is mounted or an error has been displayed.
+     */
     async function chooseAudio(value: string, seek?: number) {
       if (changingAudioRef.current || !isMediaItem || !options.itemId || !value.startsWith('server:')) return
       changingAudioRef.current = true
@@ -277,7 +290,8 @@ export function PlayerDialog({ options, onClose }: Props) {
       try {
         const result = parseRemuxResponse(await apiClient.request(`/Videos/${encodeURIComponent(options.sourceItemId || options.itemId)}/Playback`, {
           auth: 'required', method: 'POST', readOnly: true, signal: controller.signal,
-          json: { AudioStreamIndex: Number(value.slice(7)), StartTimeTicks: Math.round(start * 10_000_000), PreviousSession: remuxID },
+          json: { AudioStreamIndex: Number(value.slice(7)), StartTimeTicks: Math.round(start * 10_000_000), PreviousSession: remuxID,
+            ...(options.mediaSourceId ? { MediaSourceId: options.mediaSourceId } : {}) },
         }))
         if (!active) return
         remuxID = result.SessionId
@@ -332,12 +346,16 @@ export function PlayerDialog({ options, onClose }: Props) {
     closeButton.current?.focus()
     window.addEventListener('keydown', keyboard, true)
 
+    /** Reads the selected STRM's track metadata and mounts its player session.
+     * @returns Resolves once playback is mounted or its startup error is reported.
+     */
     async function start() {
       try {
         if (isMediaItem && options.itemId) {
           try {
             source = parsePlaybackSource(await apiClient.request(`/Items/${encodeURIComponent(options.sourceItemId || options.itemId)}/PlaybackInfo`, {
               auth: 'required', method: 'POST', readOnly: true, signal: controller.signal,
+              ...(options.mediaSourceId ? { json: { MediaSourceId: options.mediaSourceId } } : {}),
             }))
             baseOptions.type = playbackType(source.Container)
             if (baseOptions.resumeTicks == null && source.ResumePositionTicks) baseOptions.resumeTicks = source.ResumePositionTicks

@@ -137,6 +137,123 @@ describe('React item detail', () => {
     expect(request.mock.calls.some(([path, options]) => String(path).endsWith('/Playback') && options.method === 'POST')).toBe(false)
   })
 
+  it('selects same-item movie STRM versions by MediaSourceId and starts the chosen source',
+    /** Verifies unique version selection, source-specific links and probes, and logical progress identity. */
+    async () => {
+      mockDetailAndAvdb()
+      const primarySourceId = 'mediasource_5'
+      const alternateSourceId = 'mediasource_alt_0123456789abcdef'
+      vi.spyOn(catalogApi, 'detail').mockResolvedValue({
+        ...detail,
+        versions: [
+          { id: 5, media_source_id: primarySourceId, name: 'ABC-123.strm', container: 'mp4', playable: true },
+          { id: 5, media_source_id: alternateSourceId, name: 'ABC-123 - U.strm', container: 'mkv', playable: true },
+        ],
+      })
+      const request = vi.spyOn(apiClient, 'request').mockImplementation(
+        /** Returns independent track metadata for the selected STRM.
+         * @param _path PlaybackInfo request path.
+         * @param options Request options carrying the selected MediaSourceId.
+         * @returns The selected source metadata and external playback target.
+         */
+        async (_path, options) => {
+          const selected = (options.json as { MediaSourceId?: string } | undefined)?.MediaSourceId || primarySourceId
+          return { MediaSources: [{
+            Id: selected, TrackRevision: selected === alternateSourceId ? 'alternate-tracks' : 'primary-tracks', Container: 'mkv', SupportsAudioSelection: false,
+            ExternalStreamUrl: selected === alternateSourceId ? 'https://media.example/alternate.mkv' : 'https://media.example/main.mp4',
+            DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: [
+              { Type: 'Audio', Index: 1, IsDefault: true },
+              { Type: 'Subtitle', Index: 3, IsExternal: true, Codec: 'srt', DisplayTitle: '版本字幕',
+                DeliveryUrl: `/Videos/5/${selected}/Subtitles/3/Stream.srt` },
+            ],
+          }] }
+        })
+      const probe = vi.spyOn(mediaApi, 'probe').mockResolvedValue({})
+      const reread = vi.spyOn(mediaApi, 'reread').mockResolvedValue('success')
+      const user = userEvent.setup()
+      render(<Harness initialEntry="/item/5?library_id=1" />)
+
+      const versionSelect = await screen.findByRole('combobox', { name: '播放版本' })
+      expect(versionSelect).toHaveValue(primarySourceId)
+      await user.selectOptions(versionSelect, alternateSourceId)
+      await waitFor(
+        /** Confirms the detail controls request the selected source's PlaybackInfo. */
+        () => expect(request).toHaveBeenCalledWith('/Items/5/PlaybackInfo', expect.objectContaining({
+        auth: 'required', method: 'POST', readOnly: true, json: { MediaSourceId: alternateSourceId },
+      })))
+      await user.click(screen.getByRole('button', { name: '外部播放器' }))
+      expect(await screen.findByRole('menuitem', { name: 'PotPlayer' })).toHaveAttribute('href', 'potplayer://https://media.example/alternate.mkv')
+      await user.click(screen.getByRole('button', { name: '探测信息' }))
+      expect(probe).toHaveBeenCalledWith(5, alternateSourceId)
+      await user.click(screen.getByRole('button', { name: '重读源' }))
+      expect(reread).toHaveBeenCalledWith(5)
+      expect(versionSelect).toHaveValue(alternateSourceId)
+      await user.selectOptions(screen.getByRole('combobox', { name: '选择字幕' }), '3')
+      await user.click(screen.getByRole('button', { name: '播放' }))
+
+      expect(useReactPlayerStore.getState().current).toMatchObject({
+        url: `/Videos/5/stream?MediaSourceId=${alternateSourceId}`,
+        proxyURL: `/Videos/5/proxy?MediaSourceId=${alternateSourceId}`,
+        itemId: '5', sourceItemId: '5', mediaSourceId: alternateSourceId,
+        selection: { sourceId: alternateSourceId, revision: 'alternate-tracks', audioIndex: 1, subtitleIndex: 3 },
+        type: 'mp4',
+      })
+    })
+
+  it('disables unavailable movie versions and defaults to an available alternate',
+    /** Verifies unavailable primary and stale alternates cannot become playback targets. */
+    async () => {
+      mockDetailAndAvdb()
+      const availableSourceId = 'mediasource_alt_available'
+      vi.mocked(catalogApi.detail).mockResolvedValue({
+        ...detail,
+        versions: [
+          { id: 5, media_source_id: 'mediasource_5', name: 'Primary', container: 'mp4', playable: false },
+          { id: 5, media_source_id: availableSourceId, name: 'C', container: 'webm', playable: true },
+          { id: 5, media_source_id: 'mediasource_alt_unavailable', name: 'U', container: '', playable: false },
+        ],
+      })
+      vi.spyOn(apiClient, 'request').mockResolvedValue({ MediaSources: [{
+        Id: availableSourceId, Container: 'webm', MediaStreams: [],
+      }] })
+      const user = userEvent.setup()
+      render(<Harness initialEntry="/item/5?library_id=1" />)
+
+      expect(await screen.findByRole('combobox', { name: '播放版本' })).toHaveValue(availableSourceId)
+      expect(screen.getByRole('option', { name: 'Primary · 不可播放' })).toBeDisabled()
+      expect(screen.getByRole('option', { name: 'U · 不可播放' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: '播放' }))
+      expect(useReactPlayerStore.getState().current).toMatchObject({
+        url: `/Videos/5/stream?MediaSourceId=${availableSourceId}`, itemId: '5', mediaSourceId: availableSourceId, type: 'webm',
+      })
+    })
+
+  it('keeps legacy television versions selectable through their numeric item IDs',
+    /** Verifies responses that omit MediaSourceId retain the existing television source routes. */
+    async () => {
+      mockDetailAndAvdb()
+      vi.mocked(catalogApi.detail).mockResolvedValue({
+        ...detail,
+        movie: { ...detail.movie, television: { series_path: '/series/show', title: 'Show', original_title: '', plot: '', year: 2026, season: 1, episode: 1 } },
+        versions: [
+          { id: 5, name: 'Show.S01E01.1080p.strm', container: 'mp4', playable: true },
+          { id: 52, name: 'Show.S01E01.2160p.strm', container: 'webm', playable: true },
+        ],
+      })
+      const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ MediaSources: [{
+        Id: 'mediasource_52', Container: 'webm', MediaStreams: [],
+      }] })
+      const user = userEvent.setup()
+      render(<Harness initialEntry="/item/5?library_id=1" />)
+
+      await user.selectOptions(await screen.findByRole('combobox', { name: '播放版本' }), '52')
+      await user.click(screen.getByRole('button', { name: '播放' }))
+      expect(request).toHaveBeenCalledWith('/Items/52/PlaybackInfo', expect.objectContaining({ method: 'POST' }))
+      expect(useReactPlayerStore.getState().current).toMatchObject({
+        url: '/Videos/52/stream', proxyURL: '/Videos/52/proxy', itemId: '5', sourceItemId: '52', type: 'webm',
+      })
+    })
+
   it('opens and confirms the inspected candidate from the single-item detail action', async () => {
     mockDetailAndAvdb()
     const user = userEvent.setup()

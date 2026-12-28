@@ -53,7 +53,8 @@ export interface ActorDto { name: string; has_image: boolean; image_tag?: string
 export interface StreamDto { Index?: number; Type?: string; Codec?: string; Width?: number; Height?: number; BitRate?: number; Profile?: string; BitDepth?: number; ChannelLayout?: string; Channels?: number; Language?: string; SampleRate?: number; IsDefault?: boolean; IsForced?: boolean; IsExternal?: boolean }
 export interface FileDto { index: number; role: string; name: string; path: string; size: number; probed: boolean; streams: StreamDto[] }
 export interface SimilarDto { Id: string; Name: string; ImageTags?: Record<string, string>; ProductionYear?: number; RunTimeTicks?: number; CommunityRating?: number }
-export interface EpisodeVersionDto { id: number; name: string; container: string; playable: boolean }
+/** A selectable STRM source. Older television responses identify it solely by id. */
+export interface EpisodeVersionDto { id: number; media_source_id?: string; name: string; container: string; playable: boolean }
 export interface DetailDto { movie: MovieDto; library_name: string; playable: boolean; favorite?: boolean; images?: ImageDto[]; actors?: ActorDto[]; files?: FileDto[]; versions?: EpisodeVersionDto[]; modified_at?: string }
 
 /** Parses the complete movie DTO used by detail and legacy list responses.
@@ -201,6 +202,10 @@ export function parseWall(value: unknown): WallDto {
   return { items: (value.items ?? []).map(parseWallMovie), total: value.total, image_tags, userdata };
 }
 
+/** Validates detail metadata and keeps the optional source identity for version selection.
+ * @param value Raw detail response from the service.
+ * @returns The validated detail page DTO, or throws for malformed fields.
+ */
 export function parseDetail(value: unknown): DetailDto {
   if (!isRecord(value) || typeof value.library_name !== 'string' || typeof value.playable !== 'boolean') return invalidDto();
   const favorite = value.userdata == null ? false : obj(value.userdata).IsFavorite;
@@ -211,8 +216,16 @@ export function parseDetail(value: unknown): DetailDto {
     actors: array(value.actors).map(v => { const r = obj(v); if (typeof r.has_image !== 'boolean' || (r.favorite != null && typeof r.favorite !== 'boolean')) return invalidDto(); return { name: str(r.name), has_image: r.has_image, image_tag: optionalString(r.image_tag), favorite: r.favorite === true }; }),
     files: array(value.files).map(v => { const r = obj(v); if (!isCount(r.index) || !isCount(r.size) || typeof r.probed !== 'boolean') return invalidDto();
       return { index: r.index, size: r.size, probed: r.probed, name: str(r.name), path: str(r.path), role: str(r.role), streams: array(r.streams).map(parseStream) }; }),
-    versions: array(value.versions).map(v => { const r = obj(v); if (!isCount(r.id) || r.id === 0 || typeof r.playable !== 'boolean') return invalidDto();
-      return { id: r.id, name: str(r.name), container: str(r.container), playable: r.playable }; }),
+    versions: array(value.versions).map(
+      /** Parses one playback version while accepting legacy numeric-only television identities.
+       * @param v Raw version object.
+       * @returns A validated source choice.
+       */
+      v => {
+        const r = obj(v);
+        if (!isCount(r.id) || r.id === 0 || typeof r.playable !== 'boolean') return invalidDto();
+        return { id: r.id, media_source_id: optionalString(r.media_source_id), name: str(r.name), container: str(r.container), playable: r.playable };
+      }),
     modified_at: optionalString(value.modified_at) };
 }
 function obj(v: unknown) { return isRecord(v) ? v : invalidDto(); }

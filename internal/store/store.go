@@ -98,6 +98,8 @@ type Movie struct {
 	CoverURL        string `json:"cover_url"`   // NFO <cover> 的远程封面图；以本地图片为准，它只在本地无图时兜底
 	RuntimeSeconds  int64
 	AdditionalParts []string
+	// AlternateVersions stores playable same-directory sources associated with this primary movie.
+	AlternateVersions []AlternateVersion `json:"-"`
 	// CreatedAt 首次入库时间（重扫不变），UpdatedAt 最近一次索引更新时间。
 	// 对应 Emby 的 DateCreated / DateModified；存储为 RFC3339 字符串。
 	CreatedAt string `json:"created_at"`
@@ -107,6 +109,28 @@ type Movie struct {
 	LastScrapeAt    string      `json:"last_scrape_at,omitempty"`
 	LastScrapeError string      `json:"last_scrape_error,omitempty"`
 	Television      *Television `json:"television,omitempty"`
+}
+
+// AlternateVersion identifies one same-directory STRM source that belongs to a primary movie.
+type AlternateVersion struct {
+	// Name is the display label parsed from the alternate STRM filename.
+	Name string `json:"name"`
+	// Path is the absolute STRM path read when the source is played.
+	Path string `json:"path"`
+	// Container is the media container inferred from the STRM target URL.
+	Container string `json:"container"`
+}
+
+// SourcePaths returns the primary STRM, CD parts and same-directory alternate STRMs in stored order.
+// The returned slice is independent of m and can be used to enumerate files for previews or deletion.
+func (m Movie) SourcePaths() []string {
+	paths := make([]string, 0, 1+len(m.AdditionalParts)+len(m.AlternateVersions))
+	paths = append(paths, m.SourcePath)
+	paths = append(paths, m.AdditionalParts...)
+	for _, version := range m.AlternateVersions {
+		paths = append(paths, version.Path)
+	}
+	return paths
 }
 
 type UserData struct {
@@ -128,6 +152,9 @@ type UserData struct {
 // 同期的海报墙图片请求、列表请求全部堵在后面。
 const maxOpenConns = 8
 
+// Open opens the SQLite database at path, applies schema upgrades and starts feature backfill.
+// path is the database file location. It returns a ready store or an initialization error,
+// closing the connection pool when initialization fails.
 func Open(path string) (*Store, error) {
 	// pragma 写进 DSN：busy_timeout / foreign_keys 是 per-connection 的，
 	// 只 Exec 一次只能覆盖池里的那一条连接，新开的连接会丢掉它们。
@@ -150,6 +177,10 @@ func Open(path string) (*Store, error) {
 	}
 	s := &Store{storeState: &storeState{db: db, movieEpoch: hex.EncodeToString(cacheID[:]), libraryVersions: make(map[string]int64)}, userID: 1}
 	if err := s.init(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.ensureMovieAlternateVersionsColumn(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -276,11 +307,13 @@ func (s *Store) waitFeaturesReady() {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// init creates the core schema for a new store and preserves tables in existing databases.
+// It returns any schema creation error.
 func (s *Store) init() error {
 	_, err := s.db.Exec(`PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS libraries (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, path TEXT UNIQUE NOT NULL CHECK(length(trim(path))>0), type TEXT NOT NULL DEFAULT 'movies', enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), source_type TEXT NOT NULL DEFAULT 'nfo_directory' CHECK(source_type='nfo_directory'), revision INTEGER NOT NULL DEFAULT 1, proxy_enabled INTEGER NOT NULL DEFAULT 0 CHECK(proxy_enabled IN (0,1)), resolve_redirects INTEGER NOT NULL DEFAULT 0 CHECK(resolve_redirects IN (0,1)));
-CREATE TABLE IF NOT EXISTS movies (id INTEGER PRIMARY KEY AUTOINCREMENT, library_id INTEGER NOT NULL, source_path TEXT UNIQUE NOT NULL, file_size INTEGER DEFAULT 0, file_mtime TEXT, source_protocol TEXT, source_container TEXT, number TEXT, status TEXT NOT NULL, nfo_path TEXT, output_dir TEXT, title TEXT, original_title TEXT, plot TEXT, year INTEGER, premiered TEXT, rating REAL, director TEXT, series TEXT, maker TEXT, label TEXT, collection TEXT, official_rating TEXT, sortname TEXT, taglines TEXT, provider_id TEXT, genres TEXT, tags TEXT, studios TEXT, poster_path TEXT, backdrop_path TEXT, landscape_path TEXT, runtime_seconds INTEGER DEFAULT 0, additional_parts TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(library_id) REFERENCES libraries(id));
+CREATE TABLE IF NOT EXISTS movies (id INTEGER PRIMARY KEY AUTOINCREMENT, library_id INTEGER NOT NULL, source_path TEXT UNIQUE NOT NULL, file_size INTEGER DEFAULT 0, file_mtime TEXT, source_protocol TEXT, source_container TEXT, number TEXT, status TEXT NOT NULL, nfo_path TEXT, output_dir TEXT, title TEXT, original_title TEXT, plot TEXT, year INTEGER, premiered TEXT, rating REAL, director TEXT, series TEXT, maker TEXT, label TEXT, collection TEXT, official_rating TEXT, sortname TEXT, taglines TEXT, provider_id TEXT, genres TEXT, tags TEXT, studios TEXT, poster_path TEXT, backdrop_path TEXT, landscape_path TEXT, runtime_seconds INTEGER DEFAULT 0, additional_parts TEXT NOT NULL DEFAULT '[]', alternate_versions TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(library_id) REFERENCES libraries(id));
 CREATE TABLE IF NOT EXISTS userdata (movie_id INTEGER PRIMARY KEY REFERENCES movies(id) ON DELETE CASCADE, position_ticks INTEGER DEFAULT 0, play_count INTEGER DEFAULT 0, played INTEGER DEFAULT 0, last_played_at TEXT, last_stopped_ticks INTEGER DEFAULT -1, is_favorite INTEGER NOT NULL DEFAULT 0, likes INTEGER NOT NULL DEFAULT 0, hide_from_resume INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS item_favorites (item_id TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE IF NOT EXISTS scan_fingerprints (movie_id INTEGER PRIMARY KEY REFERENCES movies(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL);
@@ -298,6 +331,51 @@ CREATE TABLE IF NOT EXISTS access_tokens (token TEXT PRIMARY KEY, created_at TEX
 CREATE TABLE IF NOT EXISTS api_keys (key TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scheduled_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, type TEXT NOT NULL, cron TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}', enabled INTEGER NOT NULL DEFAULT 1, last_run_at TEXT, last_status TEXT, last_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`)
 	return err
+}
+
+// ensureMovieAlternateVersionsColumn upgrades existing databases with the alternate source list.
+// It returns schema inspection or column creation errors and leaves existing movie rows intact.
+func (s *Store) ensureMovieAlternateVersionsColumn() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Acquire the write lock before inspecting the schema so concurrent opens
+	// cannot both attempt to add the same column from an older read snapshot.
+	if _, err := tx.Exec(`UPDATE schema_migrations SET version=version`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`PRAGMA table_info(movies)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var index, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&index, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == `alternate_versions` {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !found {
+		if _, err := tx.Exec(`ALTER TABLE movies ADD COLUMN alternate_versions TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func passwordHash(password string) (string, error) {
@@ -920,12 +998,17 @@ func (s *Store) DeleteMissingSources(libraryID int64, paths map[string]struct{})
 	return err
 }
 
+// movieScan decodes the current row using movieCols, including optional source versions.
+// row must be positioned on a movie result. It returns metadata and any SQL conversion or JSON error.
 func movieScan(row *sql.Rows) (Movie, error) {
 	var m Movie
-	var genres, tags, studios, taglines, parts, mt, backdrops, television string
-	err := row.Scan(&m.ID, &m.LibraryID, &m.SourcePath, &mt, &m.SourceProtocol, &m.SourceContainer, &m.Number, &m.Status, &m.NFOPath, &m.OutputDir, &m.Title, &m.OriginalTitle, &m.Plot, &m.Year, &m.Premiere, &m.Rating, &m.Director, &m.Series, &m.Maker, &m.Label, &m.Collection, &m.OfficialRating, &m.SortName, &taglines, &m.ProviderID, &genres, &tags, &studios, &m.PosterPath, &m.BackdropPath, &m.LandscapePath, &m.RuntimeSeconds, &parts, &m.CreatedAt, &m.UpdatedAt, &m.LastScrapeAt, &m.LastScrapeError, &backdrops, &m.TrailerURL, &m.CoverURL, &television)
+	var genres, tags, studios, taglines, parts, mt, backdrops, television, alternateVersions string
+	err := row.Scan(&m.ID, &m.LibraryID, &m.SourcePath, &mt, &m.SourceProtocol, &m.SourceContainer, &m.Number, &m.Status, &m.NFOPath, &m.OutputDir, &m.Title, &m.OriginalTitle, &m.Plot, &m.Year, &m.Premiere, &m.Rating, &m.Director, &m.Series, &m.Maker, &m.Label, &m.Collection, &m.OfficialRating, &m.SortName, &taglines, &m.ProviderID, &genres, &tags, &studios, &m.PosterPath, &m.BackdropPath, &m.LandscapePath, &m.RuntimeSeconds, &parts, &m.CreatedAt, &m.UpdatedAt, &m.LastScrapeAt, &m.LastScrapeError, &backdrops, &m.TrailerURL, &m.CoverURL, &television, &alternateVersions)
 	if err == nil {
 		err = json.Unmarshal([]byte(television), &m.Television)
+	}
+	if err == nil && alternateVersions != `` && alternateVersions != `[]` {
+		err = json.Unmarshal([]byte(alternateVersions), &m.AlternateVersions)
 	}
 	m.BackdropPaths = parseStrings(backdrops)
 	m.Genres = parseStrings(genres)
@@ -936,9 +1019,9 @@ func movieScan(row *sql.Rows) (Movie, error) {
 	return m, err
 }
 
-// Nullable metadata defaults only at the read boundary. Filtering, ordering,
+// movieCols defaults nullable metadata only at the read boundary. Filtering, ordering,
 // stored values and conversion errors for invalid non-null values stay intact.
-const movieCols = "id,library_id,source_path,COALESCE(file_mtime,''),COALESCE(source_protocol,''),COALESCE(source_container,''),COALESCE(number,''),status,COALESCE(nfo_path,''),COALESCE(output_dir,''),COALESCE(title,''),COALESCE(original_title,''),COALESCE(plot,''),COALESCE(year,0),COALESCE(premiered,''),COALESCE(rating,0),COALESCE(director,''),COALESCE(series,''),COALESCE(maker,''),COALESCE(label,''),COALESCE(collection,''),COALESCE(official_rating,''),COALESCE(sortname,''),COALESCE(taglines,''),COALESCE(provider_id,''),COALESCE(genres,''),COALESCE(tags,''),COALESCE(studios,''),COALESCE(poster_path,''),COALESCE(backdrop_path,''),COALESCE(landscape_path,''),COALESCE(runtime_seconds,0),COALESCE(additional_parts,'[]'),COALESCE(created_at,''),COALESCE(updated_at,''),COALESCE(last_scrape_at,''),COALESCE(last_scrape_error,''),COALESCE(backdrop_paths,'[]'),COALESCE(trailer_url,''),COALESCE(cover_url,''),television"
+const movieCols = "id,library_id,source_path,COALESCE(file_mtime,''),COALESCE(source_protocol,''),COALESCE(source_container,''),COALESCE(number,''),status,COALESCE(nfo_path,''),COALESCE(output_dir,''),COALESCE(title,''),COALESCE(original_title,''),COALESCE(plot,''),COALESCE(year,0),COALESCE(premiered,''),COALESCE(rating,0),COALESCE(director,''),COALESCE(series,''),COALESCE(maker,''),COALESCE(label,''),COALESCE(collection,''),COALESCE(official_rating,''),COALESCE(sortname,''),COALESCE(taglines,''),COALESCE(provider_id,''),COALESCE(genres,''),COALESCE(tags,''),COALESCE(studios,''),COALESCE(poster_path,''),COALESCE(backdrop_path,''),COALESCE(landscape_path,''),COALESCE(runtime_seconds,0),COALESCE(additional_parts,'[]'),COALESCE(created_at,''),COALESCE(updated_at,''),COALESCE(last_scrape_at,''),COALESCE(last_scrape_error,''),COALESCE(backdrop_paths,'[]'),COALESCE(trailer_url,''),COALESCE(cover_url,''),television,COALESCE(alternate_versions,'[]')"
 
 func (s *Store) Movie(id int64) (Movie, error) {
 	row, err := s.db.Query("SELECT "+movieCols+" FROM movies WHERE id=?", id)

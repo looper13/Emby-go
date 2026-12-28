@@ -1161,6 +1161,8 @@ func requestedFields(c *gin.Context) itemFields {
 // applyItemFields 按 Fields 补充真实 Emby 需要显式索取才返回的条目字段。
 // 实测：Fields=MediaSources 时条目还会额外多出顶层 Bitrate/Container/Size
 // （从首个 MediaSource 复制的便捷字段），客户端列表页靠它显示码率与体积。
+// item 接收补充字段，m 提供影片与备选来源，fields 指定请求字段，c 提供请求上下文。
+// 此方法直接修改 item，不返回值。
 func (a *App) applyItemFields(item gin.H, m store.Movie, fields itemFields, c *gin.Context) {
 	if fields.path {
 		item["Path"] = m.SourcePath
@@ -1172,7 +1174,7 @@ func (a *App) applyItemFields(item gin.H, m store.Movie, fields itemFields, c *g
 	if !fields.mediaSources {
 		return
 	}
-	sources := []gin.H{a.mediaSource(m, c)}
+	sources := a.itemMediaSources(m, c)
 	item["MediaSources"] = sources
 	source := sources[0]
 	for _, name := range []string{"Bitrate", "Container", "Size"} {
@@ -1330,6 +1332,9 @@ func entityId(kind, name string) string {
 	return strings.ToLower(kind) + ":" + base64.RawURLEncoding.EncodeToString([]byte(name))
 }
 
+// item serves one authorized Emby item, including all of its playable source versions.
+// c provides the item route, requested fields, and authenticated account.
+// It writes the item DTO or an HTTP error when the item cannot be viewed.
 func (a *App) item(c *gin.Context) {
 	if c.Param("uid") != "" && !a.validUser(c) {
 		return
@@ -1423,6 +1428,7 @@ func (a *App) item(c *gin.Context) {
 			key += ":tracks:" + snapshot.(trackSnapshot).tag
 		}
 	}
+	// Build the cached item from current metadata and user data; request decorations remain response-scoped.
 	a.cachedResponse(c, key, time.Minute, func() ([]byte, error) {
 		m, err := a.db.Movie(id)
 		if err != nil {
@@ -1436,17 +1442,6 @@ func (a *App) item(c *gin.Context) {
 			return nil, err
 		}
 		item := a.embyItemDetail(m, d, c)
-		if m.Television != nil {
-			if versions, err := a.db.TVEpisodeVersions(m.ID); err == nil && len(versions) > 1 {
-				sources := make([]gin.H, 0, len(versions))
-				for _, version := range versions {
-					source := a.mediaSource(version, c)
-					source["Name"] = filepath.Base(version.SourcePath)
-					sources = append(sources, source)
-				}
-				item["MediaSources"] = sources
-			}
-		}
 		return json.Marshal(item)
 	})
 }
@@ -1456,6 +1451,8 @@ func (a *App) item(c *gin.Context) {
 // DateCreated/DateModified、Path/FileName、MediaSources、顶层 MediaStreams，
 // 以及从媒体源复制出来的 Bitrate/Container/Size/Width/Height/PartCount/Chapters。
 // 缺了它们客户端详情页会显示不出入库时间、文件路径与媒体参数。
+// m 提供影片和备选来源，d 提供当前用户数据，c 提供请求上下文。
+// 返回主来源在首位的详情 DTO，技术参数从主来源复制到顶层。
 func (a *App) embyItemDetail(m store.Movie, d store.UserData, c *gin.Context) gin.H {
 	item := a.embyItem(m, d)
 	item["Path"] = m.SourcePath
@@ -1475,8 +1472,9 @@ func (a *App) embyItemDetail(m store.Movie, d store.UserData, c *gin.Context) gi
 		item["PartCount"] = 1
 	}
 
-	source := a.mediaSourceFor(m, strconv.FormatInt(m.ID, 10), m.SourcePath, c)
-	item["MediaSources"] = []gin.H{source}
+	sources := a.itemMediaSources(m, c)
+	source := sources[0]
+	item["MediaSources"] = sources
 	// 顶层 MediaStreams 与首个媒体的 MediaStreams 同源（实测两者相等）。
 	streams, _ := source["MediaStreams"].([]gin.H)
 	item["MediaStreams"] = streams

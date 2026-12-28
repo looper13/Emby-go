@@ -24,12 +24,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// audioSession owns one user-scoped FFmpeg output and its original item/source authorization.
 type audioSession struct {
 	userID        int64
 	libraryID     int64
 	movieID       int64
 	item, dir     string
 	clientSession string
+	// mediaSourceID identifies the STRM version whose authorization must survive playlist reads.
+	mediaSourceID string
 	cancel        context.CancelFunc
 	done          chan struct{}
 	touched       atomic.Int64
@@ -92,6 +95,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// extractSubtitle 使用 FFmpeg 从所选来源提取一个内封字幕轨并缓存结果。
+// c 提供条目与来源路由，source 是真实媒体 URL，index 是容器流索引，format 是目标字幕格式。
+// 此方法写入字幕字节或 HTTP 错误，并在返回前回收临时代理和进程配额。
 func (a *App) extractSubtitle(c *gin.Context, source string, index int, format string) {
 	if format != "vtt" && format != "srt" && format != "ass" && format != "ssa" {
 		c.Status(415)
@@ -129,7 +135,7 @@ func (a *App) extractSubtitle(c *gin.Context, source string, index int, format s
 		c.Status(http.StatusNotFound)
 		return
 	}
-	input, cleanup, err := a.proxyMediaInput(ctx, movie, id, source)
+	input, cleanup, err := a.proxyMediaInput(ctx, movie, id, source, c.Param("source"))
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
@@ -148,6 +154,9 @@ func (a *App) extractSubtitle(c *gin.Context, source string, index int, format s
 	c.Data(200, subtitle.MIME(format), output.data)
 }
 
+// startAudioPlayback starts an FFmpeg audio-selection session for one authorized media source.
+// c provides the item route, optional MediaSourceId query or JSON body, audio track, and seek position in ticks.
+// It writes session metadata once output is ready, or an HTTP error for invalid selection or processing failure.
 func (a *App) startAudioPlayback(c *gin.Context) {
 	program, err := a.ffmpegExecutable()
 	if err != nil {
@@ -155,6 +164,7 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 		return
 	}
 	var request struct {
+		MediaSourceId    string
 		AudioStreamIndex int
 		StartTimeTicks   int64
 		PreviousSession  string
@@ -165,7 +175,15 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 		c.Status(400)
 		return
 	}
-	movie, path, id, ok := a.resolvePlaybackTarget(c.Param("id"))
+	selected := c.Query("MediaSourceId")
+	if selected != "" && request.MediaSourceId != "" && selected != request.MediaSourceId {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "MediaSourceId query and body values conflict"})
+		return
+	}
+	if selected == "" {
+		selected = request.MediaSourceId
+	}
+	movie, path, id, ok := a.resolveSelectedPlaybackTarget(c.Param("id"), selected)
 	if !ok || !movie.IsVisible() {
 		c.Status(404)
 		return
@@ -175,12 +193,15 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 		c.Status(404)
 		return
 	}
+	a.enableDetailTracks(c, movie, path)
+	value, _ := c.Get("detailTracks:" + path)
+	if snapshot := value.(trackSnapshot); snapshot.duration > 0 {
+		movie.RuntimeSeconds = snapshot.duration
+	}
 	if movie.RuntimeSeconds > 0 && request.StartTimeTicks >= movie.RuntimeSeconds*10000000 {
 		c.Status(400)
 		return
 	}
-	a.enableDetailTracks(c, movie, path)
-	value, _ := c.Get("detailTracks:" + path)
 	tracks := a.resolveDetailTracks(movie, path, value.(trackSnapshot))
 	valid := false
 	external := false
@@ -238,7 +259,7 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.rootCtx, 4*time.Hour)
-	input, cleanupInput, err := a.proxyMediaInput(ctx, movie, id, raw)
+	input, cleanupInput, err := a.proxyMediaInput(ctx, movie, id, raw, selected)
 	if err != nil {
 		cancel()
 		os.RemoveAll(dir)
@@ -249,6 +270,7 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 	sessionID := randomSessionID()
 	session := &audioSession{userID: a.db.UserID(), libraryID: movie.LibraryID, movieID: movie.ID, item: id, dir: dir, cancel: cancel, done: make(chan struct{})}
 	session.clientSession = request.PlaySessionId
+	session.mediaSourceID = selected
 	session.touched.Store(time.Now().UnixNano())
 	seekTime := strconv.FormatFloat(float64(request.StartTimeTicks)/1e7, 'f', 3, 64)
 	args := []string{"-nostdin", "-v", "error", "-y", "-ss", seekTime,
@@ -289,7 +311,9 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 	// Register before releasing the process permit; Close waits for both stages.
 	a.mediaSessionsWG.Add(1)
 	a.mediaMu.Unlock()
+	// Retain the output until completion, cancellation, inactivity, or the configured cache budget is reached.
 	go func() {
+		// Release every process, input, and session resource when this output owner exits.
 		defer func() {
 			defer a.mediaSessionsWG.Done()
 			cancel()
@@ -302,6 +326,7 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 			close(session.done)
 		}()
 		processDone := make(chan error, 1)
+		// Wait for FFmpeg and release its process slot while completed segments remain readable.
 		go func() {
 			err := cmd.Wait()
 			release() // Completed processes do not occupy a slot while segments drain.
@@ -435,8 +460,9 @@ func (a *App) touchAudioPlayback(c *gin.Context) {
 
 var hlsFile = regexp.MustCompile(`^(index\.m3u8|init\.mp4|seg\d{6,}\.m4s)$`)
 
-// Random 128-bit session IDs are scoped media capabilities. No account token is
-// placed in the playlist or forwarded to the remote origin.
+// hlsResource serves one output file after revalidating its user, item, and selected source.
+// c provides the item, random session capability, and output filename.
+// It writes the file or an HTTP error when the owner or source is no longer available.
 func (a *App) hlsResource(c *gin.Context) {
 	if !hlsFile.MatchString(c.Param("file")) {
 		c.Status(404)
@@ -456,7 +482,7 @@ func (a *App) hlsResource(c *gin.Context) {
 	}
 	a = &App{appState: a.appState, db: a.db.ForUser(user.ID)}
 	// 必须验证具体影片，删除的影片 ID 不能被通用身份逻辑解释成媒体库 ID。
-	movie, _, _, valid := a.resolvePlaybackTarget(session.item)
+	movie, _, _, valid := a.resolveSelectedPlaybackTarget(session.item, session.mediaSourceID)
 	if !valid || !movie.IsVisible() || movie.ID != session.movieID || movie.LibraryID != session.libraryID {
 		c.Status(404)
 		return

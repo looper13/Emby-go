@@ -51,6 +51,9 @@ func readDuplicateSTRM(root, source string) duplicateSTRMFile {
 	return file
 }
 
+// adminDuplicateSTRM returns the local contents of the primary STRM, CD parts and alternate versions.
+// c supplies the authenticated administrator, movie ID and duplicate scope.
+// It performs bounded local reads and returns per-file errors without accessing remote media.
 func (a *App) adminDuplicateSTRM(c *gin.Context) {
 	// Contents can contain signed URLs; do not retain them in HTTP caches.
 	c.Header("Cache-Control", "no-store")
@@ -75,9 +78,9 @@ func (a *App) adminDuplicateSTRM(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "媒体库不存在或不可访问"})
 		return
 	}
-	sources := append([]string{movie.SourcePath}, movie.AdditionalParts...)
+	sources := movie.SourcePaths()
 	if len(sources) > 64 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "影片分段超过 64 个，无法读取 STRM 内容"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "影片源文件超过 64 个，无法读取 STRM 内容"})
 		return
 	}
 	out := duplicateSTRMContents{MovieID: id, Files: make([]duplicateSTRMFile, 0, len(sources))}

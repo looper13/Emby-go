@@ -10,12 +10,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// HLS 会话只保存来源边界，每次请求重新读取媒体库的最新请求头。
+// proxyPlaybackSettings retains the source authorization boundary and current request headers for HLS proxying.
 type proxyPlaybackSettings struct {
 	libraryID int64
 	movieID   int64
-	sourceURL string
-	headers   map[string]string
+	// mediaSourceID is the selected STRM version, or empty for the default source.
+	mediaSourceID string
+	sourceURL     string
+	headers       map[string]string
 }
 
 func playbackProxySettings(library store.Library, sourceURL string) proxyPlaybackSettings {
@@ -49,7 +51,17 @@ func proxyHeadersForTarget(settings proxyPlaybackSettings, raw string) map[strin
 	return headers
 }
 
+// playbackExternalURL returns the client-facing URL of an item's primary media source.
+// c provides host and credentials, id identifies the item, raw is the source target, and library controls proxy behavior.
+// It returns the playback URL and any redirect-resolution error.
 func playbackExternalURL(c *gin.Context, id, raw string, library store.Library) (string, error) {
+	return playbackExternalSourceURL(c, id, "mediasource_"+id, raw, library)
+}
+
+// playbackExternalSourceURL returns the client-facing URL for one authorized media source.
+// c supplies request host and token, id is the owning Emby item ID, mediaSourceID selects a source, raw is its target URL, and library controls proxy behavior.
+// It returns a direct or proxied playback URL and any library-header resolution error.
+func playbackExternalSourceURL(c *gin.Context, id, mediaSourceID, raw string, library store.Library) (string, error) {
 	if !library.ProxyEnabled {
 		return libraryPlaybackURL(c, raw, library)
 	}
@@ -57,7 +69,7 @@ func playbackExternalURL(c *gin.Context, id, raw string, library store.Library) 
 	if strings.HasPrefix(strings.ToLower(c.Request.URL.Path), "/emby/") {
 		prefix = "/emby"
 	}
-	query := url.Values{"Static": {"true"}, "MediaSourceId": {"mediasource_" + id}}
+	query := url.Values{"Static": {"true"}, "MediaSourceId": {mediaSourceID}}
 	if token := requestToken(c); token != "" {
 		query.Set("api_key", token)
 	}

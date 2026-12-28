@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { catalogApi } from '../../api/catalog'
 import { mediaApi, type MediaImageKind } from '../../api/media'
-import type { DetailDto, SimilarDto } from '../../api/contracts'
+import type { DetailDto, EpisodeVersionDto, SimilarDto } from '../../api/contracts'
 import { imageURL } from '../../lib/image-url'
 import { entityIdOf, fmtDuration, fmtSize, numberUnlessInTitle, plotClamped, probeSummary, statusText } from '../../lib/media'
 import { fmtTime } from '../../lib/format'
@@ -28,6 +28,14 @@ import { ArtworkGallery } from './ArtworkGallery'
 import { SimilarItems } from './SimilarItems'
 import { AvdbCommunitySection } from './AvdbCommunitySection'
 import './item-detail.css'
+
+/** Returns the selection identity for a STRM source, accepting older television responses.
+ * @param version Playback version from the detail response.
+ * @returns Its MediaSourceId, or its numeric item ID when source identity is omitted.
+ */
+function versionKey(version: EpisodeVersionDto): string {
+  return version.media_source_id || String(version.id)
+}
 
 function readSavedList(search: string) {
   const query = new URLSearchParams(search)
@@ -72,6 +80,9 @@ function MetadataRow({ label, children }: { label: string; children?: ReactNode 
   return <div className="react-detail-meta-row"><dt>{label}</dt><dd>{children}</dd></div>
 }
 
+/** Displays movie metadata and playback choices for the item in the current route.
+ * @returns The loading state, item detail, or recoverable request error.
+ */
 export function ItemDetailPage() {
   const { id = '' } = useParams()
   const location = useLocation()
@@ -94,7 +105,8 @@ export function ItemDetailPage() {
   const [error, setError] = useState('')
   const [plotExpanded, setPlotExpanded] = useState(false)
   const [filesExpanded, setFilesExpanded] = useState(false)
-  const [selectedVersionId, setSelectedVersionId] = useState<number>()
+  // Source IDs distinguish movie versions that share the same numeric item ID.
+  const [selectedVersionKey, setSelectedVersionKey] = useState<string>()
   const [playbackSelection, setPlaybackSelection] = useState<import('../../lib/player-tracks').TrackSelection>()
   const [busy, setBusy] = useState<Set<string>>(() => new Set())
   const busyRef = useRef<Set<string>>(new Set())
@@ -122,7 +134,12 @@ export function ItemDetailPage() {
     : detail?.movie.cover_url || ''
   const backdropImages = useMemo(() => detail?.images?.filter((image) => image.ImageType === 'Backdrop') ?? [], [detail?.images])
   const backdropSources = useMemo(() => detail ? backdropImages.map((image) => imageURL(detail.movie.id, 'Backdrop', undefined, image.ImageTag, image.ImageIndex)) : [], [backdropImages, detail?.movie.id])
-  const selectedVersion = detail?.versions?.find((entry) => entry.id === selectedVersionId)
+  const selectedVersion = detail?.versions?.find(
+    /** Checks the unique playback source selected by the user.
+     * @param entry Version candidate from the current response.
+     * @returns Whether the candidate owns the selected source identity.
+     */
+    (entry) => versionKey(entry) === selectedVersionKey)
   const wallIndex = wallItems.findIndex((item) => item.id === currentId)
   const [tvEpisodes, setTvEpisodes] = useState<TelevisionItem[]>([])
   const tvIndex = tvEpisodes.findIndex((item) => item.Id === id)
@@ -145,6 +162,10 @@ export function ItemDetailPage() {
     navigate(`/item/${nextId}${query.size ? `?${query}` : ''}`, { replace })
   }, [currentId, location.search, navigate, wallItems.length])
 
+  /** Loads the detail page and keeps a previously selected source while it remains playable.
+   * @param preserve Whether to keep current view state during a background refresh.
+   * @returns Resolves after the current detail and navigation metadata finish loading.
+   */
   const loadDetail = useCallback(async (preserve = false) => {
     const current = scope.begin()
     requestRef.current = current
@@ -158,7 +179,7 @@ export function ItemDetailPage() {
       setPlotExpanded(false)
       setFilesExpanded(false)
       setEditingMeta(false)
-      setSelectedVersionId(undefined)
+      setSelectedVersionKey(undefined)
       setPlaybackSelection(undefined)
       setTvEpisodes([])
       window.scrollTo(0, 0)
@@ -172,9 +193,33 @@ export function ItemDetailPage() {
       if (!preserve && (result.movie.Status !== 'success' || Boolean(result.movie.last_scrape_error))) {
         setFilesExpanded(true)
       }
-      setSelectedVersionId((previous) => preserve && result.versions?.some((entry) => entry.id === previous && entry.playable)
-        ? previous : result.versions?.find((entry) => entry.id === result.movie.id && entry.playable)?.id
-          ?? result.versions?.find((entry) => entry.playable)?.id ?? result.movie.id)
+      setSelectedVersionKey(
+        /** Keeps a live source selection or falls back to the primary/first available version.
+         * @param previous Previously selected source identity, when present.
+         * @returns The selected playable version identity or the logical movie item ID.
+         */
+        (previous) => {
+          const playableVersions = result.versions?.filter(
+            /** Identifies sources currently available for playback.
+             * @param entry Version from the refreshed detail response.
+             * @returns Whether playback is currently supported.
+             */
+            (entry) => entry.playable) ?? []
+          const preserved = preserve && playableVersions.find(
+            /** Matches a playable source to the previous source selection.
+             * @param entry Playable source candidate.
+             * @returns Whether its identity matches the previous selection.
+             */
+            (entry) => versionKey(entry) === previous)
+          if (preserved) return versionKey(preserved)
+          const preferred = playableVersions.find(
+            /** Prefers the logical movie or canonical television item when available.
+             * @param entry Playable source candidate in server order.
+             * @returns Whether its route belongs to the requested movie.
+             */
+            (entry) => entry.id === result.movie.id) ?? playableVersions[0]
+          return preferred ? versionKey(preferred) : String(result.movie.id)
+        })
       if (!similarLoaded.current) {
         void mediaApi.similar(idValue, current.signal).then((items) => {
           if (!current.isCurrent()) return
@@ -219,7 +264,13 @@ export function ItemDetailPage() {
 
   useEffect(() => { mounted.current = true; void loadDetail(); return () => { mounted.current = false; scope.cancel(); movieScope.cancel() } }, [id, location.search, loadDetail, movieScope, scope, taskRevision])
 
-  const runAction = useCallback(async (kind: 'probe' | 'reread', movieId: number) => {
+  /** Runs the selected source probe or rescans its logical movie group.
+   * @param kind Requested management action.
+   * @param movieId Numeric item ID owning the selected STRM.
+   * @param mediaSourceId Optional MediaSourceId to probe independently.
+   * @returns Resolves after refreshing the detail page or reporting the operation error.
+   */
+  const runAction = useCallback(async (kind: 'probe' | 'reread', movieId: number, mediaSourceId?: string) => {
     const key = `${kind}:${movieId}`
     if (busyRef.current.has(key)) return
     const owner = locationRef.current
@@ -228,7 +279,7 @@ export function ItemDetailPage() {
     try {
       if (kind === 'probe') {
         showToast('正在探测…')
-        showToast(probeSummary(await mediaApi.probe(movieId)))
+        showToast(probeSummary(await mediaApi.probe(movieId, mediaSourceId), '探测完成'))
       } else {
         const status = await mediaApi.reread(movieId)
         showToast(`状态已更新：${statusText[status] || status}`)
@@ -354,6 +405,7 @@ export function ItemDetailPage() {
     })
   }, [detail, location.pathname, location.search, scrapeOpen])
 
+  /** Opens the selected version with its source-specific audio and subtitle choices. */
   const play = useCallback(() => {
     if (detail) playerMedia(detail.movie, playbackSelection, selectedVersion)
   }, [detail, playbackSelection, playerMedia, selectedVersion])
@@ -395,6 +447,13 @@ export function ItemDetailPage() {
 
   const onPlaybackSelection = useCallback((selection: import('../../lib/player-tracks').TrackSelection | undefined) => setPlaybackSelection(selection), [])
   const onFavoriteChanged = useCallback((favorite: boolean) => setDetail((current) => current ? { ...current, favorite } : current), [])
+  /** Selects a STRM source and clears track indexes belonging to the previous source.
+   * @param event Playback-version select change event.
+   */
+  function changeVersion(event: ChangeEvent<HTMLSelectElement>) {
+    setSelectedVersionKey(event.currentTarget.value)
+    setPlaybackSelection(undefined)
+  }
 
   if (!detail) return <section className="react-detail-loading" aria-live="polite">
     {error ? <p role="alert">{error}</p> : <p>正在加载影片…</p>}
@@ -403,7 +462,8 @@ export function ItemDetailPage() {
   </section>
 
   const movie = detail.movie
-  const targetVersionId = selectedVersionId ?? movie.id
+  const targetVersionId = selectedVersion?.id ?? movie.id
+  const targetVersionKey = selectedVersionKey ?? String(movie.id)
   const metadataGenres = movie.Genres ?? []
   const metadataTags = movie.Tags ?? []
   const metadataStudios = movie.Studios?.length ? movie.Studios : [movie.Maker || movie.Label || ''].filter(Boolean)
@@ -475,16 +535,23 @@ export function ItemDetailPage() {
               {detail.playable && <button className="react-detail-play-button" id="detail-play" type="button" onClick={play}><Play size={16} fill="currentColor" /><span>播放</span></button>}
               {!detail.playable && <span className="react-item-unplayable">该媒体不可播放（待补录 / 协议不兼容）</span>}
               {['success', 'manual'].includes(movie.Status) && <FavoriteToggleButton itemId={movie.id} favorite={detail.favorite} label={movie.Title} onChanged={onFavoriteChanged} />}
-              {administrator && <button className="react-detail-action" id="detail-probe" type="button" title="探测信息" disabled={busy.has(`probe:${targetVersionId}`)} onClick={() => void runAction('probe', targetVersionId)}><Activity size={16} /><span>探测信息</span></button>}
+              {administrator && <button className="react-detail-action" id="detail-probe" type="button" title="探测信息" disabled={busy.has(`probe:${targetVersionId}`)} onClick={
+                /** Probes the selected STRM version without changing the logical movie identity. */
+                () => void runAction('probe', targetVersionId, selectedVersion?.media_source_id)}><Activity size={16} /><span>探测信息</span></button>}
               {administrator && !movie.television && <button className="react-detail-action" id="detail-scrape" type="button" title="刮削" disabled={busy.size > 0} onClick={openScrape}><Search size={16} /><span>刮削</span></button>}
               {administrator && !movie.television && <button className="react-detail-action" id="detail-edit" type="button" title="编辑番号与 NFO 元数据" disabled={busy.size > 0} onClick={() => editingMeta ? setEditingMeta(false) : startEditingMeta()}><Edit3 size={16} /><span>{editingMeta ? '收起编辑' : '编辑信息'}</span></button>}
               {administrator && <button className="react-detail-action" id="detail-reread" type="button" title="重读源" disabled={busy.has(`reread:${targetVersionId}`)} onClick={() => void runAction('reread', targetVersionId)}><RefreshCw size={16} /><span>重读源</span></button>}
               {administrator && <button className="react-detail-action danger" id="detail-delete" type="button" title="删除影片及文件" disabled={busy.has(`remove:${movie.id}`)} onClick={() => void removeCurrentMovie(movie.id)}><Trash2 size={16} /><span>删除</span></button>}
             </div>
-            {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={targetVersionId} onChange={(event) => setSelectedVersionId(Number(event.currentTarget.value))}>
-              {detail.versions?.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.playable}>{entry.name}{entry.playable ? '' : ' · 不可播放'}</option>)}
+            {(detail.versions?.length ?? 0) > 1 && <label className="react-detail-version"><span>播放版本</span><select aria-label="播放版本" value={targetVersionKey} onChange={changeVersion}>
+              {detail.versions?.map(
+                /** Renders one unique source and keeps unavailable files visibly disabled.
+                 * @param entry Source choice from the server.
+                 * @returns A selectable or disabled version option.
+                 */
+                (entry) => <option key={versionKey(entry)} value={versionKey(entry)} disabled={!entry.playable}>{entry.name}{entry.playable ? '' : ' · 不可播放'}</option>)}
             </select></label>}
-            {detail.playable && <DetailPlaybackControls key={targetVersionId} itemId={targetVersionId} refreshKey={detail} onSelection={onPlaybackSelection} />}
+            {detail.playable && <DetailPlaybackControls key={targetVersionKey} itemId={targetVersionId} mediaSourceId={selectedVersion?.media_source_id} refreshKey={detail} onSelection={onPlaybackSelection} />}
           </div>
         </div>
       </div>

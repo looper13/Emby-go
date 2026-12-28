@@ -24,18 +24,24 @@ const (
 
 var hlsURIAttribute = regexp.MustCompile(`URI="([^"]*)"`)
 
+// hlsProxySession scopes rewritten playlist resources to one user, item, and source.
 type hlsProxySession struct {
 	item      string
 	userID    int64
 	libraryID int64
 	movieID   int64
-	sourceURL string
-	expires   time.Time
-	nextID    uint64
-	byteCount int
-	resources map[string]string
+	// mediaSourceID retains the selected version for authorization checks after source changes.
+	mediaSourceID string
+	sourceURL     string
+	expires       time.Time
+	nextID        uint64
+	byteCount     int
+	resources     map[string]string
 }
 
+// newHLSProxySession creates a bounded proxy capability and preserves its selected media source.
+// item identifies the Emby route, and playbackSettings optionally supplies library and source authorization.
+// It returns a random session ID or an error when the capability cannot be generated.
 func (a *App) newHLSProxySession(item string, playbackSettings ...proxyPlaybackSettings) (string, error) {
 	id := randomSessionID()
 	if id == "" {
@@ -67,13 +73,14 @@ func (a *App) newHLSProxySession(item string, playbackSettings ...proxyPlaybackS
 		settings = playbackSettings[0]
 	}
 	a.hlsProxySessions[id] = &hlsProxySession{
-		item:      item,
-		userID:    a.db.UserID(),
-		libraryID: settings.libraryID,
-		movieID:   settings.movieID,
-		sourceURL: settings.sourceURL,
-		expires:   now.Add(hlsProxySessionTTL),
-		resources: make(map[string]string),
+		item:          item,
+		userID:        a.db.UserID(),
+		libraryID:     settings.libraryID,
+		movieID:       settings.movieID,
+		mediaSourceID: settings.mediaSourceID,
+		sourceURL:     settings.sourceURL,
+		expires:       now.Add(hlsProxySessionTTL),
+		resources:     make(map[string]string),
 	}
 	return id, nil
 }
@@ -267,6 +274,9 @@ func isHLSResponse(resp *http.Response) bool {
 	return resp.Request != nil && resp.Request.URL != nil && strings.EqualFold(path.Ext(resp.Request.URL.Path), ".m3u8")
 }
 
+// hlsProxyResource revalidates the original user and source before proxying one playlist resource.
+// c provides item, session capability, and resource identifiers. The resource target comes only from the session.
+// It writes a proxied response or returns 404 when the capability or original source is no longer authorized.
 func (a *App) hlsProxyResource(c *gin.Context) {
 	item, sessionID, resourceID := c.Param("id"), c.Param("session"), c.Param("resource")
 	target, userID, ok := a.hlsProxyTarget(item, sessionID, resourceID)
@@ -290,13 +300,14 @@ func (a *App) hlsProxyResource(c *gin.Context) {
 	if session != nil {
 		settings.libraryID, settings.sourceURL = session.libraryID, session.sourceURL
 		settings.movieID = session.movieID
+		settings.mediaSourceID = session.mediaSourceID
 	}
 	owner.hlsProxyMu.Unlock()
 	if session == nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	movie, _, _, valid := owner.resolvePlaybackTarget(item)
+	movie, _, _, valid := owner.resolveSelectedPlaybackTarget(item, settings.mediaSourceID)
 	if !valid || !movie.IsVisible() {
 		c.Status(http.StatusNotFound)
 		return

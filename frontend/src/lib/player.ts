@@ -20,6 +20,8 @@ export interface PlayerOptions {
   itemId?: string;
   /** 多版本播放时实际媒体源条目 ID。 */
   sourceItemId?: string;
+  /** 选中的 Emby MediaSourceId，用于区分同一影片条目下的 STRM 版本。 */
+  mediaSourceId?: string;
   /** 播放内容类别：`'trailer'` 表示预告片预览，不读取正片选轨亦不回写正片观看进度。 */
   kind?: 'media' | 'trailer';
   /** 初始续播位置（单位：100ns ticks）。 */

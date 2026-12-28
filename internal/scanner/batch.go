@@ -36,6 +36,8 @@ func (batch *scanBatch) add(entry store.ScannedMovie, outcome Result) error {
 	return nil
 }
 
+// flush commits the prepared movies and publishes counters only after the transaction succeeds.
+// It has no parameters and returns any store write error, leaving failed entries eligible for a later scan.
 func (batch *scanBatch) flush() error {
 	if len(batch.entries) == 0 {
 		return nil
@@ -44,6 +46,7 @@ func (batch *scanBatch) flush() error {
 	batch.perf.addWrite(stats, len(batch.entries), err)
 	if err == nil {
 		batch.result.add(batch.pending)
+		batch.result.Deleted += stats.AlternateRowsDeleted
 	} else {
 		err = fmt.Errorf("写入扫描批次失败（%d 个条目，首条 %s，末条 %s）: %w", len(batch.entries),
 			batch.entries[0].Movie.SourcePath, batch.entries[len(batch.entries)-1].Movie.SourcePath, err)

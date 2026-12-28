@@ -39,13 +39,18 @@ type detailActor struct {
 	Favorite  bool   `json:"favorite"`
 }
 
+// episodeVersion describes one selectable movie source or television episode version.
+// ID owns playback routes, while MediaSourceID distinguishes STRM files sharing one movie ID.
 type episodeVersion struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Container string `json:"container"`
-	Playable  bool   `json:"playable"`
+	ID            int64  `json:"id"`
+	MediaSourceID string `json:"media_source_id"`
+	Name          string `json:"name"`
+	Container     string `json:"container"`
+	Playable      bool   `json:"playable"`
 }
 
+// adminItemDetail returns the detail-page metadata and currently available playback versions.
+// c supplies the authorized numeric item route and receives the JSON response or a not-found error.
 func (a *App) adminItemDetail(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -68,8 +73,28 @@ func (a *App) adminItemDetail(c *gin.Context) {
 		if siblings, err := a.db.TVEpisodeVersions(movie.ID); err == nil {
 			for _, sibling := range siblings {
 				current, available := currentMovieSource(sibling, sibling.SourcePath)
-				versions = append(versions, episodeVersion{ID: sibling.ID, Name: filepath.Base(sibling.SourcePath), Container: current.SourceContainer, Playable: available})
+				versions = append(versions, episodeVersion{
+					ID: sibling.ID, MediaSourceID: "mediasource_" + strconv.FormatInt(sibling.ID, 10),
+					Name: filepath.Base(sibling.SourcePath), Container: current.SourceContainer, Playable: sibling.IsVisible() && available,
+				})
 			}
+		}
+	} else if len(movie.AlternateVersions) > 0 {
+		// Each movie version keeps the logical movie ID so watch data belongs to the same item.
+		versions = append(versions, episodeVersion{
+			ID: movie.ID, MediaSourceID: "mediasource_" + strconv.FormatInt(movie.ID, 10),
+			Name: filepath.Base(movie.SourcePath), Container: movie.SourceContainer, Playable: movie.IsVisible() && playable,
+		})
+		for _, version := range movie.AlternateVersions {
+			current, available := currentMovieSource(movie, version.Path)
+			name := version.Name
+			if name == "" {
+				name = filepath.Base(version.Path)
+			}
+			versions = append(versions, episodeVersion{
+				ID: movie.ID, MediaSourceID: alternateMediaSourceID(version.Path),
+				Name: name, Container: current.SourceContainer, Playable: movie.IsVisible() && available,
+			})
 		}
 	}
 	paths := append([]string{movie.SourcePath}, movie.AdditionalParts...)
@@ -149,6 +174,8 @@ func (a *App) adminItemDetail(c *gin.Context) {
 	})
 }
 
+// hasPlayableEpisodeVersion reports whether versions contains at least one currently playable source.
+// versions is the detail-page inventory, including unavailable files retained until the next scan.
 func hasPlayableEpisodeVersion(versions []episodeVersion) bool {
 	for _, version := range versions {
 		if version.Playable {

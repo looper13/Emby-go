@@ -2,10 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,12 +90,17 @@ type probeTarget struct {
 	Path    string // .strm 路径
 	Primary bool   // 主文件：探测结果同时写入影片 NFO
 	Index   int    // 分段序号（1 为主文件，2..n 对应 AdditionalParts）
+	// MediaSourceID 标识电影备选来源，为空时保留主文件和 CD 分段的寻址方式。
+	MediaSourceID string
 }
 
-// label 返回用于进度与失败信息展示的名称。
+// label 返回用于进度与失败信息展示的名称，区分主文件、备选来源和 CD 分段。
 func (t probeTarget) label() string {
 	if t.Primary {
 		return t.Movie.Title
+	}
+	if t.MediaSourceID != "" {
+		return t.Movie.Title + " - " + filepath.Base(t.Path)
 	}
 	return t.Movie.Title + " - CD" + strconv.Itoa(t.Index)
 }
@@ -229,7 +237,9 @@ func (a *App) adminProbeMediaCancel(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "cancelling"})
 }
 
-// adminProbeMediaItem 单条同步探测（管理端「探测」按钮）：立即返回探测到的参数。
+// adminProbeMediaItem 同步探测管理端选择的影片来源并返回其技术参数。
+// c 提供数字影片编号及可选 query 或 JSON MediaSourceId，未选择来源时刷新主文件和全部 CD 分段。
+// 电影备选来源仅写自己的 mediainfo.json，主文件同时更新 NFO，失败时返回 HTTP 错误。
 func (a *App) adminProbeMediaItem(c *gin.Context) {
 	if !a.claimNFORequest(c, "probe") {
 		return
@@ -245,7 +255,42 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
-	if strings.TrimSpace(movie.NFOPath) == "" {
+	// 显式来源必须属于该影片，query 与 JSON 的来源选择保持一致。
+	var selection struct {
+		MediaSourceId string
+	}
+	if c.Request.ContentLength != 0 && c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8192)
+		if err := json.NewDecoder(c.Request.Body).Decode(&selection); err != nil && err != io.EOF {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的探测请求"})
+			return
+		}
+	}
+	selectedSourceID := c.Query("MediaSourceId")
+	if selectedSourceID != "" && selection.MediaSourceId != "" && selectedSourceID != selection.MediaSourceId {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "MediaSourceId query and body values conflict"})
+		return
+	}
+	if selectedSourceID == "" {
+		selectedSourceID = selection.MediaSourceId
+	}
+	targets := probeTargets([]store.Movie{movie})
+	if selectedSourceID != "" {
+		selectedMovie, selectedPath, _, ok := a.resolveSelectedPlaybackTarget(c.Param("id"), selectedSourceID)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "media source not found"})
+			return
+		}
+		if selectedMovie.Television != nil {
+			// 剧集版本各有主文件 NFO 与 CD 分段，沿用该版本自身的完整探测目标。
+			movie = selectedMovie
+			targets = probeTargets([]store.Movie{movie})
+		} else if selectedPath != movie.SourcePath {
+			movie = selectedMovie
+			targets = []probeTarget{{Movie: movie, Path: selectedPath, Index: 1, MediaSourceID: selectedSourceID}}
+		}
+	}
+	if targets[0].Primary && strings.TrimSpace(movie.NFOPath) == "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "该影片没有 NFO，探测结果无处写入；请先完成元数据刮削"})
 		return
 	}
@@ -258,8 +303,7 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 	defer cancel()
 
 	// 单条探测是管理端对某一片的显式动作，语义就是「现在重新探测」，
-	// 因此不看缓存、直接联网；分集影片的全部 .strm 一并刷新。
-	targets := probeTargets([]store.Movie{movie})
+	// 因此不看缓存、直接联网。默认刷新全部 CD 分段，显式备选来源只刷新所选文件。
 	files := make([]gin.H, 0, len(targets))
 	var firstInfo probe.Info
 	var failures []string
@@ -283,14 +327,25 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 				failures = append(failures, item.label()+"：写入 NFO 失败 ("+err.Error()+")")
 				continue
 			}
+		}
+		if item.Primary || item.MediaSourceID != "" {
 			firstInfo = result.Info
 		}
-		// 缓存写入失败不视为探测失败：NFO 已带版本与直链，去重不受影响。
+		// 电影备选来源的技术参数仅保存在缓存，落盘失败必须计为该目标失败。
+		// 主文件和 CD 分段沿用缓存失败仅告警的规则，主文件结果已同时写入 NFO。
 		if err = saveMediaInfo(item.Path, url, result.Raw); err != nil {
 			slog.Warn("写入 mediainfo.json 失败", "path", item.Path, "error", err)
+			if item.MediaSourceID != "" {
+				failures = append(failures, item.label()+"：写入 mediainfo.json 失败 ("+err.Error()+")")
+				continue
+			}
+		}
+		kind := map[bool]string{true: "primary", false: "part"}[item.Primary]
+		if item.MediaSourceID != "" {
+			kind = "alternate"
 		}
 		files = append(files, gin.H{
-			"kind":           map[bool]string{true: "primary", false: "part"}[item.Primary],
+			"kind":           kind,
 			"index":          item.Index,
 			"path":           item.Path,
 			"mediainfo_path": mediaInfoPath(item.Path),
@@ -308,7 +363,7 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 		"id":       movie.ID,
 		"nfo_path": movie.NFOPath,
 		"files":    files,
-		"info":     probeInfoJSON(firstInfo), // 主文件信息，供前端摘要展示
+		"info":     probeInfoJSON(firstInfo), // 所选来源的信息，默认使用主文件
 	}
 	if len(failures) > 0 {
 		response["failures"] = failures

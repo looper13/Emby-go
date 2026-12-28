@@ -124,6 +124,9 @@ func isMatchingAsset(entryName string, stems map[string]struct{}) bool {
 	return false
 }
 
+// collectMovieLocalFiles enumerates a movie's source files and associated local assets inside its library.
+// movie supplies the primary STRM, CD parts and alternate sources, while lib supplies the allowed roots.
+// It returns sorted paths, the movie directory and whether that directory is dedicated to this movie, without deleting files.
 func (a *App) collectMovieLocalFiles(movie store.Movie, lib store.Library) ([]string, string, bool) {
 	movieDir := strings.TrimSpace(movie.OutputDir)
 	if movieDir == "" {
@@ -144,7 +147,7 @@ func (a *App) collectMovieLocalFiles(movie store.Movie, lib store.Library) ([]st
 		}
 	}
 
-	sources := append([]string{movie.SourcePath}, movie.AdditionalParts...)
+	sources := movie.SourcePaths()
 	sourceCleanSet := make(map[string]bool, len(sources))
 	for _, s := range sources {
 		addFile(s)
@@ -266,8 +269,11 @@ func (a *App) collectMovieLocalFiles(movie store.Movie, lib store.Library) ([]st
 	return files, movieDir, isDedicatedDir
 }
 
+// deleteMovieWithFiles deletes a movie's indexed sources and local assets, then removes its index row.
+// ctx controls remote AList requests, movie identifies the sources and assets, and lib limits their allowed roots.
+// It returns completed local and remote operations plus any path validation, source deletion or database error.
 func (a *App) deleteMovieWithFiles(ctx context.Context, movie store.Movie, lib store.Library) (movieDeleteOutcome, error) {
-	sources := append([]string{movie.SourcePath}, movie.AdditionalParts...)
+	sources := movie.SourcePaths()
 	// 删除与远端 STRM 解析前复查实际根目录，拒绝指向目录库外的源文件。
 	for _, source := range sources {
 		root := lib.RootForPath(source)

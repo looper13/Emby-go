@@ -72,11 +72,16 @@ func (result *Result) add(other Result) {
 	result.addFailures(other.Failures)
 }
 
+// candidate is one STRM path with its CD or same-directory version grouping identity.
 type candidate struct {
 	path     string
 	base     string
 	part     int
 	groupKey string
+	// anchor marks the exact folder-name primary STRM.
+	anchor bool
+	// versionName is the advertised label of a same-directory alternate.
+	versionName string
 }
 
 // 扫描阶段。walk 阶段还没数完候选（Total 是已发现数），process 阶段的
@@ -103,7 +108,7 @@ const walkProgressInterval = 500 * time.Millisecond
 
 var cdPartPattern = regexp.MustCompile(`(?i)^(.*?)[ ._-]+CD([1-9][0-9]*)$`)
 
-// Scan 按 Emby 的 stacking 语义处理末尾 -CDn 文件：CD1 为逻辑影片，CD2..CDn 作为 AdditionalParts。
+// Scan 扫描媒体库，将同目录影片备选 STRM 挂到文件夹同名主源，并按 Emby stacking 语义处理 CD 分段。
 // ctx 控制遍历和处理取消，s 提供扫描存储，lib 指定媒体库。
 // 返回已完成的统计和错误。取消时保留已写入的批次并跳过删除阶段。
 func Scan(ctx context.Context, s *store.Store, lib store.Library) (Result, error) {
@@ -306,6 +311,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		return fmt.Errorf("媒体库路径不是目录: %s", libraryRoot)
 	}
 	groups := make(map[string][]candidate)
+	directoryCandidates := make(map[string][]candidate)
 	metadataScope := newScanMetadataScope()
 	keys := affectedGroupsWithScope(metadataScope, lib, files)
 	if len(files) > 0 && len(keys) == 0 {
@@ -320,6 +326,8 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	}
 	// 遍历一开始先报一次：管理端立刻切到「正在遍历目录」，不用等第一个 500ms 周期。
 	reportWalk(directory)
+	// The walker receives each path, directory entry, and traversal error. It
+	// inventories STRMs without publishing rows and returns traversal or cancellation failures.
 	err = filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -346,9 +354,6 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".strm") {
 			return nil
 		}
-		if targeted && !keys[groupKey(path)] {
-			return nil
-		}
 		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		candidate := candidate{path: path, base: base, groupKey: groupKey(path)}
 		if match := cdPartPattern.FindStringSubmatch(base); match != nil {
@@ -356,9 +361,37 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			candidate.part = parsePart(match[2])
 			candidate.groupKey = filepath.Join(filepath.Dir(path), strings.ToLower(match[1]))
 		}
-		groups[candidate.groupKey] = append(groups[candidate.groupKey], candidate)
+		if candidate.part > 0 {
+			groups[candidate.groupKey] = append(groups[candidate.groupKey], candidate)
+		} else {
+			directory := filepath.Dir(path)
+			directoryCandidates[directory] = append(directoryCandidates[directory], candidate)
+		}
 		return nil
 	})
+	for _, candidates := range directoryCandidates {
+		// Version grouping belongs to movies. Existing episode grouping continues
+		// to use the television metadata and per-episode source rows.
+		// The comparator receives two candidate indexes and orders their absolute paths.
+		sort.Slice(candidates, func(i, j int) bool { return candidates[i].path < candidates[j].path })
+		assignAlternateVersionGroups(metadataScope, lib, candidates)
+		for _, candidate := range candidates {
+			groups[candidate.groupKey] = append(groups[candidate.groupKey], candidate)
+		}
+	}
+	if targeted {
+		// Select after grouping so an alternate event includes its anchor and
+		// siblings even when their STRM extensions use different letter casing.
+		for key, group := range groups {
+			selected := keys[key]
+			for _, item := range group {
+				selected = selected || keys[groupKey(item.path)] || keys[alternateVersionAnchorKey(item.path)]
+			}
+			if !selected {
+				delete(groups, key)
+			}
+		}
+	}
 	perf.walk = previousWalk + time.Since(walkStarted)
 	perf.candidates = previousCandidates + len(groups)
 	if err != nil {
@@ -382,7 +415,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	}
 	if targeted {
 		for path := range fingerprints {
-			if !keys[groupKey(path)] {
+			if !keys[groupKey(path)] && !keys[alternateVersionAnchorKey(path)] {
 				delete(fingerprints, path)
 			}
 		}
@@ -406,26 +439,47 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	report(0, "")
 
 	paths := make(map[string]struct{})
-	nfoCache := newScanNFOCache()
-	type scanTask struct {
-		index       int
-		groupKey    string
-		item        candidate
-		parts       []string
-		fallbackNFO string
+	protected, err := protectMissingAlternateAnchors(s, lib, fingerprints, groups, paths)
+	if err != nil {
+		return err
 	}
+	result.add(protected)
+	nfoCache := newScanNFOCache()
+	// scanTask represents one primary movie row and any grouped source dependencies.
+	type scanTask struct {
+		index        int
+		groupKey     string
+		item         candidate
+		parts        []string
+		fallbackNFO  string
+		versions     []candidate
+		versionPaths []string
+		// protectedVersions keeps independent legacy rows outside the anchor's content dependencies.
+		protectedVersions map[string]bool
+		syncVersions      bool
+		// preserveMetadataIfPending protects historical user-owned metadata when its NFO is absent.
+		preserveMetadataIfPending bool
+	}
+	// scanTaskResult carries one prepared movie and all source paths protected by the completed scan group.
 	type scanTaskResult struct {
 		task        scanTask
 		entry       store.ScannedMovie
 		outcome     Result
 		hasEntry    bool
+		sourcePaths []string
 		sourceTime  time.Duration
 		prepareTime time.Duration
 		verifyTime  time.Duration
 		prepStats   preparationStats
 	}
+	// processTask prepares task without publishing a partial version group.
+	// task identifies its primary and dependencies. The returned result is committed by handleResult.
 	processTask := func(task scanTask) scanTaskResult {
 		res := scanTaskResult{task: task}
+		res.sourcePaths = append(res.sourcePaths, task.item.path)
+		for _, sourcePath := range task.versionPaths {
+			res.sourcePaths = append(res.sourcePaths, sourcePath)
+		}
 		started := time.Now()
 		before, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO)
 		res.sourceTime = time.Since(started)
@@ -434,7 +488,24 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			return res
 		}
 		previous, exists := fingerprints[task.item.path]
-		if !full && previous.Fingerprint == before.Fingerprint && slices.Equal(previous.AdditionalParts, task.parts) {
+		var alternateVersions []store.AlternateVersion
+		incompatible := 0
+		if task.syncVersions {
+			alternateVersions, incompatible, err = readAlternateVersionSources(task.versions, task.protectedVersions)
+			if err != nil {
+				res.outcome = failedCandidate(lib, task.item.path, "", "读取多版本来源", err)
+				return res
+			}
+			if len(task.versions) > 0 {
+				before, err = readAlternateGroupState(metadataScope, lib, task.item, task.versions, task.protectedVersions, before)
+				if err != nil {
+					res.outcome = failedCandidate(lib, task.item.path, "", "校验多版本分组", err)
+					return res
+				}
+			}
+		}
+		if !full && previous.Fingerprint == before.Fingerprint && slices.Equal(previous.AdditionalParts, task.parts) && slices.Equal(previous.AlternateVersions, alternateVersions) {
+			res.outcome.Incompatible = incompatible
 			res.outcome.Skipped++
 			return res
 		}
@@ -445,15 +516,60 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			res.outcome = outcome
 			return res
 		}
+		if task.preserveMetadataIfPending && outcome.Pending > 0 {
+			res.outcome.Skipped++
+			return res
+		}
+		if task.syncVersions && exists && outcome.Pending > 0 {
+			// An absent NFO cannot replace operator-entered primary metadata.
+			// Reuse its actor relations as well while publishing source membership.
+			id, readErr := s.MovieIDByPath(task.item.path)
+			if readErr != nil {
+				res.outcome = failedCandidate(lib, task.item.path, "", "读取手工主版本", readErr)
+				return res
+			}
+			indexed, readErr := s.Movie(id)
+			if readErr != nil {
+				res.outcome = failedCandidate(lib, task.item.path, "", "读取手工主版本", readErr)
+				return res
+			}
+			if indexed.LibraryID == lib.ID && indexed.Status == "manual" {
+				actors, readErr := s.Actors(id)
+				if readErr != nil {
+					res.outcome = failedCandidate(lib, task.item.path, "", "读取手工主版本演员", readErr)
+					return res
+				}
+				entry.Movie, entry.Actors = indexed, actors
+				outcome.Pending--
+				outcome.Success++
+			}
+		}
 		if exists {
 			outcome.Updated++
 		} else {
 			outcome.Added++
 		}
+		if task.syncVersions {
+			entry.Movie.AlternateVersions = alternateVersions
+			entry.SyncAlternateVersions = true
+			entry.AlternateVersionPaths = task.versionPaths
+		}
 		started = time.Now()
-		if after, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO); err == nil && after.Fingerprint == before.Fingerprint {
+		after, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO)
+		if err == nil && task.syncVersions && len(task.versions) > 0 {
+			after, err = readAlternateGroupState(metadataScope, lib, task.item, task.versions, task.protectedVersions, after)
+		}
+		if task.syncVersions && (err != nil || after.Fingerprint != before.Fingerprint) {
+			if err == nil {
+				err = errors.New("多版本分组在扫描期间发生变化，保留原索引等待重试")
+			}
+			res.outcome = failedCandidate(lib, task.item.path, "", "复核多版本分组", err)
+			return res
+		}
+		if err == nil && after.Fingerprint == before.Fingerprint {
 			entry.Fingerprint = before.Fingerprint
 		}
+		outcome.Incompatible += incompatible
 		res.verifyTime = time.Since(started)
 		res.hasEntry = true
 		res.entry = entry
@@ -469,6 +585,51 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	groupPending := make(map[string]int, len(groups))
 	for _, key := range groupKeys {
 		group := groups[key]
+		anchorIndex := -1
+		for index, item := range group {
+			if item.anchor {
+				anchorIndex = index
+				break
+			}
+		}
+		if anchorIndex >= 0 {
+			versions := make([]candidate, 0, len(group)-1)
+			versionPaths := make([]string, 0, len(group)-1)
+			for index, item := range group {
+				if index != anchorIndex && item.versionName != `` {
+					versions = append(versions, item)
+					versionPaths = append(versionPaths, item.path)
+				}
+			}
+			primary := group[anchorIndex]
+			fallbackNFO := filepath.Join(filepath.Dir(primary.path), primary.base+".nfo")
+			conflicts, err := s.AlternateVersionConflicts(lib.ID, versionPaths)
+			if err != nil {
+				return err
+			}
+			tasks = append(tasks, scanTask{groupKey: key, item: primary, fallbackNFO: fallbackNFO, versions: versions, versionPaths: versionPaths, protectedVersions: conflicts, syncVersions: true})
+			groupPending[key]++
+			for _, version := range versions {
+				if !conflicts[version.path] {
+					continue
+				}
+				id, err := s.MovieIDByPath(version.path)
+				if err != nil {
+					return err
+				}
+				movie, err := s.Movie(id)
+				if err != nil {
+					return err
+				}
+				// User-owned standalone sources still receive their own metadata
+				// refresh. Manual rows retain operator metadata when NFOs are missing.
+				if movie.LibraryID == lib.ID && movie.Status != "manual" {
+					tasks = append(tasks, scanTask{groupKey: key, item: version, preserveMetadataIfPending: true})
+					groupPending[key]++
+				}
+			}
+			continue
+		}
 		primary, parts, ok := stackedGroup(group)
 		if !ok {
 			for _, item := range group {
@@ -486,8 +647,12 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		}
 	}
 	done := 0
+	// handleResult preserves res source dependencies and queues its prepared row.
+	// res is one completed task. It returns a batch-write error when publication fails.
 	handleResult := func(res scanTaskResult) error {
-		paths[res.task.item.path] = struct{}{}
+		for _, sourcePath := range res.sourcePaths {
+			paths[sourcePath] = struct{}{}
+		}
 		perf.source += res.sourceTime
 		perf.prepare += res.prepareTime
 		perf.verify += res.verifyTime
@@ -608,6 +773,11 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			return err
 		}
 	}
+	protectedAlternates, err := protectMissingAlternateRows(s, lib, fingerprints, groups, paths)
+	if err != nil {
+		return err
+	}
+	result.add(protectedAlternates)
 	// 遍历已经完整，但取消信号可能刚好落在删除阶段之前；此时按索引缺失删除
 	// 仍然是安全的，只是没必要在停机/取消路径上继续写库，故直接返回。
 	if err := ctx.Err(); err != nil {
@@ -643,84 +813,28 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 	return nil
 }
 
-// RescanOne 只重扫一个 .strm，用于单条刮削/编辑后立即刷新索引。
-//
-// 与 Scan 的两点关键差异：
-//   - **不跑 DeleteMissingSources**：单文件重扫不该触发「按磁盘现状删索引」，
-//     否则一次误传路径就能删掉整库索引；
-//   - 只处理该文件所属的分组（CD1/CD2 同组一起重建 AdditionalParts），
-//     批量场景下逐条调用它是 O(n²)，所以批量路径仍走整库 Scan。
+// RescanOne reindexes one STRM and its CD or same-directory alternate group without reconciling unrelated rows.
+// s stores the index, lib owns the source path, and strmPath identifies the changed source.
+// It returns group scan counters and any validation, read, or write error.
 func RescanOne(s *store.Store, lib store.Library, strmPath string) (Result, error) {
 	if !lib.IsDirectory() {
 		return Result{}, store.ErrLibraryCapability
 	}
-	var result Result
 	info, err := os.Stat(strmPath)
+	if err != nil {
+		return Result{}, err
+	}
+	if info.IsDir() || !strings.EqualFold(filepath.Ext(strmPath), ".strm") {
+		return Result{}, errors.New("不是 .strm 文件: " + strmPath)
+	}
+	result, err := scanDirectory(context.Background(), s, lib, filepath.Dir(strmPath), false, true, false, []string{strmPath}, nil)
 	if err != nil {
 		return result, err
 	}
-	if info.IsDir() || !strings.EqualFold(filepath.Ext(strmPath), ".strm") {
-		return result, errors.New("不是 .strm 文件: " + strmPath)
+	if result.Added+result.Updated+result.Deleted == 0 {
+		return result, s.BumpVersion(lib.ID)
 	}
-
-	base := strings.TrimSuffix(filepath.Base(strmPath), filepath.Ext(strmPath))
-	candidate := candidate{path: strmPath, base: base, groupKey: strmPath}
-	if match := cdPartPattern.FindStringSubmatch(base); match != nil {
-		candidate.base = match[1]
-		candidate.part = parsePart(match[2])
-		candidate.groupKey = filepath.Join(filepath.Dir(strmPath), strings.ToLower(match[1]))
-	}
-
-	paths := make(map[string]struct{})
-	group := collectGroup(candidate)
-	if primary, parts, ok := stackedGroup(group); ok {
-		partPaths := make([]string, 0, len(parts))
-		for _, part := range parts {
-			partPaths = append(partPaths, part.path)
-		}
-		fallbackNFO := filepath.Join(filepath.Dir(primary.path), primary.base+".nfo")
-		if err := scanCandidate(s, lib, primary, partPaths, fallbackNFO, &result, paths); err != nil {
-			return result, err
-		}
-	} else {
-		for _, item := range group {
-			if err := scanCandidate(s, lib, item, nil, "", &result, paths); err != nil {
-				return result, err
-			}
-		}
-	}
-	return result, s.BumpVersion(lib.ID)
-}
-
-// collectGroup 找到与目标候选同一 CD 分组的所有文件；非分集文件只返回它自己。
-// 分组必须从磁盘现读：AdditionalParts 依赖同目录里实际存在的 CD2..CDn。
-func collectGroup(target candidate) []candidate {
-	if target.part == 0 {
-		return []candidate{target}
-	}
-	entries, err := os.ReadDir(filepath.Dir(target.path))
-	if err != nil {
-		return []candidate{target}
-	}
-	group := []candidate{target}
-	want := strings.ToLower(target.base)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".strm") {
-			continue
-		}
-		name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		match := cdPartPattern.FindStringSubmatch(name)
-		if match == nil || strings.ToLower(match[1]) != want {
-			continue
-		}
-		path := filepath.Join(filepath.Dir(target.path), entry.Name())
-		if path == target.path {
-			continue
-		}
-		group = append(group, candidate{path: path, base: match[1],
-			part: parsePart(match[2]), groupKey: target.groupKey})
-	}
-	return group
+	return result, nil
 }
 
 func stackedGroup(group []candidate) (candidate, []candidate, bool) {
@@ -745,16 +859,104 @@ func stackedGroup(group []candidate) (candidate, []candidate, bool) {
 	return primary, parts, true
 }
 
-func scanCandidate(s *store.Store, lib store.Library, item candidate, additionalParts []string, fallbackNFO string, result *Result, paths map[string]struct{}) error {
-	paths[item.path] = struct{}{}
-	entry, outcome := prepareCandidate(lib, item, additionalParts, fallbackNFO, nil)
-	if outcome.Failed == 0 {
-		if err := s.SaveScannedMovies([]store.ScannedMovie{entry}); err != nil {
-			return err
+// alternateVersionName returns a display label for the supported sibling STRM filename forms.
+// stem is the sibling filename without its extension and folder is the containing directory name.
+// It returns false when the sibling does not use a supported version suffix.
+func alternateVersionName(stem, folder string) (string, bool) {
+	for _, suffix := range []string{"-C", "-U"} {
+		if strings.EqualFold(stem, folder+suffix) {
+			return strings.ToUpper(suffix[1:]), true
 		}
 	}
-	result.add(outcome)
-	return nil
+	if strings.HasPrefix(stem, folder+" - ") {
+		label := strings.TrimSpace(stem[len(folder)+3:])
+		if label != `` {
+			return label, true
+		}
+	}
+	return ``, false
+}
+
+// assignAlternateVersionGroups attaches eligible same-directory sibling files to the exact folder-name anchor.
+// scope caches television path markers, lib supplies the content type, and items contains non-CD STRMs from one directory.
+// It updates movie candidates with shared group keys and display labels while preserving NFO-classified episodes.
+func assignAlternateVersionGroups(scope *scanMetadataScope, lib store.Library, items []candidate) {
+	if len(items) == 0 {
+		return
+	}
+	folder := filepath.Base(filepath.Dir(items[0].path))
+	anchor := -1
+	for index := range items {
+		if items[index].part == 0 && items[index].base == folder {
+			anchor = index
+			break
+		}
+	}
+	if anchor < 0 {
+		return
+	}
+	if scope.isTelevisionSource(lib, items[anchor].path) {
+		return
+	}
+	// Only potential version groups need to read primary NFO content during
+	// discovery. Single-source directories retain metadata-fingerprint scanning.
+	versionIndexes := make([]int, 0, len(items)-1)
+	for index := range items {
+		if index != anchor {
+			if _, ok := alternateVersionName(items[index].base, folder); ok {
+				versionIndexes = append(versionIndexes, index)
+			}
+		}
+	}
+	if len(versionIndexes) > 0 && alternateVersionHasEpisodeNFO(lib, items[anchor].path) {
+		return
+	}
+	anchorKey := groupKey(items[anchor].path)
+	items[anchor].groupKey = anchorKey
+	items[anchor].anchor = true
+	for _, index := range versionIndexes {
+		if scope.isTelevisionSource(lib, items[index].path) || alternateVersionHasEpisodeNFO(lib, items[index].path) {
+			continue
+		}
+		name, _ := alternateVersionName(items[index].base, folder)
+		items[index].groupKey = anchorKey
+		items[index].versionName = name
+	}
+}
+
+// readAlternateVersionSources reads eligible siblings and filters records that must remain independent.
+// candidates contains the complete alternate inventory and protected identifies legacy rows that stay independent.
+// It returns playable source descriptors, the number of non-HTTP eligible siblings, and any content-read error.
+func readAlternateVersionSources(candidates []candidate, protected map[string]bool) ([]store.AlternateVersion, int, error) {
+	versions := make([]store.AlternateVersion, 0, len(candidates))
+	incompatible := 0
+	for _, candidate := range candidates {
+		if protected[candidate.path] {
+			continue
+		}
+		raw, err := alternateVersionReadSource(candidate.path)
+		if err != nil {
+			return nil, incompatible, fmt.Errorf("读取备选 STRM %s: %w", candidate.path, err)
+		}
+		if !ValidHTTP(raw) {
+			incompatible++
+			continue
+		}
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, incompatible, fmt.Errorf("解析备选 STRM 地址 %s: %w", candidate.path, err)
+		}
+		container := strings.TrimPrefix(strings.ToLower(filepath.Ext(parsed.Path)), ".")
+		versions = append(versions, store.AlternateVersion{Name: candidate.versionName, Path: candidate.path, Container: container})
+	}
+	// The comparator receives two source indexes and orders labels, then paths, for stable API output.
+	sort.Slice(versions, func(i, j int) bool {
+		if versions[i].Name != versions[j].Name {
+			return versions[i].Name < versions[j].Name
+		}
+		return versions[i].Path < versions[j].Path
+	})
+	return versions, incompatible, nil
 }
 
 // prepareCandidate loads a source's primary NFO and applicable fallbacks, then prepares its indexed movie record.

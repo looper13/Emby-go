@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -411,7 +412,10 @@ func (a *App) movieImageInfo(m store.Movie) []gin.H {
 	return images
 }
 
-// Current source properties are response data; they are never scan dependencies.
+// currentMovieSource 从当前 STRM 内容刷新响应中的来源协议、容器和可播放状态。
+// movie 提供影片元数据，sourcePath 指定本次检查的主文件或备选来源路径。
+// 返回补充来源字段的影片副本及 HTTP(S) 地址有效标记，读取失败时清空来源字段并返回 false。
+// 多版本 STRM 内容同时参与扫描依赖，此处读取用于保持请求响应与当前文件一致。
 func currentMovieSource(movie store.Movie, sourcePath string) (store.Movie, bool) {
 	movie.SourceProtocol, movie.SourceContainer = "", ""
 	raw, err := scanner.ReadSource(sourcePath)
@@ -425,6 +429,9 @@ func currentMovieSource(movie store.Movie, sourcePath string) (store.Movie, bool
 	return movie, scanner.ValidHTTP(raw)
 }
 
+// playback returns authorized playback sources and applies the requested source and track selection.
+// c provides the item route, optional MediaSourceId query or JSON body, and the authenticated user.
+// It writes a source list with the selected source first, or an HTTP error for invalid selections.
 func (a *App) playback(c *gin.Context) {
 	if strings.HasPrefix(c.Param("id"), "r18-") {
 		a.r18CompatPlayback(c)
@@ -447,23 +454,41 @@ func (a *App) playback(c *gin.Context) {
 			return
 		}
 	}
+	querySourceID := c.Query("MediaSourceId")
+	if querySourceID != "" && selection.MediaSourceId != "" && querySourceID != selection.MediaSourceId {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "MediaSourceId query and body values conflict"})
+		return
+	}
+	selectedSourceID := querySourceID
+	if selectedSourceID == "" {
+		selectedSourceID = selection.MediaSourceId
+	}
 	versions := []store.Movie{movie}
 	if movie.Television != nil {
 		if siblings, err := a.db.TVEpisodeVersions(movie.ID); err == nil {
 			versions = siblings
 		}
 	}
-	selectedSourceID := c.Query("MediaSourceId")
-	if selectedSourceID == "" {
-		selectedSourceID = selection.MediaSourceId
-	}
-	if selectedSourceID != "" && selectedSourceID != "mediasource_"+id {
+	mediaSourceID := "mediasource_" + id
+	_, _, virtualPart := parseVirtualPartID(id)
+	selectedDisplayName := ""
+	if selectedSourceID != "" {
 		found := false
-		for _, version := range versions {
-			if selectedSourceID == "mediasource_"+strconv.FormatInt(version.ID, 10) {
-				movie, sourcePath, id = version, version.SourcePath, strconv.FormatInt(version.ID, 10)
-				found = true
-				break
+		if virtualPart {
+			found = selectedSourceID == mediaSourceID
+		} else if movie.Television == nil {
+			sourcePath, mediaSourceID, selectedDisplayName, found = resolveMovieMediaSource(movie, selectedSourceID)
+		} else if selectedSourceID == mediaSourceID {
+			found = true
+		} else {
+			for _, version := range versions {
+				versionID := strconv.FormatInt(version.ID, 10)
+				if selectedSourceID == "mediasource_"+versionID {
+					movie, sourcePath, id = version, version.SourcePath, versionID
+					mediaSourceID = selectedSourceID
+					found = true
+					break
+				}
 			}
 		}
 		if !found {
@@ -476,13 +501,21 @@ func (a *App) playback(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "invalid or unavailable media source"})
 		return
 	}
-	a.enableDetailTracks(c, movie, sourcePath)
-	source := a.mediaSourceWithURL(movie, id, sourcePath, raw, c)
+	trackMovie := movie
+	if mediaSourceID != "mediasource_"+id {
+		// Match subtitle delivery, whose alternate source resolution excludes primary NFO metadata.
+		trackMovie.NFOPath, trackMovie.RuntimeSeconds = "", 0
+	}
+	a.enableDetailTracks(c, trackMovie, sourcePath)
+	source := a.mediaSourceWithIdentity(movie, id, mediaSourceID, sourcePath, raw, c)
+	if selectedDisplayName != "" {
+		source["Name"] = selectedDisplayName
+	}
 	// Native players cannot use the browser session cookie. This is the same
 	// authorized HTTP source exposed by /stream, without our account token.
 	externalRaw := raw
 	if library, err := a.db.Library(movie.LibraryID); err == nil {
-		externalRaw, err = playbackExternalURL(c, id, raw, library)
+		externalRaw, err = playbackExternalSourceURL(c, id, mediaSourceID, raw, library)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 			return
@@ -536,7 +569,7 @@ func (a *App) playback(c *gin.Context) {
 		for _, stream := range source["MediaStreams"].([]gin.H) {
 			if stream["Type"] == "Audio" && stream["Index"] == source["DefaultAudioStreamIndex"] && stream["ContainerIndexKnown"] == true {
 				source["SupportsTranscoding"] = true
-				source["TranscodingUrl"] = "/Videos/" + id + "/master.m3u8?AudioStreamIndex=" + strconv.Itoa(stream["Index"].(int)) + "&PlaySessionId=" + playSessionID
+				source["TranscodingUrl"] = "/Videos/" + id + "/master.m3u8?MediaSourceId=" + url.QueryEscape(mediaSourceID) + "&AudioStreamIndex=" + strconv.Itoa(stream["Index"].(int)) + "&PlaySessionId=" + playSessionID
 				source["TranscodingContainer"], source["TranscodingSubProtocol"] = "mp4", "hls"
 				if stream["IsExternal"] == true {
 					source["SupportsDirectPlay"], source["SupportsDirectStream"] = false, false
@@ -546,7 +579,7 @@ func (a *App) playback(c *gin.Context) {
 	}
 	sources := []gin.H{source}
 	for _, version := range versions {
-		if strconv.FormatInt(version.ID, 10) == id {
+		if virtualPart || "mediasource_"+strconv.FormatInt(version.ID, 10) == mediaSourceID {
 			continue
 		}
 		otherRaw, err := scanner.ReadSource(version.SourcePath)
@@ -561,6 +594,28 @@ func (a *App) playback(c *gin.Context) {
 			}
 		}
 		sources = append(sources, other)
+	}
+	if !virtualPart && movie.Television == nil {
+		for _, version := range movie.AlternateVersions {
+			versionID := alternateMediaSourceID(version.Path)
+			if versionID == mediaSourceID {
+				continue
+			}
+			otherRaw, err := scanner.ReadSource(version.Path)
+			if err != nil || !scanner.ValidHTTP(otherRaw) {
+				continue
+			}
+			other := a.mediaSourceWithIdentity(movie, strconv.FormatInt(movie.ID, 10), versionID, version.Path, otherRaw, c)
+			if version.Name != "" {
+				other["Name"] = version.Name
+			}
+			if library, err := a.db.Library(movie.LibraryID); err == nil {
+				if external, err := playbackExternalSourceURL(c, strconv.FormatInt(movie.ID, 10), versionID, otherRaw, library); err == nil {
+					other["ExternalStreamUrl"] = external
+				}
+			}
+			sources = append(sources, other)
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"MediaSources":  sources,
@@ -587,26 +642,43 @@ func (a *App) resolvePlaybackTarget(rawID string) (store.Movie, string, string, 
 	return movie, movie.SourcePath, rawID, true
 }
 
+// resolveStreamSource resolves the authorized source selected by the request query.
+// c supplies the item route and optional MediaSourceId. The returned movie owns the STRM path.
+// It returns false for unknown, cross-item, or inaccessible sources.
 func (a *App) resolveStreamSource(c *gin.Context) (store.Movie, string, bool) {
-	movie, sourcePath, id, ok := a.resolvePlaybackTarget(c.Param("id"))
+	movie, sourcePath, _, ok := a.resolveSelectedPlaybackTarget(c.Param("id"), c.Query("MediaSourceId"))
+	return movie, sourcePath, ok
+}
+
+// resolveSelectedPlaybackTarget resolves an item and a source without crossing its authorization boundary.
+// rawID identifies the requested movie or virtual CD part, and selected is an optional MediaSourceId.
+// It returns the owning movie, selected STRM path, resolved item ID, and whether the source is authorized.
+func (a *App) resolveSelectedPlaybackTarget(rawID, selected string) (store.Movie, string, string, bool) {
+	movie, sourcePath, id, ok := a.resolvePlaybackTarget(rawID)
 	if !ok {
-		return store.Movie{}, "", false
+		return store.Movie{}, "", "", false
 	}
-	selected := c.Query("MediaSourceId")
 	if selected == "" || selected == "mediasource_"+id {
-		return movie, sourcePath, true
+		return movie, sourcePath, id, true
+	}
+	if _, _, part := parseVirtualPartID(rawID); part {
+		return store.Movie{}, "", "", false
 	}
 	if movie.Television != nil {
 		versions, err := a.db.TVEpisodeVersions(movie.ID)
 		if err == nil {
 			for _, version := range versions {
 				if selected == "mediasource_"+strconv.FormatInt(version.ID, 10) {
-					return version, version.SourcePath, true
+					return version, version.SourcePath, strconv.FormatInt(version.ID, 10), true
 				}
 			}
 		}
+	} else if selectedPath, _, _, found := resolveMovieMediaSource(movie, selected); found {
+		// The source has its own probe cache and must not inherit the primary NFO's track indexes.
+		movie.NFOPath, movie.RuntimeSeconds = "", 0
+		return movie, selectedPath, id, true
 	}
-	return store.Movie{}, "", false
+	return store.Movie{}, "", "", false
 }
 
 // mediaSource 构造 Emby 契约下的 MediaSource。
@@ -616,12 +688,88 @@ func (a *App) mediaSource(m store.Movie, c *gin.Context) gin.H {
 	return a.mediaSourceFor(m, strconv.FormatInt(m.ID, 10), m.SourcePath, c)
 }
 
+// itemMediaSources returns all playable sources for one Emby item while preserving its primary item identity.
+// m is the visible movie and c supplies request authentication and host details.
+// It returns the main source plus TV episode rows or valid same-directory movie alternates.
+func (a *App) itemMediaSources(m store.Movie, c *gin.Context) []gin.H {
+	if m.Television != nil {
+		if versions, err := a.db.TVEpisodeVersions(m.ID); err == nil && len(versions) > 1 {
+			sources := make([]gin.H, 0, len(versions))
+			for _, version := range versions {
+				source := a.mediaSource(version, c)
+				source["Name"] = filepath.Base(version.SourcePath)
+				sources = append(sources, source)
+			}
+			return sources
+		}
+		return []gin.H{a.mediaSource(m, c)}
+	}
+	itemID := strconv.FormatInt(m.ID, 10)
+	sources := []gin.H{a.mediaSource(m, c)}
+	for _, version := range m.AlternateVersions {
+		raw, err := scanner.ReadSource(version.Path)
+		if err != nil || !scanner.ValidHTTP(raw) {
+			continue
+		}
+		sourceID := alternateMediaSourceID(version.Path)
+		source := a.mediaSourceWithIdentity(m, itemID, sourceID, version.Path, raw, c)
+		if version.Name != "" {
+			source["Name"] = version.Name
+		}
+		sources = append(sources, source)
+	}
+	return sources
+}
+
+// alternateMediaSourceID returns a stable Emby source identifier derived from a STRM path.
+// sourcePath is the absolute alternate file path; the function returns its namespaced digest.
+func alternateMediaSourceID(sourcePath string) string {
+	digest := sha256.Sum256([]byte(filepath.Clean(sourcePath)))
+	return "mediasource_alt_" + hex.EncodeToString(digest[:8])
+}
+
+// resolveMovieMediaSource resolves a requested source to the main movie or one of its stored alternate paths.
+// m is the authorized primary movie and requested is the Emby MediaSourceId.
+// It returns the STRM path, stable source ID, display name, and whether the source belongs to m.
+func resolveMovieMediaSource(m store.Movie, requested string) (sourcePath, sourceID, displayName string, ok bool) {
+	itemID := strconv.FormatInt(m.ID, 10)
+	mainID := "mediasource_" + itemID
+	if requested == "" || requested == mainID {
+		return m.SourcePath, mainID, "", true
+	}
+	for _, version := range m.AlternateVersions {
+		alternateID := alternateMediaSourceID(version.Path)
+		if alternateID == requested {
+			return version.Path, alternateID, version.Name, true
+		}
+	}
+	return "", "", "", false
+}
+
+// mediaSourceFor reads one STRM and builds its primary or virtual-part source DTO.
+// m provides movie metadata, id identifies the Emby item, sourcePath is the STRM, and c is the request context.
+// It returns the source DTO, with generic media information when the STRM cannot be read.
 func (a *App) mediaSourceFor(m store.Movie, id, sourcePath string, c *gin.Context) gin.H {
 	raw, _ := scanner.ReadSource(sourcePath)
 	return a.mediaSourceWithURL(m, id, sourcePath, raw, c)
 }
 
+// mediaSourceWithURL builds a primary or virtual-part source from an already read STRM target.
+// m provides metadata, id identifies the item, sourcePath identifies the STRM, raw is its URL, and c provides request context.
+// It returns the source DTO without another STRM read.
 func (a *App) mediaSourceWithURL(m store.Movie, id, sourcePath, raw string, c *gin.Context) gin.H {
+	return a.mediaSourceWithIdentity(m, id, "mediasource_"+id, sourcePath, raw, c)
+}
+
+// mediaSourceWithIdentity builds one source DTO with separate item and source identities.
+// m supplies metadata, itemID identifies the Emby item route, mediaSourceID identifies the selected STRM, sourcePath is that file, raw is its HTTP target, and c supplies request context.
+// It returns an Emby MediaSource DTO with track information and the authorized local redirect URL.
+func (a *App) mediaSourceWithIdentity(m store.Movie, itemID, mediaSourceID, sourcePath, raw string, c *gin.Context) gin.H {
+	if mediaSourceID != "mediasource_"+itemID {
+		// Alternate files have independent technical metadata. Their primary NFO
+		// still describes the logical movie and cannot supply alternate track indexes.
+		m.NFOPath, m.RuntimeSeconds = "", 0
+	}
 	parsed, _ := url.Parse(raw)
 	container, name := "", m.Title
 	if parsed != nil {
@@ -630,8 +778,7 @@ func (a *App) mediaSourceWithURL(m store.Movie, id, sourcePath, raw string, c *g
 			name = strings.TrimSuffix(base, path.Ext(base))
 		}
 	}
-	stream := streamURL(id)
-	mediaSourceId := "mediasource_" + id
+	stream := streamURL(itemID)
 	// 主文件取 NFO 的 streamdetails，分段取它自己的 mediainfo.json；
 	// 两者都没有时才给通用视频轨。
 	streams, size := a.streamsFor(m, sourcePath)
@@ -646,10 +793,10 @@ func (a *App) mediaSourceWithURL(m store.Movie, id, sourcePath, raw string, c *g
 		mediaPath = stream
 	}
 	source := gin.H{
-		"Id":                         mediaSourceId,
+		"Id":                         mediaSourceID,
 		"Name":                       name,
 		"Path":                       mediaPath,
-		"DirectStreamUrl":            stream + "?MediaSourceId=" + mediaSourceId + "&Static=true",
+		"DirectStreamUrl":            stream + "?MediaSourceId=" + mediaSourceID + "&Static=true",
 		"Protocol":                   "Http",
 		"Container":                  container,
 		"IsRemote":                   true,
@@ -664,7 +811,7 @@ func (a *App) mediaSourceWithURL(m store.Movie, id, sourcePath, raw string, c *g
 		"RequiresClosing":            false,
 		"RequiresLooping":            false,
 		"IsInfiniteStream":           false,
-		"ItemId":                     id,
+		"ItemId":                     itemID,
 		"AddApiKeyToDirectStreamUrl": false,
 		"MediaStreams":               streams,
 		"DefaultAudioStreamIndex":    -1,
@@ -697,7 +844,10 @@ func (a *App) mediaSourceWithURL(m store.Movie, id, sourcePath, raw string, c *g
 			}
 		}
 	}
-	return a.detailSource(source, m, id, sourcePath, c)
+	if library, err := a.db.Library(m.LibraryID); err == nil && library.ProxyEnabled {
+		source["Path"] = source["DirectStreamUrl"]
+	}
+	return a.detailSource(source, m, itemID, sourcePath, c)
 }
 
 // itemFileName 返回条目对应的文件名（含扩展名），即 .strm 文件名。
@@ -1246,6 +1396,8 @@ func (a *App) trailer(c *gin.Context) {
 
 // proxyStream 代理真实媒体地址：透传 Range/状态码/关键响应头。
 // 它既服务网页播放器的回退地址，也服务开启媒体库播放代理后的 /stream。
+// c 提供影片编号、可选 MediaSourceId、认证用户和媒体请求头。
+// 此方法写入所选来源的代理响应，来源或媒体库不可用时返回 HTTP 错误。
 func (a *App) proxyStream(c *gin.Context) {
 	movie, sourcePath, ok := a.resolveStreamSource(c)
 	if !ok || !movie.IsVisible() {
@@ -1268,6 +1420,7 @@ func (a *App) proxyStream(c *gin.Context) {
 	}
 	settings := playbackProxySettings(library, raw)
 	settings.movieID = movie.ID
+	settings.mediaSourceID = c.Query("MediaSourceId")
 	a.proxyRemoteWithHLSSession(c, raw, "", settings)
 }
 
