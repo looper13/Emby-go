@@ -22,18 +22,43 @@ import (
 	"emby-go/internal/store"
 )
 
-type Result struct {
-	Success      int       `json:"success"`
-	Pending      int       `json:"pending"`
-	Incompatible int       `json:"incompatible"`
-	Failed       int       `json:"failed"`
-	Added        int       `json:"added"`
-	Updated      int       `json:"updated"`
-	Skipped      int       `json:"skipped"`
-	Deleted      int       `json:"deleted"`
-	Failures     []Failure `json:"failures,omitempty"`
+// AddedSource identifies one source that was successfully added to a library index.
+type AddedSource struct {
+	// LibraryID identifies the library containing the indexed source.
+	LibraryID int64
+	// Path is the absolute STRM path that was added.
+	Path string
 }
 
+// Result contains scan counters, failures, and internal post-scan source identities.
+type Result struct {
+	// AddedSources contains newly indexed sources for internal post-scan work and is omitted from JSON responses.
+	AddedSources []AddedSource `json:"-"`
+	Success      int           `json:"success"`
+	Pending      int           `json:"pending"`
+	Incompatible int           `json:"incompatible"`
+	Failed       int           `json:"failed"`
+	Added        int           `json:"added"`
+	Updated      int           `json:"updated"`
+	Skipped      int           `json:"skipped"`
+	Deleted      int           `json:"deleted"`
+	Failures     []Failure     `json:"failures,omitempty"`
+}
+
+// ScanOptions controls destructive cleanup during a complete scan.
+type ScanOptions struct {
+	// ForceMetadata forces metadata to be reread for every discovered source.
+	ForceMetadata bool
+	// AllowEmptyRemoval authorizes deleting indexed sources when a configured root has no .strm candidates.
+	// It defaults to false so an unavailable mounted library cannot erase its index.
+	AllowEmptyRemoval bool
+}
+
+// ErrEmptyScanBlocked reports that a complete scan found no .strm files in a root that still has indexed sources.
+var ErrEmptyScanBlocked = errors.New("scan cleanup blocked: configured library root has indexed sources but no .strm files")
+
+// add merges scan counters, failures, and internal newly added sources into result.
+// other provides another completed or pending scan result. It has no return value and appends slices to result.
 func (result *Result) add(other Result) {
 	result.Success += other.Success
 	result.Pending += other.Pending
@@ -43,6 +68,7 @@ func (result *Result) add(other Result) {
 	result.Updated += other.Updated
 	result.Skipped += other.Skipped
 	result.Deleted += other.Deleted
+	result.AddedSources = append(result.AddedSources, other.AddedSources...)
 	result.addFailures(other.Failures)
 }
 
@@ -78,21 +104,37 @@ const walkProgressInterval = 500 * time.Millisecond
 var cdPartPattern = regexp.MustCompile(`(?i)^(.*?)[ ._-]+CD([1-9][0-9]*)$`)
 
 // Scan 按 Emby 的 stacking 语义处理末尾 -CDn 文件：CD1 为逻辑影片，CD2..CDn 作为 AdditionalParts。
-// ctx 取消时返回已完成的统计与取消错误：已入库的分批保留，删除阶段不执行。
+// ctx 控制遍历和处理取消，s 提供扫描存储，lib 指定媒体库。
+// 返回已完成的统计和错误。取消时保留已写入的批次并跳过删除阶段。
 func Scan(ctx context.Context, s *store.Store, lib store.Library) (Result, error) {
-	return ScanWithProgress(ctx, s, lib, nil)
+	return ScanWithOptions(ctx, s, lib, ScanOptions{}, nil)
 }
 
-// ScanWithProgress 与 Scan 相同，但在遍历与处理过程中回调进度（可为 nil）。
+// ScanWithOptions 扫描媒体库根目录并按 opts 的清理选项对账索引。
+// ctx 控制扫描取消，s 提供存储，lib 提供一个或多个扫描根目录，opts 设置强制读取和空清单删除许可，onProgress 接收扫描进度且可为 nil。
+// 返回各根目录汇总的扫描统计和错误。默认禁止清空仍有索引的根目录。
+func ScanWithOptions(ctx context.Context, s *store.Store, lib store.Library, opts ScanOptions, onProgress func(Progress)) (Result, error) {
+	return scanWithProgress(ctx, s, lib, opts, onProgress)
+}
+
+// ScanWithProgress 与 Scan 相同，并通过 onProgress 回报遍历和处理进度。
+// ctx 控制取消，s 提供存储，lib 指定媒体库，onProgress 接收进度且可为 nil。
+// 返回已完成的统计和错误。空清单保护始终启用。
 func ScanWithProgress(ctx context.Context, s *store.Store, lib store.Library, onProgress func(Progress)) (Result, error) {
-	return scanWithProgress(ctx, s, lib, false, onProgress)
+	return ScanWithOptions(ctx, s, lib, ScanOptions{}, onProgress)
 }
 
+// RebuildWithProgress 强制重读媒体库内所有候选的元数据并回报进度。
+// ctx 控制取消，s 提供存储，lib 指定媒体库，onProgress 接收进度且可为 nil。
+// 返回扫描统计和错误。即使重建，空清单保护仍默认启用。
 func RebuildWithProgress(ctx context.Context, s *store.Store, lib store.Library, onProgress func(Progress)) (Result, error) {
-	return scanWithProgress(ctx, s, lib, true, onProgress)
+	return ScanWithOptions(ctx, s, lib, ScanOptions{ForceMetadata: true}, onProgress)
 }
 
-func scanWithProgress(ctx context.Context, s *store.Store, lib store.Library, full bool, onProgress func(Progress)) (result Result, scanErr error) {
+// scanWithProgress 扫描媒体库的各个根目录并合并扫描结果。
+// ctx 控制取消，s 提供存储，lib 指定媒体库，opts 设置元数据和空清单策略，onProgress 接收进度且可为 nil。
+// 返回所有根目录汇总的扫描统计和错误。
+func scanWithProgress(ctx context.Context, s *store.Store, lib store.Library, opts ScanOptions, onProgress func(Progress)) (result Result, scanErr error) {
 	if !lib.IsDirectory() {
 		return result, store.ErrLibraryCapability
 	}
@@ -113,7 +155,7 @@ func scanWithProgress(ctx context.Context, s *store.Store, lib store.Library, fu
 			progress.Total += completed
 			onProgress(progress)
 		}
-		current, err := scanDirectory(ctx, s, lib, root, true, full, nil, report)
+		current, err := scanDirectory(ctx, s, lib, root, true, opts.ForceMetadata, opts.AllowEmptyRemoval, nil, report)
 		result.add(current)
 		completed += current.Added + current.Updated + current.Skipped + current.Failed
 		if err != nil {
@@ -124,12 +166,16 @@ func scanWithProgress(ctx context.Context, s *store.Store, lib store.Library, fu
 	return result, scanErr
 }
 
+// RefreshDirectory 扫描指定媒体库目录并对账该范围内的来源。
+// ctx 控制取消，s 提供存储，lib 指定媒体库，directory 指定库内目录，recursive 控制子目录遍历，onProgress 接收进度且可为 nil，forceMetadata 可选地强制重读元数据。
+// 返回该目录的扫描统计和错误。空清单保护始终启用。
 func RefreshDirectory(ctx context.Context, s *store.Store, lib store.Library, directory string, recursive bool, onProgress func(Progress), forceMetadata ...bool) (Result, error) {
+	force := len(forceMetadata) > 0 && forceMetadata[0]
 	directory, err := normalizeRefreshDirectory(lib, directory)
 	if err != nil {
 		return Result{}, err
 	}
-	return scanDirectory(ctx, s, lib, directory, recursive, len(forceMetadata) > 0 && forceMetadata[0], nil, onProgress)
+	return scanDirectory(ctx, s, lib, directory, recursive, force, false, nil, onProgress)
 }
 
 func normalizeRefreshDirectory(lib store.Library, directory string) (string, error) {
@@ -152,12 +198,16 @@ func normalizeRefreshDirectory(lib store.Library, directory string) (string, err
 	return filepath.Join(libraryRoot, relative), nil
 }
 
-// RefreshFiles explicitly rereads metadata, including NFO events preserving mtime.
+// RefreshFiles rereads metadata for a set of files in one directory, including NFO updates that preserve mtime.
+// ctx controls cancellation, s provides storage, lib identifies the library, files lists paths in one directory, and onProgress receives progress and may be nil.
+// It returns the refresh statistics and any error. Empty inventory cleanup remains protected.
 func RefreshFiles(ctx context.Context, s *store.Store, lib store.Library, files []string, onProgress func(Progress)) (Result, error) {
 	return refreshFiles(ctx, s, lib, files, true, onProgress)
 }
 
 // ReconcileFiles checks metadata and source membership without forcing NFO reads.
+// ctx controls cancellation, s provides storage, lib identifies the library, files lists paths in one directory, and onProgress receives progress and may be nil.
+// It returns the refresh statistics and any error. Empty inventory cleanup remains protected.
 func ReconcileFiles(ctx context.Context, s *store.Store, lib store.Library, files []string, onProgress func(Progress)) (Result, error) {
 	return refreshFiles(ctx, s, lib, files, false, onProgress)
 }
@@ -170,7 +220,7 @@ func refreshFiles(ctx context.Context, s *store.Store, lib store.Library, files 
 	if err != nil {
 		return Result{}, err
 	}
-	return scanDirectory(ctx, s, lib, directory, false, full, normalized, onProgress)
+	return scanDirectory(ctx, s, lib, directory, false, full, false, normalized, onProgress)
 }
 
 func normalizeRefreshFiles(lib store.Library, files []string) (string, []string, error) {
@@ -203,7 +253,10 @@ func normalizeRefreshFiles(lib store.Library, files []string) (string, []string,
 	return directory, normalized, nil
 }
 
-func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, directory string, recursive, full bool, files []string, onProgress func(Progress)) (result Result, scanErr error) {
+// scanDirectory scans one directory and reconciles indexed sources within its scope.
+// ctx controls cancellation, s provides storage, lib identifies the library, directory selects the path, recursive controls traversal, full forces metadata reads, allowEmptyRemoval authorizes deleting an indexed empty root, files scopes targeted refreshes, and onProgress receives progress and may be nil.
+// It returns scan statistics and any walk, processing, or cleanup error.
+func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, directory string, recursive, full, allowEmptyRemoval bool, files []string, onProgress func(Progress)) (result Result, scanErr error) {
 	if !lib.IsDirectory() {
 		return result, store.ErrLibraryCapability
 	}
@@ -217,7 +270,7 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 			onProgress(progress)
 		}
 	}
-	scanErr = batch.scanDirectory(ctx, lib, directory, recursive, full, files, report)
+	scanErr = batch.scanDirectory(ctx, lib, directory, recursive, full, allowEmptyRemoval, files, report)
 	scanErr = errors.Join(scanErr, batch.flush())
 	if scanErr == nil {
 		scanErr = ctx.Err()
@@ -229,7 +282,10 @@ func scanDirectory(ctx context.Context, s *store.Store, lib store.Library, direc
 	return batch.result, scanErr
 }
 
-func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, directory string, recursive, full bool, files []string, onProgress func(Progress)) error {
+// scanDirectory walks one directory, processes source groups, and removes indexed sources absent from a complete inventory.
+// ctx controls cancellation, lib identifies the library, directory selects the path, recursive controls traversal, full forces metadata reads, allowEmptyRemoval authorizes an empty root cleanup, files scopes targeted refreshes, and onProgress receives progress and may be nil.
+// It returns a walk, processing, or cleanup error.
+func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, directory string, recursive, full, allowEmptyRemoval bool, files []string, onProgress func(Progress)) error {
 	s, perf, result := batch.store, batch.perf, &batch.result
 	failedBefore := result.Failed
 	previousWalk, previousCandidates := perf.walk, perf.candidates
@@ -330,6 +386,9 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 				delete(fingerprints, path)
 			}
 		}
+	}
+	if !targeted && filepath.Clean(directory) == filepath.Clean(libraryRoot) && len(groups) == 0 && len(fingerprints) > 0 && !allowEmptyRemoval {
+		return ErrEmptyScanBlocked
 	}
 	batch.reachedIndex = true
 
@@ -438,6 +497,9 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		perf.report(PhaseProcess, *result)
 
 		if res.hasEntry {
+			if res.outcome.Added > 0 {
+				res.outcome.AddedSources = []AddedSource{{LibraryID: lib.ID, Path: res.task.item.path}}
+			}
 			if err := batch.add(res.entry, res.outcome); err != nil {
 				return err
 			}

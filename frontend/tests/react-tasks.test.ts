@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../src/api/client'
 import { backgroundApi, type BackgroundProgress } from '../src/api/background'
 import { taskApi, type ScanProgress, type ScanResult } from '../src/api/tasks'
 import { useReactAuthStore } from '../src/react/auth-store'
@@ -69,6 +70,19 @@ describe('React background task store', () => {
     expect(useReactTasksStore.getState().revision).toBe(1)
     expect(markDirty).toHaveBeenCalledOnce()
     expect(useReactMediaWallStore.getState().dirty).toBe(true)
+  })
+
+  it('asks before removing an empty library index and retries only after confirmation', async () => {
+    vi.spyOn(taskApi, 'progress').mockResolvedValue(runningScan)
+    const run = vi.spyOn(taskApi, 'run')
+      .mockRejectedValueOnce(new ApiError('empty root', 409, { allow_empty_removal_required: true }))
+      .mockResolvedValue(scanResult)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    expect(await useReactTasksStore.getState().run('scan', 7)).toBe(true)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenNthCalledWith(1, 'scan', 7, expect.any(AbortSignal))
+    expect(run).toHaveBeenNthCalledWith(2, 'scan', 7, expect.any(AbortSignal), true)
   })
 
   it('keeps running progress through a failed poll, backs off, and ignores overlapping reads', async () => {

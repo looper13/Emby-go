@@ -1,0 +1,88 @@
+name: ci
+
+# Run the same application checks for pull requests and pushes to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# CI only needs to read repository contents.
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same branch or pull request.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -count=1 ./...
+
+      - name: Vet embedded UI build
+        run: go vet -tags embedui ./...
+
+      - name: Test embedded UI build
+        run: go test -count=1 -tags embedui ./...
+
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked npm
+        run: npm install --global npm@11.11.0
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Check frontend toolchain
+        run: node frontend/scripts/check-toolchain.mjs
+
+      - name: Type-check frontend
+        run: npm --prefix frontend run typecheck
+
+      - name: Run frontend unit tests
+        run: npm --prefix frontend run test:unit -- --run
+
+      - name: Check frontend production build
+        run: npm --prefix frontend run test:build
+
+      - name: Build frontend
+        run: npm --prefix frontend run build
+
+      - name: Test embedded web assets
+        run: node --test internal/server/web_test/app.test.cjs

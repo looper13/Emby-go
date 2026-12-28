@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,6 +52,84 @@ func TestScanStacksAllCDParts(t *testing.T) {
 	}
 	if parts := movies[0].AdditionalParts; len(parts) != 2 {
 		t.Fatalf("expected CD2+CD3 as additional parts, got %v", parts)
+	}
+}
+
+// TestScanBlocksEmptyIndexedRootRequiresExplicitRemoval verifies that a sudden empty root retains its indexed sources until a caller opts into cleanup.
+func TestScanBlocksEmptyIndexedRootRequiresExplicitRemoval(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "movie.strm", "https://media.test/movie.mp4")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>影片</title></movie>")
+	database := newStore(t, root)
+	library, err := database.AddLibrary("空清单保护", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(context.Background(), database, library); err != nil {
+		t.Fatal(err)
+	}
+	movieID, err := database.MovieIDByPath(filepath.Join(root, "movie.strm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "movie.strm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "movie.nfo")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(context.Background(), database, library); !errors.Is(err, ErrEmptyScanBlocked) {
+		t.Fatalf("default scan error = %v, want %v", err, ErrEmptyScanBlocked)
+	}
+	if _, err := database.Movie(movieID); err != nil {
+		t.Fatalf("blocked scan removed the indexed movie: %v", err)
+	}
+	result, err := ScanWithOptions(context.Background(), database, library, ScanOptions{AllowEmptyRemoval: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Deleted != 1 {
+		t.Fatalf("explicit empty removal deleted %d rows, want 1", result.Deleted)
+	}
+	if movies := visible(t, database); len(movies) != 0 {
+		t.Fatalf("explicit empty removal kept %d movies", len(movies))
+	}
+}
+
+// TestScanAddedSourcesOnlyContainsNewRows verifies that added sources exclude skipped and updated movies.
+func TestScanAddedSourcesOnlyContainsNewRows(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "movie.strm", "https://media.test/movie.mp4")
+	writeScanFile(t, root, "movie.nfo", "<movie><title>影片</title></movie>")
+	database := newStore(t, root)
+	library, err := database.AddLibrary("新增路径", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Scan(context.Background(), database, library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Added != 1 || len(result.AddedSources) != 1 {
+		t.Fatalf("initial result did not record one added source: %+v", result)
+	}
+	addedSource := result.AddedSources[0]
+	if addedSource.LibraryID != library.ID || addedSource.Path != filepath.Join(root, "movie.strm") {
+		t.Fatalf("initial result did not record the added source: %+v", result)
+	}
+	result, err = Scan(context.Background(), database, library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Skipped != 1 || len(result.AddedSources) != 0 {
+		t.Fatalf("skipped source appeared as newly added: %+v", result)
+	}
+	result, err = ScanWithOptions(context.Background(), database, library, ScanOptions{ForceMetadata: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Updated != 1 || len(result.AddedSources) != 0 {
+		t.Fatalf("updated source appeared as newly added: %+v", result)
 	}
 }
 
@@ -116,7 +195,7 @@ func TestScanReconcilesAddDeleteMove(t *testing.T) {
 	// 删除源文件
 	os.Remove(filepath.Join(dst, "ABC.strm"))
 	os.Remove(filepath.Join(dst, "ABC.nfo"))
-	if _, err := Scan(context.Background(), s, lib); err != nil {
+	if _, err := ScanWithOptions(context.Background(), s, lib, ScanOptions{AllowEmptyRemoval: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if movies := visible(t, s); len(movies) != 0 {

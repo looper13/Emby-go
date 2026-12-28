@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -103,5 +104,43 @@ func TestIncrementalScanAPIAndScheduledModes(t *testing.T) {
 	}
 	if progress.Running || progress.Done != progress.Total || progress.Skipped != 1 || progress.Updated != 0 || progress.FinishedAt == "" {
 		t.Fatalf("scan progress API: %+v", progress)
+	}
+}
+
+// TestEmptyLibraryScanRequiresExplicitRemoval verifies an empty but indexed root is protected until the targeted override is sent.
+func TestEmptyLibraryScanRequiresExplicitRemoval(t *testing.T) {
+	root := t.TempDir()
+	app, _, token := newProbeTestApp(t, root)
+	path := filepath.Join(root, "film.strm")
+	writeFile(t, path, "https://media.test/film.mp4\n")
+	writeFile(t, filepath.Join(root, "film.nfo"), "<movie><title>Film</title></movie>")
+	if response := accountRequest(app, http.MethodPost, "/api/admin/scan?library_id=1", token, ""); response.Code != http.StatusOK {
+		t.Fatalf("initial scan status=%d body=%s", response.Code, response.Body)
+	}
+	id, err := app.db.MovieIDByPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	blocked := accountRequest(app, http.MethodPost, "/api/admin/scan?library_id=1", token, "")
+	var payload map[string]any
+	if err := json.Unmarshal(blocked.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if blocked.Code != http.StatusConflict || payload["allow_empty_removal_required"] != true {
+		t.Fatalf("empty scan status=%d body=%s", blocked.Code, blocked.Body)
+	}
+	if remaining, err := app.db.Movie(id); err != nil || remaining.ID != id {
+		t.Fatalf("blocked scan changed indexed movie: movie=%+v err=%v", remaining, err)
+	}
+	confirmed := accountRequest(app, http.MethodPost, "/api/admin/scan?library_id=1&allow_empty_removal=true", token, "")
+	var result scanner.Result
+	if err := json.Unmarshal(confirmed.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.Code != http.StatusOK || result.Deleted != 1 {
+		t.Fatalf("confirmed empty scan status=%d result=%+v body=%s", confirmed.Code, result, confirmed.Body)
 	}
 }

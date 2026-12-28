@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { ApiError } from '../api/client'
 import { backgroundApi, type BackgroundKind, type BackgroundProgress } from '../api/background'
-import { taskApi, type ScanProgress } from '../api/tasks'
+import { taskApi, type ScanProgress, type ScanResult } from '../api/tasks'
 import { useAppRuntimeStore } from './app-store'
 import { useReactAuthStore } from './auth-store'
 import { useReactMediaWallStore } from './media-wall-store'
@@ -68,6 +68,19 @@ let scanObservedRunning = false
 let runtimeRefs = 0
 let detachAuthListener: (() => void) | undefined
 let detachVisibilityListener: (() => void) | undefined
+
+/**
+ * Detects the server response that requires explicit approval before removing an empty root's existing index.
+ * @param cause The rejected scan request value.
+ * @returns True when the user may retry with the one-scan removal option.
+ */
+function requiresEmptyScanConfirmation(cause: unknown): cause is ApiError {
+  if (!(cause instanceof ApiError) || cause.status !== 409) return false
+  const payload = cause.payload
+  return typeof payload === 'object' && payload !== null
+    && 'allow_empty_removal_required' in payload
+    && payload.allow_empty_removal_required === true
+}
 
 /**
  * 计算考虑标签页可见性后的轮询间隔：后台隐藏标签页拉长到至少 10 秒以降低空转请求。
@@ -381,7 +394,17 @@ export const useReactTasksStore = create<TasksState>()((set, get) => {
       void tickScan()
       let succeeded = false
       try {
-        const result = await taskApi.run(kind, libraryId, controller.signal)
+        let result: ScanResult
+        try {
+          result = await taskApi.run(kind, libraryId, controller.signal)
+        } catch (cause) {
+          const canConfirmEmptyRemoval = kind === 'scan' && Boolean(libraryId) && requiresEmptyScanConfirmation(cause)
+          if (!canConfirmEmptyRemoval || typeof window === 'undefined'
+            || !window.confirm('扫描根目录没有找到 .strm 文件，当前索引仍然保留。确认清除该媒体库的空目录索引并重新扫描？')) {
+            throw cause
+          }
+          result = await taskApi.run(kind, libraryId, controller.signal, true)
+        }
         if (epoch !== scanGeneration) return false
         succeeded = true
         useAppRuntimeStore.getState().showToast(kind === 'reindex'

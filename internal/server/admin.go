@@ -34,12 +34,22 @@ type task struct {
 }
 
 func (a *App) adminLibraries(c *gin.Context) {
-	v, e := a.db.AllLibraries()
-	if e != nil {
-		c.JSON(500, gin.H{"error": e.Error()})
+	libraries, err := a.db.AllLibraries()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(200, gin.H{"items": v, "total": len(v)})
+	settings, err := a.db.Settings()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	items := make([]adminLibraryView, 0, len(libraries))
+	for _, library := range libraries {
+		autoScrape, _ := strconv.ParseBool(settings[libraryAutoScrapeSettingKey(library.ID)])
+		items = append(items, adminLibraryView{Library: library, AutoScrapeNew: autoScrape})
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 }
 
 // adminDeleteLibrary 删除媒体库及其影片索引（不删磁盘文件），随后清缓存。
@@ -353,6 +363,13 @@ func (a *App) scanLibraries(ctx context.Context, libraryID int64) (scanner.Resul
 // scanLibrariesWithMode 扫描指定媒体库（0 表示全部）。ctx 贯通到遍历与处理循环：
 // 取消时已入库的分批保留、删除阶段不执行，返回 context.Canceled。
 func (a *App) scanLibrariesWithMode(ctx context.Context, libraryID int64, full bool) (scanner.Result, error) {
+	return a.scanLibrariesWithOptions(ctx, libraryID, full, scanner.ScanOptions{})
+}
+
+// scanLibrariesWithOptions scans the selected libraries with explicit empty-root cleanup options.
+// ctx cancels the scan, libraryID selects one directory library or all libraries when zero, full chooses a complete metadata rebuild, and options controls scanner cleanup.
+// It returns combined counters and any scan error.
+func (a *App) scanLibrariesWithOptions(ctx context.Context, libraryID int64, full bool, options scanner.ScanOptions) (scanner.Result, error) {
 	if libraryID != 0 {
 		if err := a.db.RequireDirectory(libraryID); err != nil {
 			return scanner.Result{}, err
@@ -387,11 +404,16 @@ func (a *App) scanLibrariesWithMode(ctx context.Context, libraryID int64, full b
 		}
 		a.setScanLibrary(index+1, library)
 		slog.Info("正在扫描媒体库", "library_id", library.ID, "name", library.Name, "paths", library.DirectoryPaths())
-		scan := scanner.ScanWithProgress
-		if full {
-			scan = scanner.RebuildWithProgress
+		var current scanner.Result
+		var err error
+		switch {
+		case full:
+			current, err = scanner.RebuildWithProgress(ctx, a.db, library, a.updateScanProgress)
+		case options.AllowEmptyRemoval:
+			current, err = scanner.ScanWithOptions(ctx, a.db, library, options, a.updateScanProgress)
+		default:
+			current, err = scanner.ScanWithProgress(ctx, a.db, library, a.updateScanProgress)
 		}
-		current, err := scan(ctx, a.db, library, a.updateScanProgress)
 		if current.Added+current.Updated+current.Deleted > 0 || err != nil {
 			a.invalidateDiskPaths(library.DirectoryPaths(), true)
 			a.db.InvalidateLibraryMovies(library.ID)
@@ -405,6 +427,7 @@ func (a *App) scanLibrariesWithMode(ctx context.Context, libraryID int64, full b
 		result.Updated += current.Updated
 		result.Skipped += current.Skipped
 		result.Deleted += current.Deleted
+		result.AddedSources = append(result.AddedSources, current.AddedSources...)
 		result.AddFailureSamples(current)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -440,8 +463,21 @@ func (a *App) adminScan(c *gin.Context) {
 		return
 	}
 	libraryID, _ := strconv.ParseInt(c.Query("library_id"), 10, 64)
+	allowEmptyRemoval := false
+	if raw := c.Query("allow_empty_removal"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "allow_empty_removal must be a boolean"})
+			return
+		}
+		allowEmptyRemoval = parsed
+	}
+	if allowEmptyRemoval && libraryID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "清除空目录索引时必须指定单个媒体库"})
+		return
+	}
 	taskID := a.startTask("scan")
-	result, err := a.scanLibraries(c.Request.Context(), libraryID)
+	result, err := a.scanLibrariesWithOptions(c.Request.Context(), libraryID, false, scanner.ScanOptions{AllowEmptyRemoval: allowEmptyRemoval})
 	a.finishTask(taskID, scanTaskError(err))
 	if err != nil {
 		if errors.Is(err, errScanBusy) {
@@ -452,6 +488,13 @@ func (a *App) adminScan(c *gin.Context) {
 			c.JSON(404, gin.H{"error": "library not found"})
 			return
 		}
+		if errors.Is(err, scanner.ErrEmptyScanBlocked) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":                        "扫描根目录没有找到 .strm 文件，现有索引暂未清除",
+				"allow_empty_removal_required": true,
+			})
+			return
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			c.JSON(statusClientClosed, gin.H{"error": errScanCancelled.Error()})
 			return
@@ -459,6 +502,7 @@ func (a *App) adminScan(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	a.startAutoScrapeAfterScan(result.AddedSources)
 	c.JSON(200, result)
 }
 

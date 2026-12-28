@@ -19,8 +19,20 @@ export function parseScanProgress(value: unknown): ScanProgress {
 }
 export const taskApi = {
   async progress(signal?: AbortSignal) { return parseScanProgress(await apiClient.request('/api/admin/scan/progress', { auth: 'required', signal, timeoutMs: 12_000 })); },
-  async run(kind: 'scan' | 'reindex', libraryId?: number, signal?: AbortSignal) {
-    const suffix = kind === 'scan' && libraryId ? `?library_id=${encodeURIComponent(libraryId)}` : '';
+  /**
+   * Starts an index scan or rebuild for one library or all directory libraries.
+   * @param kind Selects the scan or full reindex operation.
+   * @param libraryId Limits a scan to one library when provided.
+   * @param signal Cancels the request when the caller no longer owns the operation.
+   * @param allowEmptyRemoval Confirms removal of existing index entries for an empty library root.
+   * @returns The scan counters returned by the server.
+   */
+  async run(kind: 'scan' | 'reindex', libraryId?: number, signal?: AbortSignal, allowEmptyRemoval = false) {
+    const query = new URLSearchParams()
+    if (kind === 'scan' && libraryId) query.set('library_id', String(libraryId))
+    if (allowEmptyRemoval) query.set('allow_empty_removal', 'true')
+    const queryText = query.toString()
+    const suffix = queryText ? `?${queryText}` : ''
     return parseScanResult(await apiClient.request(`/api/admin/${kind}${suffix}`, { auth: 'required', method: 'POST', signal }));
   },
 };

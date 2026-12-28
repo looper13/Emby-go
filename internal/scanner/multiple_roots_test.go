@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,10 +19,12 @@ func TestMultipleRootsScanAndPartialRefreshKeepOtherIndexes(t *testing.T) {
 	}
 	writeScanFile(t, first, "a.strm", "https://media.test/a.mp4")
 	writeScanFile(t, first, "a.nfo", "<movie><title>A</title></movie>")
+	writeScanFile(t, first, "a2.strm", "https://media.test/a2.mp4")
+	writeScanFile(t, first, "a2.nfo", "<movie><title>A2</title></movie>")
 	writeScanFile(t, second, "b.strm", "https://media.test/b.mp4")
 	writeScanFile(t, second, "b.nfo", "<movie><title>B</title></movie>")
-	requireScan(t, database, library, Result{Added: 2, Success: 2})
-	requireScan(t, database, library, Result{Skipped: 2})
+	requireScan(t, database, library, Result{Added: 3, Success: 3})
+	requireScan(t, database, library, Result{Skipped: 3})
 	bID, err := database.MovieIDByPath(filepath.Join(second, "b.strm"))
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +79,76 @@ func TestMultipleRootsUnavailableRootKeepsIndexesAndScansAvailableRoot(t *testin
 	}
 	if movies := visible(t, database); len(movies) != 2 {
 		t.Fatalf("多目录索引数量不正确: %+v", movies)
+	}
+}
+
+// TestMultipleRootsEmptyInventoryProtectionIsScoped verifies that one empty configured root is blocked while a healthy root still scans.
+func TestMultipleRootsEmptyInventoryProtectionIsScoped(t *testing.T) {
+	parent := t.TempDir()
+	first, second := filepath.Join(parent, "first"), filepath.Join(parent, "second")
+	writeScanFile(t, first, "a.strm", "https://media.test/a.mp4")
+	writeScanFile(t, first, "a.nfo", "<movie><title>A</title></movie>")
+	writeScanFile(t, second, "b.strm", "https://media.test/b.mp4")
+	writeScanFile(t, second, "b.nfo", "<movie><title>B</title></movie>")
+	database := newStore(t, parent)
+	library, err := database.AddDirectoryLibrary("多根空清单保护", []string{first, second}, store.LibraryMovies, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := Scan(context.Background(), database, library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAddedSources := map[string]bool{
+		filepath.Join(first, "a.strm"):  true,
+		filepath.Join(second, "b.strm"): true,
+	}
+	if initial.Added != 2 || len(initial.AddedSources) != len(wantAddedSources) {
+		t.Fatalf("multi-root scan did not merge added sources: %+v", initial)
+	}
+	for _, source := range initial.AddedSources {
+		if source.LibraryID != library.ID || !wantAddedSources[source.Path] {
+			t.Fatalf("multi-root scan returned unexpected added source: %+v", source)
+		}
+		delete(wantAddedSources, source.Path)
+	}
+	if len(wantAddedSources) != 0 {
+		t.Fatalf("multi-root scan omitted added sources: %v", wantAddedSources)
+	}
+	firstID, err := database.MovieIDByPath(filepath.Join(first, "a.strm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondID, err := database.MovieIDByPath(filepath.Join(second, "b.strm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(first, "a.strm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(first, "a.nfo")); err != nil {
+		t.Fatal(err)
+	}
+	writeScanFile(t, second, "b.nfo", "<movie><title>B 更新</title></movie>")
+	result, err := Scan(context.Background(), database, library)
+	if !errors.Is(err, ErrEmptyScanBlocked) || result.Updated != 1 || result.Deleted != 0 {
+		t.Fatalf("blocked root affected healthy root scan: %+v, %v", result, err)
+	}
+	if movie, err := database.Movie(firstID); err != nil || movie.Title != "A" {
+		t.Fatalf("empty-root index changed: %+v, %v", movie, err)
+	}
+	if movie, err := database.Movie(secondID); err != nil || movie.Title != "B 更新" {
+		t.Fatalf("healthy-root scan did not complete: %+v, %v", movie, err)
+	}
+	result, err = ScanWithOptions(context.Background(), database, library, ScanOptions{AllowEmptyRemoval: true}, nil)
+	if err != nil || result.Deleted != 1 {
+		t.Fatalf("explicit empty-root cleanup failed: %+v, %v", result, err)
+	}
+	if _, err := database.Movie(firstID); err == nil {
+		t.Fatal("explicit empty-root cleanup kept the deleted source")
+	}
+	if _, err := database.Movie(secondID); err != nil {
+		t.Fatalf("explicit cleanup removed another root index: %v", err)
 	}
 }
 

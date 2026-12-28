@@ -68,11 +68,15 @@ type appState struct {
 	// 这类每次请求都要的元信息（原本每张图一次 DB 查询，单连接下会串行排队）；
 	// imgThumb 共用缩略图、刮削预览与 R18 图片字节，并以条目数、单条 payload 和总 payload 限制驻留内存。
 	// 这类缓存只在本进程内有意义，走 Redis 每张图一次 RTT 不划算，故使用本地 LRU。
-	imgMeta      *cache.Memory
-	imgThumb     *cache.Memory
-	imageFlights imageFlight
-	artworkOnce  sync.Once
-	artworks     *artworkCache
+	imgMeta  *cache.Memory
+	imgThumb *cache.Memory
+	// imgThumbFiles persists generated resize variants independently from the R18 cover budget.
+	imgThumbFiles          *cache.Files
+	imageThumbDiskOnce     sync.Once
+	imageThumbDiskWarnings sync.Once
+	imageFlights           imageFlight
+	artworkOnce            sync.Once
+	artworks               *artworkCache
 	// thumbSem 限制同时解码 + 缩放 + 编码的数量：纯 CPU 活，一次海报墙
 	// 几百张不加限制会把 CPU 打满、拖慢其它请求。
 	thumbSem chan struct{}
@@ -117,13 +121,15 @@ type appState struct {
 
 	// 刮削任务状态。scratchCtx 挂在 rootCtx 之下，与探测任务同样的理由：
 	// 任务在 goroutine 里跑，不能用请求 context（handler 返回即取消）。
-	scrapeTaskMu       sync.RWMutex
-	scrapeStatus       scrapeStatus
-	scrapeCtx          context.Context
-	scrapeCancel       context.CancelFunc
-	mediaMu            sync.Mutex
-	mediaProcesses     int
-	mediaSessions      map[string]*audioSession
+	scrapeTaskMu   sync.RWMutex
+	scrapeStatus   scrapeStatus
+	scrapeCtx      context.Context
+	scrapeCancel   context.CancelFunc
+	mediaMu        sync.Mutex
+	mediaProcesses int
+	mediaSessions  map[string]*audioSession
+	// ws owns authenticated Emby notification connections until shutdown.
+	ws                 *wsHub
 	mediaWG            sync.WaitGroup
 	mediaSessionsWG    sync.WaitGroup
 	hlsProxyMu         sync.Mutex
@@ -221,6 +227,7 @@ func newApp(cfg config.Config, cacheStore cache.Cache) (*App, error) {
 		cfg: cfg, cache: cache.NewManaged(cacheStore), startAt: time.Now(),
 		tags: make(map[string]tagEntry), nfos: newNFOCache(nfoCacheMaxEntries), probeSeen: make(map[string]probeSeenEntry), authLimiter: newAuthRateLimiter(),
 		imgMeta: cache.NewMemory(imageMetaCacheSize), imgThumb: cache.NewMemoryBounded(imageThumbCacheSize, imageThumbMaxEntryBytes, imageThumbMaxBytes),
+		ws:       newWSHub(),
 		thumbSem: make(chan struct{}, maxThumbConcurrency), scrapeSem: make(chan struct{}, maxScrapeImageConcurrency),
 	}}
 	if _, err := rand.Read(a.subtitleSigningKey[:]); err != nil {
@@ -312,12 +319,15 @@ func (a *App) checkScrapeBackend() {
 	slog.Info("启动自检：MetaTube 可达", "url", cfg.BaseURL)
 }
 
-// Close 先取消 rootCtx 再停调度与后台任务，最后关库，避免后台 goroutine 继续写 NFO / 访问已关闭的 DB。
+// Close 通知 WebSocket 客户端后取消 rootCtx，再停调度与后台任务并关闭数据库。
 //
 // 顺序很关键：计划任务与探测/刮削/扫描的 context 都挂在 rootCtx 下，
 // 而 scheduler.Stop 会等正在执行的任务结束——先取消才能让在跑的扫描提前收尾，
 // 否则一次大库扫描会让停机一直卡到它自然结束。
 func (a *App) Close() {
+	if a.ws != nil {
+		a.ws.shutdown()
+	}
 	a.rootCancel()
 	if a.offlineService != nil {
 		a.offlineService.Wait()
@@ -372,6 +382,8 @@ func (a *App) routes() {
 	admin.PUT("/users/:uid", a.bind((*App).editUser))
 	admin.DELETE("/users/:uid", a.bind((*App).deleteUser))
 	admin.GET("/libraries", a.bind((*App).adminLibraries))
+	admin.GET("/libraries/:id/auto-scrape", a.bind((*App).adminLibraryAutoScrape))
+	admin.PUT("/libraries/:id/auto-scrape", a.bind((*App).adminSetLibraryAutoScrape))
 	admin.GET("/duplicates", a.bind((*App).adminDuplicates))
 	admin.GET("/duplicates/selection", a.bind((*App).adminDuplicateSelection))
 	admin.GET("/duplicates/items", a.bind((*App).adminDuplicates))
@@ -471,6 +483,7 @@ func (a *App) embyRoutes() []embyRoute {
 		{"GET", "/System/Endpoint", true, a.endpoint},
 		{"GET", "/System/Ping", false, a.ping},
 		{"POST", "/System/Ping", false, a.ping},
+		{"GET", "/embywebsocket", true, a.embyWebSocket},
 		{"POST", "/Sessions/Playing/Ping", true, a.noContent},
 		{"POST", "/Sessions/Capabilities", true, a.noContent},
 		{"POST", "/Sessions/Capabilities/Full", true, a.noContent},
@@ -586,7 +599,7 @@ func (a *App) registerEmby(g *gin.RouterGroup) {
 		} else if strings.Contains(route.path, "/Images/:kind") {
 			handlers = append(handlers, a.optionalAuth)
 		}
-		if !strings.Contains(route.path, "/Authenticate") && !strings.Contains(route.path, "/Subtitles/") && route.path != "/Users/:uid/Policy" && route.path != "/Users/:uid" {
+		if route.path != "/embywebsocket" && !strings.Contains(route.path, "/Authenticate") && !strings.Contains(route.path, "/Subtitles/") && route.path != "/Users/:uid/Policy" && route.path != "/Users/:uid" {
 			handlers = append(handlers, a.requireLibraryAccess)
 		}
 		handlers = append(handlers, func(c *gin.Context) { a.forRequest(c).embyRoutes()[index].handler(c) })

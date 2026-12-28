@@ -30,7 +30,7 @@ func TestBatchScanBoundariesAndReadFailure(test *testing.T) {
 			}
 		}
 	})
-	if err != nil || !reflect.DeepEqual(result, Result{Added: 205, Success: 205}) || !committedBeforeEnd || !reflect.DeepEqual(progress.Result, result) {
+	if err != nil || !equalScanResults(result, Result{Added: 205, Success: 205}) || !committedBeforeEnd || !equalScanResults(progress.Result, result) {
 		test.Fatalf("batch results=%+v progress=%+v early=%v err=%v", result, progress, committedBeforeEnd, err)
 	}
 	requireScan(test, database, library, Result{Skipped: 205})
@@ -39,7 +39,7 @@ func TestBatchScanBoundariesAndReadFailure(test *testing.T) {
 		test.Fatal(err)
 	}
 	result, err = RebuildWithProgress(context.Background(), database, library, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 203, Success: 203, Failed: 1, Failures: result.Failures}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 203, Success: 203, Failed: 1, Failures: result.Failures}) {
 		test.Fatalf("partial failure = %+v %v", result, err)
 	}
 	if fingerprints, err := database.ScanFingerprints(library.ID); err != nil || len(fingerprints) != 205 {

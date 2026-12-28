@@ -156,7 +156,10 @@ func TestSharedTVShowMetadataRefreshAndFailurePreserveEpisodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	requireScan(t, s, lib, Result{Deleted: 2})
+	result, err = ScanWithOptions(context.Background(), s, lib, ScanOptions{AllowEmptyRemoval: true}, nil)
+	if err != nil || result.Deleted != 2 {
+		t.Fatal(result, err)
+	}
 	if eps, err = s.TVEpisodes(lib.ID, ""); err != nil || len(eps) != 0 {
 		t.Fatal(eps, err)
 	}

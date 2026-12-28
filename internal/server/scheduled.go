@@ -78,6 +78,9 @@ func (a *App) runScheduledScan(ctx context.Context, task scheduler.Task) error {
 		// 取消（停机）写进任务行时也用人话，别把 context canceled 当成故障。
 		return scanTaskError(err)
 	}
+	if task.Type == "scan" {
+		a.startAutoScrapeAfterScan(result.AddedSources)
+	}
 	slog.Info("计划任务扫描完成", "task", task.Name, "library_id", libraryID,
 		"success", result.Success, "pending", result.Pending,
 		"incompatible", result.Incompatible, "failed", result.Failed,

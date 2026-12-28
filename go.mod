@@ -7,6 +7,7 @@ toolchain go1.27.3
 require (
 	github.com/OpenListTeam/115-sdk-go v0.2.6
 	github.com/SheltonZhu/115driver v1.3.5
+	github.com/coder/websocket v1.8.15
 	github.com/deepteams/webp v1.2.7
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gin-gonic/gin v1.10.1

@@ -206,13 +206,14 @@ func (a *App) serveImage(c *gin.Context, path string) {
 }
 
 // thumbnail 返回按请求参数生成的缩略图；未请求缩放或生成失败时返回 false（调用方发原图）。
+// 命中顺序是内存缓存、磁盘缓存、合并后的缩放生成。
 func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
 	width, height, quality := imageResizeParams(c)
 	if width <= 0 && height <= 0 {
 		return nil, false
 	}
 	key := "t:" + path + ":v" + strconv.FormatUint(a.diskVersion(path), 10) + ":" + tag + ":" + strconv.Itoa(width) + "x" + strconv.Itoa(height) + ":q" + strconv.Itoa(quality)
-	if data, ok := a.imgThumb.Get(key); ok {
+	if data, ok := a.loadCachedThumbnail(key); ok {
 		return data, true
 	}
 	result, err := a.imageFlights.do(c.Request.Context(), key, func(ctx context.Context) (imageFlightResult, error) {
@@ -223,14 +224,14 @@ func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
 		case <-ctx.Done():
 			return imageFlightResult{}, ctx.Err()
 		}
-		if data, ok := a.imgThumb.Get(key); ok {
+		if data, ok := a.loadCachedThumbnail(key); ok {
 			return imageFlightResult{data: data}, nil
 		}
 		data, err := imageutil.Thumbnail(path, width, height, quality)
 		if err != nil || len(data) == 0 {
 			return imageFlightResult{}, err
 		}
-		a.imgThumb.Set(key, data, imageThumbTTL)
+		a.storeCachedThumbnail(key, data)
 		return imageFlightResult{data: data}, nil
 	})
 	if err != nil || len(result.data) == 0 {
@@ -1458,6 +1459,7 @@ func (a *App) playing(c *gin.Context) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	a.notifyUserDataWrite(id, d, req.ItemId)
 	// 进度心跳（Progress）几秒一次，若每次都 BumpVersion，列表/实体/详情/相似缓存
 	// （key 含 g:version）会被反复打掉，等于没有缓存。进度本身只影响进度条，
 	// 落一个 TTL 无所谓（列表 15s），代价远小于全站 cache miss 风暴。
@@ -1482,6 +1484,7 @@ func (a *App) setPlayed(c *gin.Context, played bool) {
 		return
 	}
 	id := movie.ID
+	before, _ := a.db.Data(id)
 	if err := a.db.SetPlayed(id, played); err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
@@ -1490,6 +1493,7 @@ func (a *App) setPlayed(c *gin.Context, played bool) {
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
 	}
+	a.notifyUserDataWrite(id, before, c.Param("id"))
 	c.Status(http.StatusNoContent)
 }
 

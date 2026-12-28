@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -68,7 +67,7 @@ func TestRefreshFilesUnicodeCDAndLiteralPrefixDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "ÄMovie-CD1.strm")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Added: 1, Deleted: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Added: 1, Deleted: 1, Success: 1}) {
 		t.Fatalf("Unicode CD refresh: %+v %v", result, err)
 	}
 	for _, name := range []string{"a_b", "a%b", "bang!a"} {
@@ -77,7 +76,7 @@ func TestRefreshFilesUnicodeCDAndLiteralPrefixDeletion(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := RefreshFiles(context.Background(), database, library, []string{path}, nil)
-		if err != nil || !reflect.DeepEqual(result, Result{Deleted: 1}) {
+		if err != nil || !equalScanResults(result, Result{Deleted: 1}) {
 			t.Fatalf("literal deletion %q: %+v %v", name, result, err)
 		}
 	}
@@ -106,7 +105,7 @@ func TestRefreshFilesIsLocalAndHonorsEvents(t *testing.T) {
 	writeScanFile(t, root, "b.nfo", "<movie><title>Untouched</title></movie>")
 	writeScanFile(t, root, "child/c.strm", "")
 	result, err := RefreshFiles(context.Background(), database, library, []string{aPath}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 1, Success: 1}) {
 		t.Fatalf("local file refresh = %+v, %v", result, err)
 	}
 	for _, movie := range visible(t, database) {
@@ -128,7 +127,7 @@ func TestRefreshFilesIsLocalAndHonorsEvents(t *testing.T) {
 		t.Fatal("single-file event purged an unrelated source")
 	}
 	result, err = RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "b.strm")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Deleted: 1}) {
+	if err != nil || !equalScanResults(result, Result{Deleted: 1}) {
 		t.Fatalf("local deletion = %+v, %v", result, err)
 	}
 }
@@ -142,12 +141,12 @@ func TestRefreshFilesImageAndUppercaseSTRM(t *testing.T) {
 	database, library := scanLibrary(t, root)
 	requireScan(t, database, library, Result{Added: 2, Success: 2})
 	result, err := RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "a.nfo")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 1, Success: 1}) {
 		t.Fatalf("uppercase source matching = %+v, %v", result, err)
 	}
 	writeScanFile(t, root, "poster.jpg", "new image")
 	result, err = RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "poster.jpg")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{}) {
+	if err != nil || !equalScanResults(result, Result{}) {
 		t.Fatalf("image refresh crossed directory boundary: %+v, %v", result, err)
 	}
 }
@@ -161,14 +160,14 @@ func TestRefreshFilesCDDeletionAndFallback(t *testing.T) {
 	database, library := scanLibrary(t, root)
 	requireScan(t, database, library, Result{Added: 2, Success: 1, Pending: 1})
 	result, err := RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "Movie.nfo")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 1, Success: 1}) {
 		t.Fatalf("fallback NFO group = %+v, %v", result, err)
 	}
 	if err := os.Remove(filepath.Join(root, "Movie-CD1.strm")); err != nil {
 		t.Fatal(err)
 	}
 	result, err = RefreshFiles(context.Background(), database, library, []string{filepath.Join(root, "Movie-CD1.strm")}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Added: 1, Deleted: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Added: 1, Deleted: 1, Success: 1}) {
 		t.Fatalf("CD1 deletion = %+v, %v", result, err)
 	}
 	fingerprints, err := database.ScanFingerprints(library.ID)
@@ -200,7 +199,7 @@ func TestRefreshFilesMovieNFORefreshesDirectoryFallbacks(t *testing.T) {
 	}
 
 	result, err := RefreshFiles(context.Background(), database, library, []string{movieNFO}, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 2, Success: 2}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 2, Success: 2}) {
 		t.Fatalf("directory movie.nfo refresh = %+v, %v", result, err)
 	}
 	for _, movie := range visible(t, database) {
@@ -251,7 +250,7 @@ func TestRefreshDirectoryScopesAndBoundaries(t *testing.T) {
 		}
 	}
 	result, err := RefreshDirectory(context.Background(), database, library, filepath.Join(root, "one"), true, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Deleted: 2}) || len(visible(t, database)) != 1 {
+	if err != nil || !equalScanResults(result, Result{Deleted: 2}) || len(visible(t, database)) != 1 {
 		t.Fatalf("subtree deletion escaped prefix: %+v, %v", result, err)
 	}
 	if _, err := RefreshDirectory(context.Background(), database, library, filepath.Dir(root), true, nil); err == nil {

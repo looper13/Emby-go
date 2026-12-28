@@ -58,6 +58,8 @@ type RunOptions struct {
 	OnlyMissing bool
 	Limit       int
 	Overwrite   bool
+	// MovieIDs limits the run to these existing movie records when provided.
+	MovieIDs []int64
 	// RefreshPerMovie 为真时每部写完立即单文件重扫（单条路径）；批量为假，结束后整库扫一次。
 	RefreshPerMovie bool
 	// OnProgress 每次处理完一部回调一次（可为 nil）。
@@ -76,6 +78,26 @@ func (s *Scraper) Run(ctx context.Context, opts RunOptions) (Progress, error) {
 	}
 	if s.store == nil {
 		return Progress{}, errors.New("缺少存储，无法读取刮削候选")
+	}
+	if len(opts.MovieIDs) > 0 {
+		byID, err := s.store.MoviesByIDs(opts.MovieIDs)
+		if err != nil {
+			return Progress{}, err
+		}
+		movies := make([]store.Movie, 0, len(opts.MovieIDs))
+		seen := make(map[int64]struct{}, len(opts.MovieIDs))
+		for _, id := range opts.MovieIDs {
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			movie, exists := byID[id]
+			if !exists || (opts.LibraryID != 0 && movie.LibraryID != opts.LibraryID) {
+				continue
+			}
+			movies = append(movies, movie)
+		}
+		return s.runMovies(ctx, movies, opts)
 	}
 	movies, err := s.store.MoviesForScrape(opts.LibraryID, opts.OnlyMissing, opts.Limit)
 	if err != nil {

@@ -41,12 +41,20 @@ func requireScan(t *testing.T, database *store.Store, library store.Library, wan
 	}
 	counts := got
 	counts.Failures = nil
-	if !reflect.DeepEqual(counts, want) {
+	if !equalScanResults(counts, want) {
 		t.Fatalf("scan result = %+v, want %+v", got, want)
 	}
-	if progress.Done != progress.Total || !reflect.DeepEqual(progress.Result, got) {
+	if progress.Done != progress.Total || !equalScanResults(progress.Result, got) {
 		t.Fatalf("final progress = %+v, result = %+v", progress, got)
 	}
+}
+
+// equalScanResults compares externally visible counters while ignoring internal added sources.
+// got and want are the scan results to compare. It returns true when their public counters and failures match.
+func equalScanResults(got, want Result) bool {
+	got.AddedSources = nil
+	want.AddedSources = nil
+	return reflect.DeepEqual(got, want)
 }
 
 func TestIncrementalUnchangedSurvivesRestart(t *testing.T) {
@@ -72,7 +80,7 @@ func TestIncrementalUnchangedSurvivesRestart(t *testing.T) {
 		t.Fatalf("unchanged movie or version was rewritten: before=%+v after=%+v", before, after)
 	}
 	result, err := RebuildWithProgress(context.Background(), reopened, library, nil)
-	if err != nil || !reflect.DeepEqual(result, Result{Updated: 1, Success: 1}) {
+	if err != nil || !equalScanResults(result, Result{Updated: 1, Success: 1}) {
 		t.Fatalf("full rebuild = %+v, %v", result, err)
 	}
 	if rebuilt := visible(t, reopened)[0]; rebuilt.ID != before.ID || rebuilt.UpdatedAt == before.UpdatedAt {

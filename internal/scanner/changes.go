@@ -58,7 +58,7 @@ func (batch *scanBatch) refreshTarget(ctx context.Context, library store.Library
 		if err != nil {
 			return err
 		}
-		return batch.scanDirectory(ctx, library, directory, false, target.ForceMetadata, files, onProgress)
+		return batch.scanDirectory(ctx, library, directory, false, target.ForceMetadata, false, files, onProgress)
 	}
 	directory, err := normalizeRefreshDirectory(library, target.Directory)
 	if err != nil {
@@ -69,7 +69,7 @@ func (batch *scanBatch) refreshTarget(ctx context.Context, library store.Library
 	if err := batch.flush(); err != nil {
 		return err
 	}
-	err = batch.scanDirectory(ctx, library, directory, true, target.ForceMetadata, nil, onProgress)
+	err = batch.scanDirectory(ctx, library, directory, true, target.ForceMetadata, false, nil, onProgress)
 	return errors.Join(err, batch.flush())
 }
 

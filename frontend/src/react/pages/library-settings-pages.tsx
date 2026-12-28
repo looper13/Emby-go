@@ -263,6 +263,23 @@ export function LibrariesPage() {
     } catch (cause) { showToast(cause instanceof Error ? cause.message : '保存失败', 'error'); if (active()) await load() }
     finally { setBusyLibrary(null) }
   }
+  /**
+   * Updates the opt-in scraper behavior for items added by later scans.
+   * @param library Directory library whose setting changes.
+   * @param enabled Enables or disables automatic submission of newly indexed missing-NFO items.
+   * @returns A promise that settles after persistence and page refresh.
+   */
+  async function toggleAutoScrape(library: LibraryDto, enabled: boolean) {
+    if (busyLibrary !== null) return
+    if (enabled && !window.confirm('扫描新增且缺少 NFO 的影片会在扫描结束后提交给 MetaTube 刮削。确认开启？')) return
+    setBusyLibrary(library.Id)
+    try {
+      await adminApi.setLibraryAutoScrape(library.Id, enabled)
+      showToast(`媒体库「${library.Name}」已${enabled ? '开启' : '关闭'}新入库自动刮削`)
+      if (active()) await load()
+    } catch (cause) { showToast(cause instanceof Error ? cause.message : '保存自动刮削设置失败', 'error'); if (active()) await load() }
+    finally { setBusyLibrary(null) }
+  }
   async function remove(library: LibraryDto) {
     if (busy || !window.confirm(`删除媒体库「${library.Name}」及其影片索引？不会删除磁盘文件，但会清除该库的播放进度和收藏。`)) return
     setBusy(true)
@@ -307,6 +324,7 @@ export function LibrariesPage() {
           {!online && <div className="react-library-switches">
             <label><input type="checkbox" checked={library.ProxyEnabled === true} disabled={busyLibrary === library.Id || (editing !== null && editing !== 'new' && editing.Id === library.Id)} onChange={event => void togglePlayback(library, 'ProxyEnabled', event.currentTarget.checked)} />播放代理</label>
             <label><input type="checkbox" checked={library.ResolveRedirects === true} disabled={busyLibrary === library.Id || (editing !== null && editing !== 'new' && editing.Id === library.Id)} onChange={event => void togglePlayback(library, 'ResolveRedirects', event.currentTarget.checked)} />解析直链</label>
+            <label title="扫描新增且缺少 NFO 的影片会提交给 MetaTube 刮削"><input type="checkbox" checked={library.AutoScrapeNew === true} disabled={busyLibrary === library.Id} onChange={event => void toggleAutoScrape(library, event.currentTarget.checked)} />新入库自动刮削</label>
           </div>}
           <footer>
             <Link className="react-detail-action" to={{ pathname: online ? '/r18' : '/items', search: `?library_id=${library.Id}` }}><Folder size={14} />浏览</Link>
@@ -320,9 +338,32 @@ export function LibrariesPage() {
           </footer>
         </article>
       })}</div>}
-      {libraries.length > 0 && view === 'table' && <div className="react-page-table-wrap"><table><thead><tr><th>名称</th><th>内容类型</th><th>目录 / 来源</th><th>播放方式</th><th>操作</th></tr></thead><tbody>
-        {libraries.map(library => <tr key={library.Id} data-lib-row={library.Id}><td><strong>{library.Name}</strong><br /><small>#{library.Id}</small></td><td>{library.SourceType === 'avdb_javdb' ? 'AVdb 在线资料库' : library.Type || '影片'}</td><td className="react-page-mono">{library.SourceType === 'avdb_javdb' ? 'AVdb-Only API' : libraryDirectoryPaths(library).join('\n')}</td><td>{library.SourceType === 'avdb_javdb' ? '—' : `代理 ${library.ProxyEnabled ? '开' : '关'} · 302 ${library.ResolveRedirects ? '开' : '关'}`}</td><td><div className="react-page-row-actions"><Link className="react-detail-action" to={{ pathname: library.SourceType === 'avdb_javdb' ? '/r18' : '/items', search: `?library_id=${library.Id}` }}>浏览</Link><button className="react-detail-action" type="button" data-lib-edit={library.Id} disabled={busy || (library.SourceType !== 'avdb_javdb' && library.Revision === undefined)} onClick={() => library.SourceType === 'avdb_javdb' ? setR18Editing(library) : setEditing(library)}>编辑</button><button className="react-icon-button danger" type="button" data-lib-delete={library.Id} aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button></div></td></tr>)}
-      </tbody></table></div>}
+      {libraries.length > 0 && view === 'table' && <div className="react-page-table-wrap">
+        <table>
+          <thead><tr><th>名称</th><th>内容类型</th><th>目录 / 来源</th><th>播放方式</th><th>操作</th></tr></thead>
+          <tbody>{libraries.map(library => {
+            const online = library.SourceType === 'avdb_javdb'
+            return <tr key={library.Id} data-lib-row={library.Id}>
+              <td><strong>{library.Name}</strong><br /><small>#{library.Id}</small></td>
+              <td>{online ? 'AVdb 在线资料库' : library.Type || '影片'}</td>
+              <td className="react-page-mono">{online ? 'AVdb-Only API' : libraryDirectoryPaths(library).join('\n')}</td>
+              <td>{online ? '—' : <>
+                {`代理 ${library.ProxyEnabled ? '开' : '关'} · 302 ${library.ResolveRedirects ? '开' : '关'}`}
+                <br />
+                <label title="扫描新增且缺少 NFO 的影片会提交给 MetaTube 刮削">
+                  <input type="checkbox" checked={library.AutoScrapeNew === true} disabled={busyLibrary === library.Id} onChange={event => void toggleAutoScrape(library, event.currentTarget.checked)} />
+                  新入库自动刮削
+                </label>
+              </>}</td>
+              <td><div className="react-page-row-actions">
+                <Link className="react-detail-action" to={{ pathname: online ? '/r18' : '/items', search: `?library_id=${library.Id}` }}>浏览</Link>
+                <button className="react-detail-action" type="button" data-lib-edit={library.Id} disabled={busy || (!online && library.Revision === undefined)} onClick={() => online ? setR18Editing(library) : setEditing(library)}>编辑</button>
+                <button className="react-icon-button danger" type="button" data-lib-delete={library.Id} aria-label={`删除 ${library.Name}`} disabled={busy} onClick={() => void remove(library)}><Trash2 size={14} /></button>
+              </div></td>
+            </tr>
+          })}</tbody>
+        </table>
+      </div>}
     </section>
 
     {editing && <section className="react-page-panel"><PageHeading title={editing === 'new' ? '添加媒体库' : `编辑媒体库 · ${editing.Name}`} />

@@ -77,6 +77,17 @@ export const adminApi = {
     const result = await write(`libraries/${id}`, 'PUT', payload);
     return parseLibraries({ items: [result], total: 1 }).items![0]!;
   },
+  /**
+   * Saves whether newly indexed missing-NFO items are automatically submitted to MetaTube after a scan.
+   * @param id Directory library identifier.
+   * @param enabled Enables or disables automatic scraping for newly added items.
+   * @returns The persisted setting value.
+   */
+  async setLibraryAutoScrape(id: number, enabled: boolean): Promise<boolean> {
+    const result = record(await write(`libraries/${id}/auto-scrape`, 'PUT', { enabled }));
+    if (count(result.library_id) !== id) invalid();
+    return boolean(result.enabled);
+  },
   deleteLibrary: (id: number) => write(`libraries/${id}`, 'DELETE'),
   keys: async (signal?: AbortSignal) => parseKeys(await read('apikeys', signal)),
   createKey: async (name: string) => parseKey(await write('apikeys', 'POST', { name })),

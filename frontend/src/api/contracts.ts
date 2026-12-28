@@ -21,7 +21,7 @@ export interface LoginDto {
 }
 
 export type LibraryContentType = 'movies' | 'tvshows' | 'mixed';
-export interface LibraryDto { Id: number; Name: string; Path: string; Paths?: string[]; ProxyHeaders?: Record<string, string>; SourceType?: 'nfo_directory' | 'avdb_javdb'; Enabled?: boolean; ProxyEnabled?: boolean; ResolveRedirects?: boolean; Revision?: number; Type?: LibraryContentType | '' }
+export interface LibraryDto { Id: number; Name: string; Path: string; Paths?: string[]; ProxyHeaders?: Record<string, string>; SourceType?: 'nfo_directory' | 'avdb_javdb'; Enabled?: boolean; ProxyEnabled?: boolean; ResolveRedirects?: boolean; AutoScrapeNew?: boolean; Revision?: number; Type?: LibraryContentType | '' }
 export interface LibrariesDto { items: LibraryDto[] | null; total: number }
 
 export function libraryDirectoryPaths(library: LibraryDto): string[] {
@@ -288,6 +288,7 @@ export function parseLibraries(value: unknown): LibrariesDto {
     if (item.Enabled !== undefined) { if (typeof item.Enabled !== 'boolean') return invalidDto(); library.Enabled = item.Enabled; }
     if (item.ProxyEnabled !== undefined) { if (typeof item.ProxyEnabled !== 'boolean') return invalidDto(); library.ProxyEnabled = item.ProxyEnabled; }
     if (item.ResolveRedirects !== undefined) { if (typeof item.ResolveRedirects !== 'boolean') return invalidDto(); library.ResolveRedirects = item.ResolveRedirects; }
+    if (item.auto_scrape_new !== undefined) { if (typeof item.auto_scrape_new !== 'boolean') return invalidDto(); library.AutoScrapeNew = item.auto_scrape_new; }
     if (item.Revision !== undefined) { if (!isCount(item.Revision)) return invalidDto(); library.Revision = item.Revision; }
     if (item.Type !== undefined) { if (!['movies', 'tvshows', 'mixed', ''].includes(String(item.Type))) return invalidDto(); library.Type = item.Type as LibraryDto['Type']; }
     return library;

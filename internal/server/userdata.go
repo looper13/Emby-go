@@ -39,6 +39,22 @@ func (a *App) userDataWrite(libraryID int64) {
 	_ = a.db.BumpVersion(libraryID)
 }
 
+// notifyUserDataWrite sends the current DTO when an account's stored item data changed.
+//
+// movieID is the database movie identifier, before is the data snapshot from before the write, and itemID is the Emby identifier used by the request. The method has no return value.
+func (a *App) notifyUserDataWrite(movieID int64, before store.UserData, itemID string) {
+	after, err := a.db.Data(movieID)
+	if err != nil || after == before {
+		return
+	}
+	data, ok := a.userDataJSON(movieID)
+	if !ok {
+		return
+	}
+	data["ItemId"] = itemID
+	a.notifyUserDataChanged(a.db.UserID(), data)
+}
+
 func (a *App) favoriteItem(c *gin.Context, favorite bool) {
 	if !a.validUser(c) {
 		return
@@ -63,6 +79,7 @@ func (a *App) favoriteItem(c *gin.Context, favorite bool) {
 		return
 	}
 	id := movie.ID
+	before, _ := a.db.Data(id)
 	if err := a.db.SetFavorite(id, favorite); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -74,6 +91,7 @@ func (a *App) favoriteItem(c *gin.Context, favorite bool) {
 		return
 	}
 	resp["ItemId"] = c.Param("id")
+	a.notifyUserDataWrite(id, before, c.Param("id"))
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -90,6 +108,7 @@ func (a *App) rateItem(c *gin.Context, likes int) {
 		return
 	}
 	id := movie.ID
+	before, _ := a.db.Data(id)
 	if err := a.db.SetLikes(id, likes); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -101,6 +120,7 @@ func (a *App) rateItem(c *gin.Context, likes int) {
 		return
 	}
 	resp["ItemId"] = c.Param("id")
+	a.notifyUserDataWrite(id, before, c.Param("id"))
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -129,6 +149,7 @@ func (a *App) hideFromResume(c *gin.Context) {
 	}
 	id := movie.ID
 	hide := strings.EqualFold(c.Query("Hide"), "true")
+	before, _ := a.db.Data(id)
 	if err := a.db.SetHideFromResume(id, hide); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -140,5 +161,6 @@ func (a *App) hideFromResume(c *gin.Context) {
 		return
 	}
 	resp["ItemId"] = c.Param("id")
+	a.notifyUserDataWrite(id, before, c.Param("id"))
 	c.JSON(http.StatusOK, resp)
 }
