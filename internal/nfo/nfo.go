@@ -147,8 +147,25 @@ type FileInfo struct {
 	// ProbeURL 记录探测时的直链。.strm 换源后（换片源、修失效链接）旧参数即失效，
 	// 必须凭它识别出来并重探，否则会一直沿用错误的分辨率/码率。
 	// 空值表示该条目由旧版本探测写入、未记录直链，此时仅凭 ProbeVersion 判定。
-	ProbeURL      string         `xml:"probeurl,omitempty"`
+	ProbeURL string `xml:"probeurl,omitempty"`
+	// ProbeHash stores the SHA-256 fingerprint of the complete STRM content.
+	// It detects source changes that keep the first URL line unchanged.
+	ProbeHash     string         `xml:"probehash,omitempty"`
 	StreamDetails *StreamDetails `xml:"streamdetails,omitempty"`
+}
+
+// MatchesSource reports whether the recorded probe belongs to the current STRM
+// URL and optional content hash. New records prefer the hash, while old records
+// remain compatible through their probe URL.
+func (f FileInfo) MatchesSource(sourceURL, sourceHash string) bool {
+	if f.ProbeHash != "" {
+		return sourceHash != "" && f.ProbeHash == sourceHash
+	}
+	legacyURL := strings.TrimSpace(f.ProbeURL)
+	if f.ProbeVersion == 0 && legacyURL == "" {
+		return true
+	}
+	return legacyURL != "" && legacyURL == sourceURL
 }
 
 // FileInfoMeta 写入 <fileinfo> 的探测元信息。
@@ -156,6 +173,7 @@ type FileInfoMeta struct {
 	Size         int64
 	ProbeVersion int
 	ProbeURL     string
+	ProbeHash    string
 }
 
 // MovieMeta 既是 NFO 的解析目标，也是整体重写（Save/SaveAtomic）的输出源。
@@ -444,6 +462,7 @@ func renderFileInfo(meta FileInfoMeta, details *StreamDetails) string {
 	writeNumber(&builder, 4, "size", meta.Size)
 	writeNumber(&builder, 4, "probeversion", int64(meta.ProbeVersion))
 	writeValue(&builder, 4, "probeurl", meta.ProbeURL)
+	writeValue(&builder, 4, "probehash", meta.ProbeHash)
 	builder.WriteString("    <streamdetails>\n")
 	if video := details.Video; video != nil {
 		builder.WriteString("      <video>\n")

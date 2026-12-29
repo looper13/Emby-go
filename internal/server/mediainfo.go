@@ -3,13 +3,18 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"emby-go/internal/probe"
+	"emby-go/internal/regularfile"
+	"emby-go/internal/scanner"
 )
 
 // mediainfo.json：.strm 同目录下的探测缓存，保存 ffprobe 的原始 JSON。
@@ -24,15 +29,18 @@ import (
 const (
 	mediaInfoName       = "mediainfo.json"
 	mediaInfoNameSuffix = ".mediainfo.json"
+	// maxMediaInfoSize bounds one JSON sidecar read from an untrusted media path.
+	maxMediaInfoSize = 8 << 20
 )
 
 // mediaInfoFile mediainfo.json 的结构：探测元信息 + ffprobe 原始输出。
 type mediaInfoFile struct {
-	ProbeVersion int             `json:"probe_version"` // 写入时的探测版本，用于版本升级判定
-	ProbedAt     string          `json:"probed_at"`     // 探测时间（UTC RFC3339）
-	Source       string          `json:"source"`        // 探测用的直链，变化即视为缓存过期
-	MediaFile    string          `json:"media_file"`    // 媒体文件名，供人工核对归属
-	FFProbe      json.RawMessage `json:"ffprobe"`       // ffprobe 原始输出
+	ProbeVersion int             `json:"probe_version"`         // 写入时的探测版本，用于版本升级判定
+	ProbedAt     string          `json:"probed_at"`             // 探测时间（UTC RFC3339）
+	Source       string          `json:"source,omitempty"`      // 旧缓存按直链匹配
+	SourceHash   string          `json:"source_hash,omitempty"` // STRM 内容 SHA-256
+	MediaFile    string          `json:"media_file"`            // 媒体文件名，供人工核对归属
+	FFProbe      json.RawMessage `json:"ffprobe"`               // ffprobe 原始输出
 }
 
 // mediaInfoPath 返回 .strm 对应的 mediainfo.json 路径。
@@ -60,14 +68,29 @@ func mediaInfoPath(strmPath string) string {
 }
 
 // loadMediaInfo 读取并校验缓存。任一条件不满足即返回 false（调用方会重新探测）：
-//   - 文件不存在/读不动 —— 没有缓存
+//   - 文件不存在、不是普通文件、超限或读不动 —— 没有缓存
 //   - JSON 解析失败或 ffprobe 段为空 —— 缓存损坏
-//   - 记录的直链与当前 .strm 指向不一致 —— 源已更换，旧参数不再适用
+//   - STRM 内容哈希不一致，或旧缓存的直链与当前 .strm 不一致 —— 源已更换，旧参数不再适用
 //
 // 不在此处比较 ProbeVersion：版本判定留给调用方，便于区分「跳过」与「可本地升级」。
-func loadMediaInfo(strmPath, source string) (mediaInfoFile, bool) {
-	raw, err := os.ReadFile(mediaInfoPath(strmPath))
+func loadMediaInfo(strmPath, source string, sourceHash ...string) (mediaInfoFile, bool) {
+	hash := ""
+	if len(sourceHash) > 0 {
+		hash = sourceHash[0]
+	} else {
+		currentURL, currentHash, err := scanner.ReadSourceWithHash(strmPath)
+		if err != nil {
+			return mediaInfoFile{}, false
+		}
+		source, hash = currentURL, currentHash
+	}
+	sidecar, err := regularfile.Open(mediaInfoPath(strmPath))
 	if err != nil {
+		return mediaInfoFile{}, false
+	}
+	defer sidecar.Close()
+	raw, err := io.ReadAll(io.LimitReader(sidecar, maxMediaInfoSize+1))
+	if err != nil || len(raw) > maxMediaInfoSize {
 		return mediaInfoFile{}, false
 	}
 	var file mediaInfoFile
@@ -77,7 +100,11 @@ func loadMediaInfo(strmPath, source string) (mediaInfoFile, bool) {
 	if len(file.FFProbe) == 0 {
 		return mediaInfoFile{}, false
 	}
-	if file.Source != source {
+	if file.SourceHash != "" {
+		if hash == "" || file.SourceHash != hash {
+			return mediaInfoFile{}, false
+		}
+	} else if file.Source == "" || file.Source != source {
 		return mediaInfoFile{}, false
 	}
 	return file, true
@@ -85,13 +112,16 @@ func loadMediaInfo(strmPath, source string) (mediaInfoFile, bool) {
 
 // saveMediaInfo 原子写入缓存（先写临时文件再改名，避免中途失败留半截 JSON）。
 // 使用紧凑 JSON，减少缓存文件体积；旧缩进缓存仍可正常读取。
-func saveMediaInfo(strmPath, source string, raw []byte) error {
+func saveMediaInfo(strmPath, source string, raw []byte, sourceHash ...string) error {
 	file := mediaInfoFile{
 		ProbeVersion: probeVersion,
 		ProbedAt:     time.Now().UTC().Format(time.RFC3339),
 		Source:       source,
 		MediaFile:    mediaBaseName(source),
 		FFProbe:      json.RawMessage(raw),
+	}
+	if len(sourceHash) > 0 && sourceHash[0] != "" {
+		file.SourceHash = sourceHash[0]
 	}
 	encoded, err := json.Marshal(file)
 	if err != nil {
@@ -107,26 +137,22 @@ func saveMediaInfo(strmPath, source string, raw []byte) error {
 
 // mediaBaseName 取直链末尾的文件名，仅用于人工核对缓存归属。
 func mediaBaseName(source string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(source), "/")
-	if idx := strings.LastIndexAny(trimmed, "/\\"); idx >= 0 {
-		trimmed = trimmed[idx+1:]
+	parsed, err := url.Parse(strings.TrimSpace(source))
+	if err == nil && parsed.Path != "" {
+		return path.Base(parsed.Path)
 	}
-	return trimmed
+	trimmed := strings.TrimRight(strings.TrimSpace(source), "/")
+	return path.Base(strings.ReplaceAll(trimmed, "\\", "/"))
 }
 
-// readMediaInfoFile 读取缓存文件本身，不校验来源。
-// 供「按 .strm 路径展示媒体信息」的只读场景使用：那里拿不到待比对的直链，
-// 也不该因为源变更就让客户端一片空白（源变更会在下次探测时被 loadMediaInfo 拦下并重探）。
+// readMediaInfoFile 读取缓存并按当前 STRM 内容校验来源。
+// 供按 .strm 路径展示媒体信息的只读场景使用，避免换源后继续展示旧技术参数。
 func readMediaInfoFile(strmPath string) (mediaInfoFile, bool) {
-	raw, err := os.ReadFile(mediaInfoPath(strmPath))
+	source, hash, err := scanner.ReadSourceWithHash(strmPath)
 	if err != nil {
 		return mediaInfoFile{}, false
 	}
-	var file mediaInfoFile
-	if err := json.Unmarshal(raw, &file); err != nil || len(file.FFProbe) == 0 {
-		return mediaInfoFile{}, false
-	}
-	return file, true
+	return loadMediaInfo(strmPath, source, hash)
 }
 
 // removeMediaInfo 删除缓存；源文件已消失时清理陈旧缓存用。

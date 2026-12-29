@@ -105,13 +105,22 @@ func (t probeTarget) label() string {
 	return t.Movie.Title + " - CD" + strconv.Itoa(t.Index)
 }
 
-// probeTargets 把影片列表展开成待探测文件列表：主文件 + 全部分段。
+// probeTargets 把影片列表展开成待探测文件列表：主文件、全部分段和同目录备选版本。
+// 备选版本沿用自己的 mediainfo.json，MediaSourceID 保证缓存和播放源互不覆盖。
 func probeTargets(movies []store.Movie) []probeTarget {
 	out := make([]probeTarget, 0, len(movies))
 	for _, movie := range movies {
 		out = append(out, probeTarget{Movie: movie, Path: movie.SourcePath, Primary: true, Index: 1})
 		for i, part := range movie.AdditionalParts {
 			out = append(out, probeTarget{Movie: movie, Path: part, Index: i + 2})
+		}
+		for _, version := range movie.AlternateVersions {
+			out = append(out, probeTarget{
+				Movie:         movie,
+				Path:          version.Path,
+				Index:         1,
+				MediaSourceID: alternateMediaSourceID(version.Path),
+			})
 		}
 	}
 	return out
@@ -308,7 +317,7 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 	var firstInfo probe.Info
 	var failures []string
 	for _, item := range targets {
-		url, readErr := scanner.ReadSource(item.Path)
+		url, hash, readErr := scanner.ReadSourceWithHash(item.Path)
 		if readErr != nil {
 			failures = append(failures, item.label()+"：无法读取 .strm ("+readErr.Error()+")")
 			continue
@@ -323,7 +332,7 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 			continue
 		}
 		if item.Primary {
-			if err = a.writeProbeNFO(movie, url, result.Info); err != nil {
+			if err = a.writeProbeNFO(movie, url, result.Info, hash); err != nil {
 				failures = append(failures, item.label()+"：写入 NFO 失败 ("+err.Error()+")")
 				continue
 			}
@@ -333,7 +342,7 @@ func (a *App) adminProbeMediaItem(c *gin.Context) {
 		}
 		// 电影备选来源的技术参数仅保存在缓存，落盘失败必须计为该目标失败。
 		// 主文件和 CD 分段沿用缓存失败仅告警的规则，主文件结果已同时写入 NFO。
-		if err = saveMediaInfo(item.Path, url, result.Raw); err != nil {
+		if err = saveMediaInfo(item.Path, url, result.Raw, hash); err != nil {
 			slog.Warn("写入 mediainfo.json 失败", "path", item.Path, "error", err)
 			if item.MediaSourceID != "" {
 				failures = append(failures, item.label()+"：写入 mediainfo.json 失败 ("+err.Error()+")")
@@ -515,7 +524,7 @@ func (a *App) probeOne(ctx context.Context, ffprobe string, target probeTarget, 
 	a.setProbeCurrent(target.label())
 	defer a.markProbeDone()
 
-	url, err := scanner.ReadSource(target.Path)
+	url, hash, err := scanner.ReadSourceWithHash(target.Path)
 	if err != nil {
 		a.probeFailure(movie, target.label()+"：读取 .strm 失败: "+err.Error())
 		return
@@ -525,15 +534,15 @@ func (a *App) probeOne(ctx context.Context, ffprobe string, target probeTarget, 
 		return
 	}
 	if onlyMissing {
-		file, hasCache := loadMediaInfo(target.Path, url)
+		file, hasCache := loadMediaInfo(target.Path, url, hash)
 		cacheCurrent := hasCache && file.ProbeVersion >= probeVersion
 		// 主文件额外认 NFO 标记：兼容本次改动前就已探测、尚无 mediainfo.json 的条目，
 		// 避免升级后触发一次全库重探。
-		nfoCurrent := target.Primary && nfoProbeState(movie.NFOPath).isCurrent(url)
+		nfoCurrent := target.Primary && nfoProbeState(movie.NFOPath).isCurrent(url, hash)
 		switch {
 		case cacheCurrent || nfoCurrent:
 			// 数据已就绪。但主文件的 NFO 可能落后（外部改动/丢失），有本地原始数据就顺手回填，不联网。
-			if target.Primary && !nfoCurrent && hasCache && a.backfillFromMediaInfo(target, file) {
+			if target.Primary && !nfoCurrent && hasCache && a.backfillFromMediaInfo(target, file, url, hash) {
 				touched <- movie.LibraryID
 				a.probeSuccess()
 				return
@@ -542,7 +551,7 @@ func (a *App) probeOne(ctx context.Context, ffprobe string, target probeTarget, 
 			return
 		case hasCache:
 			// 缓存版本偏低（探测逻辑升级）：本地重新映射即可。
-			if a.backfillFromMediaInfo(target, file) {
+			if a.backfillFromMediaInfo(target, file, url, hash) {
 				touched <- movie.LibraryID
 				a.probeSuccess()
 				return
@@ -561,14 +570,14 @@ func (a *App) probeOne(ctx context.Context, ffprobe string, target probeTarget, 
 	}
 	// 主文件的 NFO 是权威产物，写入失败即整体失败。
 	if target.Primary {
-		if err := a.writeProbeNFO(movie, url, result.Info); err != nil {
+		if err := a.writeProbeNFO(movie, url, result.Info, hash); err != nil {
 			a.probeFailure(movie, target.label()+"：写入 NFO 失败: "+err.Error())
 			return
 		}
 	}
 	// mediainfo.json 是辅助缓存：写不进去只损失「本地回填」能力，
 	// 去重仍由 NFO 标记（主文件）保证，不该因此把已成功的探测判为失败。
-	if err := saveMediaInfo(target.Path, url, result.Raw); err != nil {
+	if err := saveMediaInfo(target.Path, url, result.Raw, hash); err != nil {
 		slog.Warn("写入 mediainfo.json 失败（不影响去重，仅失去本地回填）", "path", target.Path, "error", err)
 	}
 	touched <- movie.LibraryID
@@ -591,9 +600,13 @@ func (a *App) probeSkipped() {
 	})
 }
 
-// writeProbeNFO 把探测结果写入 NFO，并记录版本与直链（后者用于识别换源）。
-func (a *App) writeProbeNFO(movie store.Movie, url string, info probe.Info) error {
-	meta := nfo.FileInfoMeta{Size: info.SizeBytes, ProbeVersion: probeVersion, ProbeURL: url}
+// writeProbeNFO 把探测结果写入 NFO，并记录版本、直链和 STRM 内容指纹。
+func (a *App) writeProbeNFO(movie store.Movie, url string, info probe.Info, sourceHash ...string) error {
+	hash := ""
+	if len(sourceHash) > 0 {
+		hash = sourceHash[0]
+	}
+	meta := nfo.FileInfoMeta{Size: info.SizeBytes, ProbeVersion: probeVersion, ProbeURL: url, ProbeHash: hash}
 	if err := nfo.SaveFileInfo(movie.NFOPath, meta, streamDetailsFromProbe(info)); err != nil {
 		return err
 	}
@@ -604,7 +617,7 @@ func (a *App) writeProbeNFO(movie store.Movie, url string, info probe.Info) erro
 
 // backfillFromMediaInfo 用 mediainfo.json 里的原始输出重写产物（不联网）。
 // 返回是否成功；失败时调用方会回退到真实探测，因此缓存损坏不影响最终结果。
-func (a *App) backfillFromMediaInfo(target probeTarget, file mediaInfoFile) bool {
+func (a *App) backfillFromMediaInfo(target probeTarget, file mediaInfoFile, sourceURL string, sourceHash ...string) bool {
 	info, err := infoFromMediaInfo(file)
 	if err != nil {
 		// 缓存的原始数据已不可解析：删掉它，让下次走真实探测。
@@ -612,14 +625,14 @@ func (a *App) backfillFromMediaInfo(target probeTarget, file mediaInfoFile) bool
 		return false
 	}
 	if target.Primary {
-		if err := a.writeProbeNFO(target.Movie, file.Source, info); err != nil {
+		if err := a.writeProbeNFO(target.Movie, sourceURL, info, sourceHash...); err != nil {
 			return false
 		}
 	}
 	// 缓存版本偏低时同步提升，避免每次都走这条回填路径；已是最新则不动它，
 	// 免得平白刷新 probed_at 造成文件 churn。
-	if file.ProbeVersion < probeVersion {
-		_ = saveMediaInfo(target.Path, file.Source, file.FFProbe)
+	if file.ProbeVersion < probeVersion || file.SourceHash == "" {
+		_ = saveMediaInfo(target.Path, sourceURL, file.FFProbe, sourceHash...)
 	}
 	return true
 }
@@ -689,6 +702,8 @@ func (a *App) evictNFOStream(path string) {
 type probeState struct {
 	Version int
 	URL     string
+	// Hash is the SHA-256 fingerprint of the STRM bytes when available.
+	Hash    string
 }
 
 // nfoProbeState 读出 NFO 记录的探测版本与探测时的直链；读不到时返回零值。
@@ -704,14 +719,17 @@ func nfoProbeState(path string) probeState {
 	if err != nil || meta.FileInfo == nil {
 		return probeState{}
 	}
-	return probeState{Version: meta.FileInfo.ProbeVersion, URL: strings.TrimSpace(meta.FileInfo.ProbeURL)}
+	return probeState{Version: meta.FileInfo.ProbeVersion, URL: strings.TrimSpace(meta.FileInfo.ProbeURL), Hash: meta.FileInfo.ProbeHash}
 }
 
-// isCurrent 判断该状态对当前直链是否仍然有效。
+// isCurrent 判断该状态对当前直链和可选 STRM 指纹是否仍然有效。
 // URL 为空表示条目由旧版本写入、未记录直链，此时只认版本号（避免升级后全库重探）。
-func (s probeState) isCurrent(target string) bool {
+func (s probeState) isCurrent(target string, sourceHash ...string) bool {
 	if s.Version < probeVersion {
 		return false
+	}
+	if s.Hash != "" {
+		return len(sourceHash) > 0 && sourceHash[0] != "" && s.Hash == sourceHash[0]
 	}
 	return s.URL == "" || s.URL == target
 }

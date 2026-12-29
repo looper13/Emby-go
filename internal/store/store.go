@@ -661,6 +661,12 @@ func (s *Store) ensureFeatures(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// 空库没有需要回填的倒排特征，也不必写 features:ready。
+	// Open 会在后台启动此函数，跳过这次无意义写事务可以避免首次创建媒体库时
+	// 与 AddLibrary 竞争 SQLite 写锁。
+	if len(ids) == 0 {
+		return nil
+	}
 	// 分批提交：100 部一批将单次写锁窗口压得更短；无前台调用方急等时批次间短暂让步，
 	// 避免刚启动时的列表/播放请求在 SQLite 连接与写锁上排队。
 	const batchSize = 100
@@ -1154,11 +1160,11 @@ func (s *Store) SearchAdminContext(ctx context.Context, q AdminQuery) ([]Movie, 
 // 探测结果写回 NFO，没有 NFO 的条目（pending）不在其职责范围内——写入 NFO 会让
 // 下次扫库把它误判为 success，破坏「扫描只负责入库」的边界。
 //
-// 同时取出 additional_parts：分集影片的每个分段都有自己的 .strm，
-// 需要逐个探测、各自留下 mediainfo.json，故调用方要能枚举出全部分段文件。
+// 同时取出 additional_parts 和 alternate_versions：分集影片的每个分段、
+// 同目录备选版本都有自己的 .strm，调用方要能为每个来源留下独立的探测缓存。
 // status 为空表示不限状态；limit<=0 表示不限条数。
 func (s *Store) MoviesForProbe(libraryID int64, status string, limit int) ([]Movie, error) {
-	query := "SELECT id,library_id,nfo_path,source_path,COALESCE(title,''),COALESCE(additional_parts,'[]') FROM movies WHERE COALESCE(nfo_path,'')<>''"
+	query := "SELECT id,library_id,nfo_path,source_path,COALESCE(title,''),COALESCE(additional_parts,'[]'),COALESCE(alternate_versions,'[]') FROM movies WHERE COALESCE(nfo_path,'')<>''"
 	args := []any{}
 	if libraryID > 0 {
 		query += " AND library_id=?"
@@ -1181,11 +1187,14 @@ func (s *Store) MoviesForProbe(libraryID int64, status string, limit int) ([]Mov
 	var out []Movie
 	for rows.Next() {
 		var m Movie
-		var parts string
-		if err := rows.Scan(&m.ID, &m.LibraryID, &m.NFOPath, &m.SourcePath, &m.Title, &parts); err != nil {
+		var parts, versions string
+		if err := rows.Scan(&m.ID, &m.LibraryID, &m.NFOPath, &m.SourcePath, &m.Title, &parts, &versions); err != nil {
 			return nil, err
 		}
 		m.AdditionalParts = parseStrings(parts)
+		if err := json.Unmarshal([]byte(versions), &m.AlternateVersions); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()

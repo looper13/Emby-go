@@ -42,6 +42,24 @@ func requireStoredAlternateVersions(t *testing.T, database *Store, movieID int64
 	return movie
 }
 
+// TestMoviesForProbeIncludesAlternateVersions verifies that the probe candidate
+// query preserves same-directory sources for independent media probing.
+func TestMoviesForProbeIncludesAlternateVersions(t *testing.T) {
+	database, libraryID := newFeatureStore(t)
+	entry := alternateVersionEntry(libraryID, "/tmp/av", "ABC-123")
+	entry.Movie.NFOPath = "/tmp/av/ABC-123.nfo"
+	if err := database.SaveScannedMovies([]ScannedMovie{entry}); err != nil {
+		t.Fatal(err)
+	}
+	movies, err := database.MoviesForProbe(libraryID, "success", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(movies) != 1 || !slices.Equal(movies[0].AlternateVersions, entry.Movie.AlternateVersions) {
+		t.Fatalf("probe candidates lost alternate versions: %+v", movies)
+	}
+}
+
 // TestAlternateVersionsMigratesExistingDatabase checks a database created before the alternate column existed.
 // t owns the temporary database and verifies that migration preserves movie identity, fingerprints, and user data.
 func TestAlternateVersionsMigratesExistingDatabase(t *testing.T) {

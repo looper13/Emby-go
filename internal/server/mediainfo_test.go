@@ -18,6 +18,7 @@ import (
 	"emby-go/internal/cache"
 	"emby-go/internal/config"
 	"emby-go/internal/probe"
+	"emby-go/internal/scanner"
 	"emby-go/internal/store"
 )
 
@@ -259,6 +260,61 @@ func TestMediaInfoPathLayout(t *testing.T) {
 	}
 	if filepath.Base(p1) != "film-CD1.mediainfo.json" || filepath.Base(p2) != "film-CD2.mediainfo.json" {
 		t.Errorf("多片目录应各自命名，实际 %q / %q", p1, p2)
+	}
+}
+
+// TestMediaInfoContentHashInvalidatesSameURL changes STRM bytes without
+// changing its first URL line and verifies that the old technical cache is not
+// reused.
+func TestMediaInfoContentHashInvalidatesSameURL(t *testing.T) {
+	root := t.TempDir()
+	strm := filepath.Join(root, "film.strm")
+	writeFile(t, strm, "https://media.example/film.mp4\nfirst\n")
+	url, firstHash, err := scanner.ReadSourceWithHash(strm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\"}]}")
+	if err := saveMediaInfo(strm, url, raw, firstHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loadMediaInfo(strm, url, firstHash); !ok {
+		t.Fatal("fresh content hash should load")
+	}
+	writeFile(t, strm, "https://media.example/film.mp4\nchanged\n")
+	_, secondHash, err := scanner.ReadSourceWithHash(strm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstHash == secondHash {
+		t.Fatal("STRM content hashes unexpectedly match")
+	}
+	if _, ok := loadMediaInfo(strm, url, secondHash); ok {
+		t.Fatal("same URL with changed STRM content must invalidate the cache")
+	}
+}
+
+// TestProbeTargetsIncludesAlternateVersions verifies that a full probe task
+// treats each playable same-directory version as an independent cache target.
+func TestProbeTargetsIncludesAlternateVersions(t *testing.T) {
+	movie := store.Movie{
+		ID:         7,
+		SourcePath: "C:/media/film.strm",
+		Title:      "Film",
+		AlternateVersions: []store.AlternateVersion{
+			{Name: "中字", Path: "C:/media/film-中字.strm", Container: "mkv"},
+		},
+	}
+	targets := probeTargets([]store.Movie{movie})
+	if len(targets) != 2 {
+		t.Fatalf("target count = %d, want 2", len(targets))
+	}
+	// The primary target must be the first entry and carry the NFO result.
+	if !targets[0].Primary || targets[0].MediaSourceID != "" {
+		t.Fatalf("primary target = %+v", targets[0])
+	}
+	if targets[1].Primary || targets[1].MediaSourceID != alternateMediaSourceID(movie.AlternateVersions[0].Path) || targets[1].Path != movie.AlternateVersions[0].Path {
+		t.Fatalf("alternate target = %+v", targets[1])
 	}
 }
 

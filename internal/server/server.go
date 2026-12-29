@@ -549,6 +549,8 @@ func (a *App) embyRoutes() []embyRoute {
 		{"GET", "/Users/:uid/Items/:id/PlaybackInfo", true, a.playback},
 		{"POST", "/Users/:uid/Items/:id/PlaybackInfo", true, a.playback},
 		{"GET", "/Videos/:id/AdditionalParts", true, a.additionalParts},
+		{"GET", "/Videos/:id/index.bif", true, a.bifSidecar},
+		{"HEAD", "/Videos/:id/index.bif", true, a.bifSidecar},
 		{"DELETE", "/Items/:id", true, a.embyDeleteItem},
 		{"DELETE", "/Users/:uid/Items/:id", true, a.embyDeleteItem},
 		// The handler accepts account authentication or a scoped delivery signature.

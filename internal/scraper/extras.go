@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"emby-go/internal/bif"
 	"emby-go/internal/imageutil"
 	"emby-go/internal/mediaassets"
 	"emby-go/internal/metatube"
@@ -65,6 +66,8 @@ func (s *Scraper) downloadExtras(ctx context.Context, movie store.Movie, info me
 			if err := warn("剧照", errors.New("该来源未提供剧照")); err != nil {
 				return err
 			}
+		} else if err := s.generateStillBIF(ctx, movie, info.PreviewImages, dir, overwrite, warn); err != nil {
+			return err
 		}
 	}
 	if s.cfg.DownloadTrailer {
@@ -83,6 +86,46 @@ func (s *Scraper) downloadExtras(ctx context.Context, movie store.Movie, info me
 		result.TrailerPath = path
 	}
 	return nil
+}
+
+// generateStillBIF builds the ordinary-media BIF sidecar from the WebP stills
+// associated with one movie. The sidecar follows the NFO basename so clients
+// can discover it without a separate database record.
+func (s *Scraper) generateStillBIF(ctx context.Context, movie store.Movie, stillSources []string, dir string, overwrite bool, warn func(string, error) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stillPaths := make([]string, 0, len(stillSources))
+	for index := range stillSources {
+		path := imageutil.MovieImageDestination(movie.SourcePath, dir, fmt.Sprintf("fanart%d", index+1))
+		if nonemptyFile(path) {
+			stillPaths = append(stillPaths, path)
+		}
+	}
+	if len(stillPaths) == 0 {
+		return nil
+	}
+	destination := movieBIFPath(movie)
+	if !overwrite && nonemptyFile(destination) {
+		if _, err := bif.ReadMetadata(destination); err == nil {
+			return nil
+		}
+	}
+	if err := bif.Generate(ctx, stillPaths, destination); err != nil {
+		return warn("BIF", err)
+	}
+	return nil
+}
+
+// movieBIFPath returns the sidecar beside the movie NFO. When the scanner has
+// not populated NFOPath yet, it uses the same source-basename convention as
+// writeNFO.
+func movieBIFPath(movie store.Movie) string {
+	nfoPath := strings.TrimSpace(movie.NFOPath)
+	if nfoPath == "" {
+		nfoPath = strings.TrimSuffix(movie.SourcePath, filepath.Ext(movie.SourcePath)) + ".nfo"
+	}
+	return bif.SidecarPath(nfoPath)
 }
 
 func nonemptyFile(path string) bool {

@@ -166,8 +166,9 @@ func (a *App) collectMovieLocalFiles(movie store.Movie, lib store.Library) ([]st
 		}
 	}
 
-	// 1. Explicit metadata & image paths
+	// 1. Explicit metadata, preview sidecar, and image paths
 	addFile(movie.NFOPath)
+	addFile(movieBIFPath(movie))
 	addFile(movie.PosterPath)
 	addFile(movie.LandscapePath)
 	addFile(movie.BackdropPath)

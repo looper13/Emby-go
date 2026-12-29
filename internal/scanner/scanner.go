@@ -1,11 +1,9 @@
 package scanner
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -1040,7 +1038,14 @@ func prepareCandidateWithScope(lib store.Library, item candidate, additionalPart
 	switch {
 	case nfoErr == nil:
 		metadataStarted := time.Now()
-		applyMeta(&movie, meta, nfoPath)
+		sourceURL, sourceHash, sourceErr := ReadSourceWithHash(item.path)
+		if sourceErr != nil {
+			// Metadata can still be indexed when the source temporarily becomes
+			// unreadable. applyMeta skips source validation for this one pass,
+			// preserving the existing retry behavior of the scanner.
+			sourceURL, sourceHash = "", ""
+		}
+		applyMeta(&movie, meta, nfoPath, sourceURL, sourceHash)
 		if err := applyTelevisionWithScope(&movie, meta, lib, func(path string) (nfo.MovieMeta, error) {
 			return readNFO(path, true)
 		}, metadataScope); err != nil {
@@ -1067,13 +1072,20 @@ func prepareCandidateWithScope(lib store.Library, item candidate, additionalPart
 	return store.ScannedMovie{Movie: movie, Actors: actors}, result
 }
 
-func applyMeta(movie *store.Movie, meta nfo.MovieMeta, nfoPath string) {
+// applyMeta copies NFO metadata into movie and invalidates stale technical
+// stream details when the current STRM content fingerprint no longer matches.
+// movie receives the indexed metadata, meta is the parsed NFO, nfoPath is its
+// source path, and sourceURL/sourceHash identify the current STRM content.
+func applyMeta(movie *store.Movie, meta nfo.MovieMeta, nfoPath, sourceURL, sourceHash string) {
 	movie.Status, movie.NFOPath = "success", nfoPath
 	movie.Number, movie.Title, movie.OriginalTitle, movie.Plot = meta.Number, meta.Title, meta.OriginalTitle, meta.Plot
 	movie.Year, movie.Premiere, movie.Rating = meta.Year, firstNonEmpty(meta.Premiered, meta.ReleaseDate), meta.Rating
 	movie.Director, movie.Series, movie.Maker, movie.Label = meta.Director, meta.Series, meta.Maker, meta.Label
 	movie.Collection, movie.OfficialRating, movie.SortName = meta.Collection(), meta.Mpaa, meta.SortTitle
 	movie.Taglines, movie.ProviderID = meta.TaglineList(), meta.ProviderID()
+	if meta.FileInfo != nil && (sourceURL != "" || sourceHash != "") && !meta.FileInfo.MatchesSource(sourceURL, sourceHash) {
+		meta.FileInfo = nil
+	}
 	movie.Genres, movie.Tags, movie.Studios, movie.RuntimeSeconds = meta.Genres, meta.Tags, meta.Studios, meta.RuntimeSeconds()
 	movie.TrailerURL, movie.CoverURL = meta.TrailerURL(), meta.CoverURL()
 }
@@ -1095,17 +1107,12 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// ReadSource reads the first URL line from a bounded STRM file.
+// path identifies the local STRM file. The method preserves the scanner's
+// historical one-line parsing behavior while rejecting oversized or special files.
 func ReadSource(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	line, err := bufio.NewReader(file).ReadString('\n')
-	if errors.Is(err, io.EOF) && strings.TrimSpace(line) != "" {
-		err = nil
-	}
-	return strings.TrimSpace(line), err
+	url, _, err := ReadSourceWithHash(path)
+	return url, err
 }
 
 func ValidHTTP(raw string) bool {

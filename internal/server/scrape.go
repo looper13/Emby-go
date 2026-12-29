@@ -201,6 +201,26 @@ type scrapeRunRequest struct {
 	Overwrite   *bool `json:"overwrite"`
 }
 
+// parseScrapeLibraryID validates the optional library scope shared by scrape endpoints.
+// c is the authenticated request context used to read the query and write a validation error.
+// libraryID is the value decoded from the JSON body, where zero means all libraries.
+// The returned boolean is false when the request contains a non-numeric or negative scope.
+func parseScrapeLibraryID(c *gin.Context, libraryID int64) (int64, bool) {
+	if value := c.Query("library_id"); value != "" && libraryID == 0 {
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid library_id"})
+			return 0, false
+		}
+		libraryID = parsed
+	}
+	if libraryID < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid library_id"})
+		return 0, false
+	}
+	return libraryID, true
+}
+
 // adminScrapeRun 启动批量刮削（异步，进度走 /scrape/progress）。
 func (a *App) adminScrapeRun(c *gin.Context) {
 	var req scrapeRunRequest
@@ -210,8 +230,9 @@ func (a *App) adminScrapeRun(c *gin.Context) {
 			return
 		}
 	}
-	if value := c.Query("library_id"); value != "" && req.LibraryID == 0 {
-		req.LibraryID, _ = strconv.ParseInt(value, 10, 64)
+	var ok bool
+	if req.LibraryID, ok = parseScrapeLibraryID(c, req.LibraryID); !ok {
+		return
 	}
 	if req.LibraryID > 0 {
 		if err := a.db.RequireDirectory(req.LibraryID); err != nil {
@@ -399,8 +420,9 @@ func (a *App) adminScrapeAvatars(c *gin.Context) {
 			return
 		}
 	}
-	if value := c.Query("library_id"); value != "" && req.LibraryID == 0 {
-		req.LibraryID, _ = strconv.ParseInt(value, 10, 64)
+	var ok bool
+	if req.LibraryID, ok = parseScrapeLibraryID(c, req.LibraryID); !ok {
+		return
 	}
 	if req.LibraryID > 0 {
 		if err := a.db.RequireDirectory(req.LibraryID); err != nil {

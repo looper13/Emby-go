@@ -29,6 +29,7 @@ func TestAdminDeleteRemovesLocalFilesAndIndex(t *testing.T) {
 	posterA := filepath.Join(lib.Path, "ABC-123-poster.webp")
 	fanartA := filepath.Join(lib.Path, "ABC-123-fanart.webp")
 	stillA := filepath.Join(lib.Path, "ABC-123-fanart1.webp")
+	bifA := filepath.Join(lib.Path, "ABC-123.bif")
 	thumbA := filepath.Join(lib.Path, "ABC-123-thumb.webp")
 	trailerA := filepath.Join(lib.Path, "ABC-123-trailer.mp4")
 	subA := filepath.Join(lib.Path, "ABC-123.zh-CN.srt")
@@ -38,6 +39,7 @@ func TestAdminDeleteRemovesLocalFilesAndIndex(t *testing.T) {
 	writeFile(t, posterA, "poster")
 	writeFile(t, fanartA, "fanart")
 	writeFile(t, stillA, "still")
+	writeFile(t, bifA, "bif")
 	writeFile(t, thumbA, "thumb")
 	writeFile(t, trailerA, "trailer")
 	writeFile(t, subA, "1\n00:00:01,000 --> 00:00:02,000\nSub\n")
@@ -82,7 +84,7 @@ func TestAdminDeleteRemovesLocalFilesAndIndex(t *testing.T) {
 	}
 
 	// Movie A files must all be gone
-	for _, p := range []string{sourceA, nfoA, posterA, fanartA, stillA, thumbA, trailerA, subA} {
+	for _, p := range []string{sourceA, nfoA, bifA, posterA, fanartA, stillA, thumbA, trailerA, subA} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("Movie A file %s still exists", p)
 		}

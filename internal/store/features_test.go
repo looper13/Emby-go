@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -186,5 +187,29 @@ func TestEnsureFeaturesBackfillsExistingMovies(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("回填后特征条数 = %d，期望 1", count)
+	}
+}
+
+// TestEnsureFeaturesSkipsEmptyStoreWrite verifies that an empty database does not create a derived ready marker.
+// t owns the temporary store and waits for Open's background backfill before inspecting the key-value table.
+func TestEnsureFeaturesSkipsEmptyStoreWrite(t *testing.T) {
+	s, err := Open(t.TempDir() + "/empty-features.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.waitFeaturesReady()
+	if _, err := s.db.Exec("DELETE FROM kv WHERE key='features:ready'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ensureFeatures(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM kv WHERE key='features:ready'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("empty feature backfill wrote %d ready markers", count)
 	}
 }

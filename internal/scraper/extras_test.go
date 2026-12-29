@@ -2,6 +2,7 @@ package scraper
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"emby-go/internal/bif"
 	"emby-go/internal/imageutil"
 	"emby-go/internal/mediaassets"
 	"emby-go/internal/metatube"
@@ -87,6 +89,46 @@ func TestExtrasOptionsAndRepeatScrape(t *testing.T) {
 				t.Fatalf("overwrite did not refresh: %v", err)
 			}
 		})
+	}
+}
+
+// TestApplyGeneratesBIFBesideNFO verifies that downloaded WebP stills produce
+// the ordinary-media sidecar without changing the existing fanart files.
+func TestApplyGeneratesBIFBesideNFO(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil)
+	}))
+	defer backend.Close()
+	root := t.TempDir()
+	movie := store.Movie{SourcePath: filepath.Join(root, "ALDN-001.strm"), OutputDir: root}
+	info := metatube.MovieInfo{Provider: "p", ID: "1", Number: "ALDN-001", Title: "Test", PreviewImages: []string{backend.URL + "/one.jpg", backend.URL + "/two.jpg"}}
+	cfg := DefaultConfig()
+	cfg.DownloadImages = false
+	cfg.DownloadStills = true
+	cfg.DownloadTrailer = false
+	result, err := New(cfg, nil).Apply(context.Background(), movie, info, ApplyOptions{})
+	if err != nil || result.ImageCount != 2 {
+		t.Fatalf("apply: %+v %v", result, err)
+	}
+	if !nonemptyFile(filepath.Join(root, "ALDN-001-fanart1.webp")) || !nonemptyFile(filepath.Join(root, "ALDN-001-fanart2.webp")) {
+		t.Fatal("downloaded stills are missing")
+	}
+	bifPath := filepath.Join(root, "ALDN-001.bif")
+	data, err := os.ReadFile(bifPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 88 || string(data[:8]) != string([]byte{0x89, 0x42, 0x49, 0x46, 0x0d, 0x0a, 0x1a, 0x0a}) || binary.LittleEndian.Uint32(data[12:16]) != 2 {
+		t.Fatalf("invalid generated BIF: %d bytes", len(data))
+	}
+	if err := os.WriteFile(bifPath, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg, nil).Apply(context.Background(), movie, info, ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bif.ReadMetadata(bifPath); err != nil {
+		t.Fatalf("corrupt BIF was not regenerated: %v", err)
 	}
 }
 
