@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -1365,8 +1366,19 @@ func (a *App) stream(c *gin.Context) {
 	http.Redirect(c.Writer, c.Request, raw, http.StatusFound)
 }
 
-// streamClient 供网页播放器代理播放使用：不设超时（长连接），由请求 context 控制取消。
-var streamClient = &http.Client{}
+// streamClient 为网页播放器复用上游连接，流式传输由请求 context 控制取消。
+var streamClient = &http.Client{Transport: newStreamTransport()}
+
+// newStreamTransport 返回流代理专用的连接池，继承默认拨号和 TLS 设置。
+// 响应头有等待上限，响应体可持续传输到播放结束。
+func newStreamTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 256
+	transport.MaxIdleConnsPerHost = 32
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	return transport
+}
 
 // trailer serves the movie's local MP4 first, otherwise proxies its NFO URL.
 // Neither mode depends on the library's ProxyEnabled switch.
@@ -1529,6 +1541,18 @@ func (a *App) doProxyRequest(c *gin.Context, raw string, forwardRange bool, conf
 	return proxyClientWithHeaders(headers).Do(req)
 }
 
+// proxyResponseBufferPool 复用流式复制上游响应体的 64 KiB 缓冲区。
+var proxyResponseBufferPool = sync.Pool{
+	// New 在池为空时分配缓冲区，并返回切片指针供池复用。
+	New: func() any {
+		buffer := make([]byte, 64*1024)
+		return &buffer
+	},
+}
+
+// writeProxyResponse 将上游状态、响应头和响应体写入 c 的响应。
+// raw 是上游地址，用于在缺少 Content-Type 时推断媒体类型。
+// resp 由调用方负责关闭，HEAD 请求只转发状态和响应头。
 func (a *App) writeProxyResponse(c *gin.Context, raw string, resp *http.Response) {
 	for _, header := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
 		if value := resp.Header.Get(header); value != "" {
@@ -1550,7 +1574,9 @@ func (a *App) writeProxyResponse(c *gin.Context, raw string, resp *http.Response
 	if c.Request.Method == http.MethodHead {
 		return
 	}
-	_, _ = io.Copy(c.Writer, resp.Body)
+	buf := proxyResponseBufferPool.Get().(*[]byte)
+	defer proxyResponseBufferPool.Put(buf)
+	_, _ = io.CopyBuffer(c.Writer, resp.Body, *buf)
 }
 
 // containerMIME 给代理播放一个兜底 Content-Type（源站未给时用）。

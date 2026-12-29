@@ -17,14 +17,27 @@ import (
 var episodePattern = regexp.MustCompile(`(?i)(?:^|[ ._-])S([0-9]{1,3})[ ._-]*E([0-9]{1,4})(?:$|[^0-9])`)
 var seasonFolderPattern = regexp.MustCompile(`(?i)^(?:season|s)[ ._-]*([0-9]{1,3})$`)
 
+func hasTVShowMarker(scope *scanMetadataScope, dir string) bool {
+	marker := filepath.Join(dir, "tvshow.nfo")
+	if stamp, ok := scope.initialNFOStamp(marker); ok {
+		return !stamp.Missing && !stamp.Mode.IsDir()
+	}
+	info, err := os.Stat(marker)
+	return err == nil && !info.IsDir()
+}
+
 func televisionRoot(lib store.Library, source string) string {
+	return televisionRootWithScope(nil, lib, source)
+}
+
+func televisionRootWithScope(scope *scanMetadataScope, lib store.Library, source string) string {
 	dir := filepath.Dir(source)
 	root := lib.RootForPath(source)
 	if root == "" {
 		return dir
 	}
 	for current := dir; ; current = filepath.Dir(current) {
-		if info, err := os.Stat(filepath.Join(current, "tvshow.nfo")); err == nil && !info.IsDir() {
+		if hasTVShowMarker(scope, current) {
 			return current
 		}
 		if filepath.Clean(current) == filepath.Clean(root) || filepath.Dir(current) == current {
@@ -59,12 +72,16 @@ func isTelevisionSource(lib store.Library, source string) bool {
 // isTelevisionDirectory 检查同一目录内所有源文件共享的电视标记。
 // 文件名中的单集模式由 isTelevisionSource 在调用此函数前处理。
 func isTelevisionDirectory(lib store.Library, source string) bool {
+	return isTelevisionDirectoryWithScope(nil, lib, source)
+}
+
+func isTelevisionDirectoryWithScope(scope *scanMetadataScope, lib store.Library, source string) bool {
 	root := lib.RootForPath(source)
 	for current := filepath.Dir(source); ; current = filepath.Dir(current) {
 		if seasonFolderPattern.MatchString(filepath.Base(current)) || strings.EqualFold(filepath.Base(current), "specials") {
 			return true
 		}
-		if info, err := os.Stat(filepath.Join(current, "tvshow.nfo")); err == nil && !info.IsDir() {
+		if hasTVShowMarker(scope, current) {
 			return true
 		}
 		if filepath.Clean(current) == filepath.Clean(root) || filepath.Dir(current) == current {
@@ -182,6 +199,14 @@ func readLibraryMetadataState(lib store.Library, source, fallback string) (metad
 }
 
 func readLibraryMetadataStateWithScope(scope *scanMetadataScope, lib store.Library, source, fallback string) (metadataState, error) {
+	return readLibraryMetadataStateInternal(scope, false, lib, source, fallback)
+}
+
+func readLibraryMetadataStateInitial(scope *scanMetadataScope, lib store.Library, source, fallback string) (metadataState, error) {
+	return readLibraryMetadataStateInternal(scope, true, lib, source, fallback)
+}
+
+func readLibraryMetadataStateInternal(scope *scanMetadataScope, useInitialCache bool, lib store.Library, source, fallback string) (metadataState, error) {
 	fallbacks := metadataFallbackNFOsWithScope(scope, lib, source, fallback)
 	primaryFallback := ""
 	if len(fallbacks) > 0 {
@@ -192,9 +217,9 @@ func readLibraryMetadataStateWithScope(scope *scanMetadataScope, lib store.Libra
 		dependencies = append(dependencies, fallbacks[1:]...)
 	}
 	if lib.Type != store.LibraryTVShows && lib.Type != store.LibraryMixed {
-		return readMetadataState(source, primaryFallback, dependencies...)
+		return readMetadataStateWithScope(scope, useInitialCache, source, primaryFallback, dependencies...)
 	}
 	root := scope.televisionRoot(lib, source)
 	dependencies = append(dependencies, filepath.Join(root, "tvshow.nfo"))
-	return readMetadataState(source, primaryFallback, dependencies...)
+	return readMetadataStateWithScope(scope, useInitialCache, source, primaryFallback, dependencies...)
 }

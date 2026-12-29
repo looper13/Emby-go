@@ -1,9 +1,37 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"testing"
 )
+
+// TestSearchContextCancellationDoesNotPopulateCountCache verifies cancelled
+// count requests return immediately and a later request can fill the cache.
+func TestSearchContextCancellationDoesNotPopulateCountCache(t *testing.T) {
+	s, libID := newFeatureStore(t)
+	defer s.Close()
+	upsertFixtureMovie(t, s, libID, Movie{LibraryID: libID, SourcePath: "/tmp/av/context-count.strm", Status: "success"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.SearchScopedContext(ctx, libID, "", "", "", "", "", "", "", false, nil, "title", false, 10, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled scoped search error=%v", err)
+	}
+	if _, _, err := s.SearchAdminContext(ctx, AdminQuery{LibraryID: libID, Limit: 10}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled admin search error=%v", err)
+	}
+	if size := searchCacheSize(s); size != 0 {
+		t.Fatalf("cancelled searches populated %d count entries", size)
+	}
+	if movies, total, err := s.SearchScopedContext(context.Background(), libID, "", "", "", "", "", "", "", false, nil, "title", false, 10, 0); err != nil || len(movies) != 1 || total != 1 {
+		t.Fatalf("scoped retry movies=%d total=%d err=%v", len(movies), total, err)
+	}
+	if movies, total, err := s.SearchAdminContext(context.Background(), AdminQuery{LibraryID: libID, Limit: 10}); err != nil || len(movies) != 1 || total != 1 {
+		t.Fatalf("admin retry movies=%d total=%d err=%v", len(movies), total, err)
+	}
+}
 
 func searchCacheSize(s *Store) int {
 	count := 0
@@ -143,5 +171,46 @@ func TestSearchCountHitAvoidsDatabaseAndErrorsAreRetried(t *testing.T) {
 	s.TouchMovie(1)
 	if _, err := s.cachedSearchCount(clause, nil, false); err == nil {
 		t.Fatal("metadata change reused old count")
+	}
+}
+
+// TestSearchCountConcurrentMissesShareOneFlight verifies cold count de-duplication.
+func TestSearchCountConcurrentMissesShareOneFlight(t *testing.T) {
+	s, libID := newFeatureStore(t)
+	defer s.Close()
+	upsertFixtureMovie(t, s, libID, Movie{LibraryID: libID, SourcePath: "/tmp/av/concurrent-count.strm", Status: "success"})
+	const callers = 32
+	start := make(chan struct{})
+	results := make(chan int, callers)
+	errors := make(chan error, callers)
+	var group sync.WaitGroup
+	group.Add(callers)
+	for range callers {
+		go func() {
+			defer group.Done()
+			<-start
+			count, err := s.cachedSearchCount(" WHERE status='success'", nil, false)
+			results <- count
+			errors <- err
+		}()
+	}
+	close(start)
+	group.Wait()
+	for range callers {
+		if err := <-errors; err != nil {
+			t.Fatal(err)
+		}
+		if count := <-results; count != 1 {
+			t.Fatalf("concurrent count=%d want 1", count)
+		}
+	}
+	if size := searchCacheSize(s); size != 1 {
+		t.Fatalf("concurrent cold count created %d entries, want 1", size)
+	}
+	if err := s.SaveScannedMovies([]ScannedMovie{{Movie: Movie{LibraryID: libID, SourcePath: "/tmp/av/concurrent-count-2.strm", Status: "success"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := s.cachedSearchCount(" WHERE status='success'", nil, false); err != nil || count != 2 {
+		t.Fatalf("version-invalidated count=%d err=%v want 2", count, err)
 	}
 }

@@ -1,16 +1,19 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
@@ -41,8 +44,15 @@ type storeState struct {
 	itemFavorites        map[string]bool
 	itemFavoriteVersion  atomic.Uint64
 	searchCounts         searchCountCache
+	// playbackStates stores the latest in-memory progress and its flush frontier.
+	playbackMu            sync.Mutex
+	playbackWriteMu       sync.Mutex
+	playbackStates        map[playbackKey]*playbackState
+	playbackFlushInterval time.Duration
 	// featuresReady 在首次倒排特征回填结束时关闭（见 Open）。
 	featuresReady chan struct{}
+	featuresUrgent atomic.Bool
+	featuresCancel context.CancelFunc
 	// visibleCount/visibleVersion 可见影片数缓存（见 visibleMovieCount）。
 	visibleCount   atomic.Int64
 	visibleVersion atomic.Int64
@@ -158,7 +168,9 @@ const maxOpenConns = 8
 func Open(path string) (*Store, error) {
 	// pragma 写进 DSN：busy_timeout / foreign_keys 是 per-connection 的，
 	// 只 Exec 一次只能覆盖池里的那一条连接，新开的连接会丢掉它们。
-	dsn := path + "?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)&_pragma=temp_store(MEMORY)"
+	// _txlock=immediate 让写事务起手直接获取写锁并走 busy_timeout 排队，避免 WAL 下
+	// DEFERRED 读快照升级写锁时直接触发无等待的 SQLITE_BUSY 死锁。
+	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)&_pragma=temp_store(MEMORY)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -281,14 +293,29 @@ func Open(path string) (*Store, error) {
 		return nil, loadErr
 	}
 	// 存量库回填相似度倒排特征（此后由 UpsertMovie / ReplaceActors 增量维护）。
-	// 放后台跑：两万部的库回填要十几秒，不能让启动卡在这里；回填期间相似推荐
-	// 只是结果偏少，不会报错。测试用 waitFeaturesReady 等它结束。
+	// 新建空库或已完成当前版本回填的库直接在启动内闭合就绪信号，避免后台空跑写事务；
+	// 真正含存量影片的库才放后台分批回填，不阻塞启动。
 	s.featuresReady = make(chan struct{})
+	if value, _ := s.kvValue("features:ready"); value == featureBuildVersion {
+		close(s.featuresReady)
+		return s, nil
+	}
+	var hasMovies bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM movies)").Scan(&hasMovies); err == nil && !hasMovies {
+		_ = s.SetKV("features:ready", featureBuildVersion)
+		close(s.featuresReady)
+		return s, nil
+	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	s.featuresCancel = bgCancel
 	go func() {
+		defer bgCancel()
 		defer close(s.featuresReady)
 		start := time.Now()
-		if err := s.ensureFeatures(); err != nil {
-			slog.Warn("相似度特征回填失败，相似推荐可能不完整", "error", err)
+		if err := s.ensureFeatures(bgCtx); err != nil {
+			if !errors.Is(err, context.Canceled) {
+				slog.Warn("相似度特征回填失败，相似推荐可能不完整", "error", err)
+			}
 			return
 		}
 		if elapsed := time.Since(start); elapsed > time.Second {
@@ -300,12 +327,30 @@ func Open(path string) (*Store, error) {
 
 // waitFeaturesReady 等待特征回填结束（测试与需要确定性的调用方使用）。
 func (s *Store) waitFeaturesReady() {
+	s.featuresUrgent.Store(true)
 	if s.featuresReady != nil {
 		<-s.featuresReady
 	}
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close flushes pending playback progress and stops background backfill before closing the database.
+func (s *Store) Close() error {
+	if s.featuresCancel != nil {
+		s.featuresCancel()
+	}
+	if s.featuresReady != nil {
+		<-s.featuresReady
+	}
+	flushErr := s.FlushPlayback()
+	closeErr := s.db.Close()
+	if flushErr != nil && closeErr != nil {
+		return errors.Join(flushErr, closeErr)
+	}
+	if flushErr != nil {
+		return flushErr
+	}
+	return closeErr
+}
 
 // init creates the core schema for a new store and preserves tables in existing databases.
 // It returns any schema creation error.
@@ -595,11 +640,11 @@ type ScoredMovie struct {
 const featureBuildVersion = "1"
 
 // ensureFeatures 存量库回填倒排特征；kv 里记版本号，只在首次或版本变化时重建。
-func (s *Store) ensureFeatures() error {
+func (s *Store) ensureFeatures(ctx context.Context) error {
 	if value, _ := s.kvValue("features:ready"); value == featureBuildVersion {
 		return nil
 	}
-	rows, err := s.db.Query("SELECT id FROM movies")
+	rows, err := s.db.QueryContext(ctx, "SELECT id FROM movies")
 	if err != nil {
 		return err
 	}
@@ -616,15 +661,18 @@ func (s *Store) ensureFeatures() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// 分批提交：每部一个事务在大库上要跑十几秒，整库一个事务又会长时间占着写锁，
-	// 与前台写入（扫描/刮削）撞上就是 SQLITE_BUSY。200 部一批把写锁窗口压到百毫秒级。
-	const batchSize = 200
+	// 分批提交：100 部一批将单次写锁窗口压得更短；无前台调用方急等时批次间短暂让步，
+	// 避免刚启动时的列表/播放请求在 SQLite 连接与写锁上排队。
+	const batchSize = 100
 	for start := 0; start < len(ids); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		end := start + batchSize
 		if end > len(ids) {
 			end = len(ids)
 		}
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -636,6 +684,13 @@ func (s *Store) ensureFeatures() error {
 		}
 		if err = tx.Commit(); err != nil {
 			return err
+		}
+		if end < len(ids) && !s.featuresUrgent.Load() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(2 * time.Millisecond):
+			}
 		}
 	}
 	// 标记落库：中途失败时下次启动会重跑，部分完成也不会让特征表半死不活
@@ -1042,7 +1097,12 @@ func (s *Store) SearchFiltered(libraryID int64, term, years, genre string, unpla
 // SearchScoped 供合集上下文检索：collection="*" 限定“属于任一合集”，
 // 非空串限定为某个具体合集，空串表示不限合集。
 func (s *Store) SearchScoped(libraryID int64, collection, term, years, genre, tags, studios, person string, unplayed bool, favorite *bool, sortBy string, desc bool, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
-	return s.search(libraryID, term, "", years, genre, tags, studios, person, collection, "", "", unplayed, favorite, sortBy, desc, limit, offset, officialRatings...)
+	return s.SearchScopedContext(context.Background(), libraryID, collection, term, years, genre, tags, studios, person, unplayed, favorite, sortBy, desc, limit, offset, officialRatings...)
+}
+
+// SearchScopedContext performs collection-scoped search with cancellation propagated to SQLite.
+func (s *Store) SearchScopedContext(ctx context.Context, libraryID int64, collection, term, years, genre, tags, studios, person string, unplayed bool, favorite *bool, sortBy string, desc bool, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
+	return s.searchContext(ctx, libraryID, term, "", years, genre, tags, studios, person, collection, "", "", unplayed, favorite, sortBy, desc, limit, offset, officialRatings...)
 }
 
 func (s *Store) SearchAll(libraryID int64, term, status, sortBy string, desc bool, limit, offset int) ([]Movie, int, error) {
@@ -1077,11 +1137,16 @@ type AdminQuery struct {
 
 // SearchAdmin 供管理端列表使用。
 func (s *Store) SearchAdmin(q AdminQuery) ([]Movie, int, error) {
+	return s.SearchAdminContext(context.Background(), q)
+}
+
+// SearchAdminContext performs the management media-wall query with cancellation propagated to SQLite.
+func (s *Store) SearchAdminContext(ctx context.Context, q AdminQuery) ([]Movie, int, error) {
 	seed := q.RandomSeed
 	if strings.EqualFold(q.SortBy, "random") && seed == 0 {
 		seed = 1
 	}
-	return s.searchExcluding(nil, q.LibraryID, q.Term, q.Status, "", q.Genre, q.Tag, q.Studio, q.Person, q.Collection, q.Protocol, q.Scrape,
+	return s.searchExcludingContext(ctx, nil, q.LibraryID, q.Term, q.Status, "", q.Genre, q.Tag, q.Studio, q.Person, q.Collection, q.Protocol, q.Scrape,
 		false, q.Favorite, movieOrder{by: q.SortBy, desc: q.Desc, randomSeed: seed, itemTypes: strings.Fields(q.MediaType)}, q.Limit, q.Offset)
 }
 
@@ -1127,7 +1192,12 @@ func (s *Store) MoviesForProbe(libraryID int64, status string, limit int) ([]Mov
 }
 
 func (s *Store) search(libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, sortBy string, desc bool, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
-	return s.searchExcluding(nil, libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, movieOrder{by: sortBy, desc: desc}, limit, offset, officialRatings...)
+	return s.searchContext(context.Background(), libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, sortBy, desc, limit, offset, officialRatings...)
+}
+
+// searchContext is the context-aware internal search entry point.
+func (s *Store) searchContext(ctx context.Context, libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, sortBy string, desc bool, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
+	return s.searchExcludingContext(ctx, nil, libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, movieOrder{by: sortBy, desc: desc}, limit, offset, officialRatings...)
 }
 
 type movieOrder struct {
@@ -1138,6 +1208,11 @@ type movieOrder struct {
 }
 
 func (s *Store) searchExcluding(exclude []int64, libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, order movieOrder, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
+ return s.searchExcludingContext(context.Background(), exclude, libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, order, limit, offset, officialRatings...)
+}
+
+// searchExcludingContext builds and executes a filtered search with context-aware count and rows queries.
+func (s *Store) searchExcludingContext(ctx context.Context, exclude []int64, libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, order movieOrder, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
 	where := []string{}
 	args := []any{}
 	if libraryID > 0 {
@@ -1206,7 +1281,13 @@ func (s *Store) searchExcluding(exclude []int64, libraryID int64, term, status, 
 		args = append(args, ScrapeConfirmPrefix+"%")
 	}
 	if term != "" {
-		where = append(where, "(title LIKE ? OR original_title LIKE ? OR number LIKE ? OR json_extract(television,'$.title') LIKE ?)")
+		if utf8.RuneCountInString(term) >= 3 && !strings.ContainsAny(term, "%_") {
+			quote := string('"')
+			escaped := strings.ReplaceAll(term, quote, quote+quote)
+			where = append(where, "movies.id IN (SELECT rowid FROM movies_search_fts WHERE movies_search_fts MATCH ?)")
+			args = append(args, quote+escaped+quote)
+		}
+		where = append(where, "(title LIKE ? OR original_title LIKE ? OR number LIKE ? OR (COALESCE(television,'') <> '' AND json_extract(television,'$.title') LIKE ?))")
 		q := "%" + term + "%"
 		args = append(args, q, q, q, q)
 	}
@@ -1280,7 +1361,7 @@ func (s *Store) searchExcluding(exclude []int64, libraryID int64, term, status, 
 	if cond != "" {
 		clause = " WHERE " + cond
 	}
-	total, err := s.cachedSearchCount(clause, args, unplayed || favorite != nil)
+	total, err := s.cachedSearchCountContext(ctx, clause, args, unplayed || favorite != nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1310,7 +1391,7 @@ func (s *Store) searchExcluding(exclude []int64, libraryID int64, term, status, 
 		args = append(args, int64(multiplier))
 	}
 	args = append(args, limit, offset)
-	rows, err := s.db.Query("SELECT "+movieCols+" FROM movies"+clause+" ORDER BY "+orderBy+" LIMIT ? OFFSET ?", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+movieCols+" FROM movies"+clause+" ORDER BY "+orderBy+" LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1335,14 +1416,17 @@ func (s *Store) Data(id int64) (UserData, error) {
 	d.Likes = likes
 	d.HideFromResume = hidden != 0
 	if err == sql.ErrNoRows {
-		return UserData{}, nil
+		d, _ = s.overlayPlayback(id, UserData{})
+		return d, nil
 	}
+	d, _ = s.overlayPlayback(id, d)
 	return d, err
 }
 
 // DataFor 批量读取多部影片的 UserData（一次 IN 查询，替代列表页逐片 Data() 的 N+1）。
 func (s *Store) DataFor(ids []int64) (map[int64]UserData, error) {
 	out := make(map[int64]UserData, len(ids))
+	defer func() { s.overlayPlaybackMap(out, ids) }()
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1453,19 +1537,15 @@ func b2i(v bool) int {
 // SavePlayback 只写播放相关列。播放上报与各 setter 各写各的列，
 // 避免「读整行→改一列→写回整行」时用旧值覆盖并发的收藏/评分变更。
 func (s *Store) SavePlayback(id int64, positionTicks, playCount int64, lastPlayedAt string, stoppedTicks int64) error {
-	_, err := s.db.Exec(`INSERT INTO userdata(user_id,movie_id,position_ticks,play_count,last_played_at,last_stopped_ticks)
-		VALUES(?,?,?,?,?,?)
-		ON CONFLICT(user_id,movie_id) DO UPDATE SET position_ticks=excluded.position_ticks,play_count=excluded.play_count,
-		last_played_at=excluded.last_played_at,last_stopped_ticks=excluded.last_stopped_ticks`,
-		s.UserID(), id, positionTicks, playCount, lastPlayedAt, stoppedTicks)
-	if err == nil {
-		s.touchUserData(id)
-	}
+	_, err := s.queuePlayback(id, positionTicks, playCount, lastPlayedAt, stoppedTicks)
 	return err
 }
 
 // SetPlayed 只更新已播标记。
 func (s *Store) SetPlayed(id int64, played bool) error {
+	if err := s.flushPlaybackBeforeMutation(id); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO userdata(user_id,movie_id,played) VALUES(?,?,?)
 		ON CONFLICT(user_id,movie_id) DO UPDATE SET played=excluded.played`, s.UserID(), id, b2i(played))
 	if err == nil {
@@ -1498,6 +1578,9 @@ func (s *Store) SetLikes(id int64, likes int) error {
 
 // SetHideFromResume 隐藏/恢复续播。
 func (s *Store) SetHideFromResume(id int64, hidden bool) error {
+	if err := s.flushPlaybackBeforeMutation(id); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO userdata(user_id,movie_id,hide_from_resume) VALUES(?,?,?)
 		ON CONFLICT(user_id,movie_id) DO UPDATE SET hide_from_resume=excluded.hide_from_resume`, s.UserID(), id, b2i(hidden))
 	if err == nil {

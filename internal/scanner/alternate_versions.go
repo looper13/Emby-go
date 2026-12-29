@@ -34,6 +34,14 @@ func alternateVersionHasEpisodeNFO(lib store.Library, source string) bool {
 // versions contains its discovered siblings, protected identifies independent rows, and state is the primary metadata fingerprint.
 // It returns a content-aware fingerprint or an error when the anchor is unplayable or the inventory changes.
 func readAlternateGroupState(scope *scanMetadataScope, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
+	return readAlternateGroupStateInternal(scope, false, lib, primary, versions, protected, state)
+}
+
+func readAlternateGroupStateInitial(scope *scanMetadataScope, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
+	return readAlternateGroupStateInternal(scope, true, lib, primary, versions, protected, state)
+}
+
+func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache bool, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
 	paths := make([]string, 0, len(versions))
 	for _, version := range versions {
 		paths = append(paths, version.path)
@@ -62,7 +70,12 @@ func readAlternateGroupState(scope *scanMetadataScope, lib store.Library, primar
 		if source.path == primary.path && !ValidHTTP(raw) {
 			return metadataState{}, fmt.Errorf("主版本来源不是有效的 HTTP 地址，保留原索引: %s", primary.path)
 		}
-		metadata, err := readLibraryMetadataStateWithScope(scope, lib, source.path, "")
+		var metadata metadataState
+		if useInitialCache {
+			metadata, err = readLibraryMetadataStateInitial(scope, lib, source.path, "")
+		} else {
+			metadata, err = readLibraryMetadataStateWithScope(scope, lib, source.path, "")
+		}
 		if err != nil {
 			return metadataState{}, err
 		}

@@ -635,8 +635,8 @@ func (a *App) adminItems(c *gin.Context) {
 		query.RandomSeed = uint32(seed)
 	}
 	key := responseKey("adminitems", a.cacheScope(libraryID), a.db.ScrapeVersion(libraryID), query, wallFields)
-	a.cachedResponse(c, key, 5*time.Second, func() ([]byte, error) {
-		ms, total, err := a.db.SearchAdmin(query)
+	a.cachedResponseContext(c, key, 5*time.Second, func(ctx context.Context) ([]byte, error) {
+		ms, total, err := a.db.SearchAdminContext(ctx, query)
 		if err != nil {
 			return nil, err
 		}

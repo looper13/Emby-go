@@ -241,6 +241,7 @@ func (s *Store) DeleteUser(id int64) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.clearPlaybackUser(id)
 	s.accessRevision.Add(1)
 	return nil
 }

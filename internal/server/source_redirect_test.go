@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"emby-go/internal/store"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestLibraryResolvedPlaybackURL(t *testing.T) {
@@ -128,5 +131,50 @@ func TestAdminLibraryResolveRedirectSettings(t *testing.T) {
 	response = accountRequest(app, http.MethodPut, endpoint, token, `{"ProxyEnabled":false,"ResolveRedirects":false,"Revision":2}`)
 	if err := json.Unmarshal(response.Body.Bytes(), &library); err != nil || response.Code != http.StatusOK || library.ResolveRedirects {
 		t.Fatalf("disable resolve setting: %d %s", response.Code, response.Body)
+	}
+}
+
+// TestLibraryPlaybackURLReusesRedirectConnection 用 t 验证两次带短响应体的 302 共用一条 TCP 连接。
+func TestLibraryPlaybackURLReusesRedirectConnection(t *testing.T) {
+	// redirectHandler 根据 r 的路径，通过 w 返回同源跳转或最终成功响应。
+	redirectHandler := func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			w.Header().Set("Location", "/hop")
+		case "/hop":
+			w.Header().Set("Location", "/movie.mp4")
+		case "/movie.mp4":
+			w.WriteHeader(http.StatusOK)
+			return
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusFound)
+		_, _ = w.Write([]byte("<html>Found</html>"))
+	}
+
+	var connections atomic.Int32
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(redirectHandler))
+	// ConnState 只在连接进入 state 为 StateNew 时计数，无需读取连接本身。
+	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/Videos/1/stream", nil)
+	got, err := libraryPlaybackURL(c, upstream.URL+"/start", store.Library{ResolveRedirects: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := upstream.URL + "/movie.mp4"; got != want {
+		t.Fatalf("resolved URL = %q, want %q", got, want)
+	}
+	if got := connections.Load(); got != 1 {
+		t.Fatalf("opened %d TCP connections, want 1", got)
 	}
 }

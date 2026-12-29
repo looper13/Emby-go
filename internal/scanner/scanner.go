@@ -351,7 +351,16 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		if entry.IsDir() && path != directory && (!recursive || strings.EqualFold(entry.Name(), "extrafanart")) {
 			return filepath.SkipDir
 		}
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".strm") {
+		if entry.IsDir() {
+			metadataScope.recordWalkedDir(path)
+			return nil
+		}
+		ext := filepath.Ext(path)
+		if strings.EqualFold(ext, ".nfo") {
+			metadataScope.recordWalkedNFO(path, entry)
+			return nil
+		}
+		if !strings.EqualFold(ext, ".strm") {
 			return nil
 		}
 		base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -481,7 +490,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 			res.sourcePaths = append(res.sourcePaths, sourcePath)
 		}
 		started := time.Now()
-		before, err := readLibraryMetadataStateWithScope(metadataScope, lib, task.item.path, task.fallbackNFO)
+		before, err := readLibraryMetadataStateInitial(metadataScope, lib, task.item.path, task.fallbackNFO)
 		res.sourceTime = time.Since(started)
 		if err != nil {
 			res.outcome = failedCandidate(lib, task.item.path, "", "读取文件状态", err)
@@ -497,7 +506,7 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 				return res
 			}
 			if len(task.versions) > 0 {
-				before, err = readAlternateGroupState(metadataScope, lib, task.item, task.versions, task.protectedVersions, before)
+				before, err = readAlternateGroupStateInitial(metadataScope, lib, task.item, task.versions, task.protectedVersions, before)
 				if err != nil {
 					res.outcome = failedCandidate(lib, task.item.path, "", "校验多版本分组", err)
 					return res

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"emby-go/internal/librarywatch"
 	"emby-go/internal/store"
@@ -41,8 +42,15 @@ func responseKey(kind string, values ...any) string {
 	return kind + ":" + string(data)
 }
 func (a *App) cachedResponse(c *gin.Context, key string, ttl time.Duration, load func() ([]byte, error)) {
+	a.cachedResponseContext(c, key, ttl, func(context.Context) ([]byte, error) {
+		return load()
+	})
+}
+
+// cachedResponseContext serves a cached response while propagating request cancellation into its loader.
+func (a *App) cachedResponseContext(c *gin.Context, key string, ttl time.Duration, load func(context.Context) ([]byte, error)) {
 	key += ":access:" + a.db.AccessVersion()
-	body, err := a.cache.Load(c.Request.Context(), key, ttl, load)
+	body, err := a.cache.LoadContext(c.Request.Context(), key, ttl, load)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})

@@ -109,18 +109,26 @@ type blockedReadCache struct {
 	*Memory
 	reads            atomic.Int64
 	blocked, release chan struct{}
+	onFirstSlowRead  func()
 }
 
 func (b *blockedReadCache) Get(key string) ([]byte, bool) {
-	if strings.HasSuffix(key, "items:slow") && b.reads.Add(1) == 2 {
-		close(b.blocked)
-		<-b.release
+	if strings.HasSuffix(key, "items:slow") {
+		read := b.reads.Add(1)
+		if read == 1 && b.onFirstSlowRead != nil {
+			b.onFirstSlowRead()
+		}
+		if read == 2 {
+			close(b.blocked)
+			<-b.release
+		}
 	}
 	return b.Memory.Get(key)
 }
 func TestSlowBackendReadDoesNotBlockOtherKeys(t *testing.T) {
 	backend := &blockedReadCache{Memory: NewMemory(16), blocked: make(chan struct{}), release: make(chan struct{})}
 	m := NewManaged(backend)
+	backend.onFirstSlowRead = func() { m.Set("items:seed", []byte("1"), time.Minute) }
 	slowDone := make(chan struct{})
 	go func() {
 		defer close(slowDone)

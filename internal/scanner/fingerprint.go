@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 type fileStamp struct {
@@ -24,9 +26,20 @@ type metadataState struct{ Fingerprint string }
 // depends on the primary NFO and all applicable fallback metadata files, including absence.
 var metadataStat = os.Stat
 
+// metadataLiveStatCalls counts live metadataStat invocations for tests verifying WalkDir stamp reuse.
+var metadataLiveStatCalls atomic.Int64
+
+func isDefaultMetadataStat() bool {
+	return metadataStat != nil && reflect.ValueOf(metadataStat).Pointer() == reflect.ValueOf(os.Stat).Pointer()
+}
+
 // readMetadataState fingerprints the source's primary NFO and supplied metadata dependencies.
 // Missing dependencies are included so creating one invalidates the previous state.
 func readMetadataState(source, fallbackNFO string, dependencies ...string) (metadataState, error) {
+	return readMetadataStateWithScope(nil, false, source, fallbackNFO, dependencies...)
+}
+
+func readMetadataStateWithScope(scope *scanMetadataScope, useInitialCache bool, source, fallbackNFO string, dependencies ...string) (metadataState, error) {
 	primary := strings.TrimSuffix(source, filepath.Ext(source)) + ".nfo"
 	paths := []string{primary}
 	if fallbackNFO != "" && fallbackNFO != primary {
@@ -36,7 +49,14 @@ func readMetadataState(source, fallbackNFO string, dependencies ...string) (meta
 	sort.Strings(paths)
 	stamps := make([]fileStamp, 0, len(paths))
 	for _, path := range paths {
+		if useInitialCache {
+			if cached, ok := scope.initialNFOStamp(path); ok {
+				stamps = append(stamps, cached)
+				continue
+			}
+		}
 		stamp := fileStamp{Path: path}
+		metadataLiveStatCalls.Add(1)
 		info, err := metadataStat(path)
 		if os.IsNotExist(err) {
 			stamp.Missing = true

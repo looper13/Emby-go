@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -956,22 +957,30 @@ func (a *App) latest(c *gin.Context) {
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	movies, err := a.db.Latest(libraryID, limit, 0, splitQueryTypes(c.Query("IncludeItemTypes"))...)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	dataMap, _ := a.db.DataFor(movieIDs(movies))
-	actorMap, _ := a.db.ActorsFor(movieIDs(movies))
-	// Latest 返回裸数组（实测真实 Emby 不是 {Items:...} 包裹），同样支持 ?Fields=。
 	fields := requestedFields(c)
-	out := make([]gin.H, 0, len(movies))
-	for _, m := range movies {
-		item := a.embyItemActors(m, dataMap[m.ID], actorMap[m.ID], true)
-		a.applyItemFields(item, m, fields, c)
-		out = append(out, item)
-	}
-	c.JSON(http.StatusOK, out)
+	key := responseKey("latest", a.cacheScope(libraryID), a.db.UserDataVersion(), limit, c.Query("IncludeItemTypes"), fields.key())
+	a.cachedResponse(c, key, 15*time.Second, func() ([]byte, error) {
+		movies, err := a.db.Latest(libraryID, limit, 0, splitQueryTypes(c.Query("IncludeItemTypes"))...)
+		if err != nil {
+			return nil, err
+		}
+		dataMap, err := a.db.DataFor(movieIDs(movies))
+		if err != nil {
+			return nil, err
+		}
+		actorMap, err := a.db.ActorsFor(movieIDs(movies))
+		if err != nil {
+			return nil, err
+		}
+	// Latest 返回裸数组（实测真实 Emby 不是 {Items:...} 包裹），同样支持 ?Fields=。
+		out := make([]gin.H, 0, len(movies))
+		for _, m := range movies {
+			item := a.embyItemActors(m, dataMap[m.ID], actorMap[m.ID], true)
+			a.applyItemFields(item, m, fields, c)
+			out = append(out, item)
+		}
+		return json.Marshal(out)
+	})
 }
 
 // suggestions 首页推荐：复用最近入库，返回 QueryResult 形态。
@@ -983,18 +992,26 @@ func (a *App) suggestions(c *gin.Context) {
 	if limit < 1 || limit > 100 {
 		limit = 20
 	}
-	movies, err := a.db.Latest(0, limit, 0)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	dataMap, _ := a.db.DataFor(movieIDs(movies))
-	actorMap, _ := a.db.ActorsFor(movieIDs(movies))
-	out := make([]gin.H, 0, len(movies))
-	for _, m := range movies {
-		out = append(out, a.embyItemActors(m, dataMap[m.ID], actorMap[m.ID], true))
-	}
-	c.JSON(http.StatusOK, gin.H{"Items": out, "TotalRecordCount": len(out), "StartIndex": 0})
+	key := responseKey("suggestions", a.cacheScope(0), a.db.UserDataVersion(), limit, c.Query("IncludeItemTypes"))
+	a.cachedResponse(c, key, 15*time.Second, func() ([]byte, error) {
+		movies, err := a.db.Latest(0, limit, 0)
+		if err != nil {
+			return nil, err
+		}
+		dataMap, err := a.db.DataFor(movieIDs(movies))
+		if err != nil {
+			return nil, err
+		}
+		actorMap, err := a.db.ActorsFor(movieIDs(movies))
+		if err != nil {
+			return nil, err
+		}
+		out := make([]gin.H, 0, len(movies))
+		for _, m := range movies {
+			out = append(out, a.embyItemActors(m, dataMap[m.ID], actorMap[m.ID], true))
+		}
+		return json.Marshal(gin.H{"Items": out, "TotalRecordCount": len(out), "StartIndex": 0})
+	})
 }
 
 // itemsQuery 处理 GET /Users/{uid}/Items 与 GET /Items。
@@ -1069,7 +1086,7 @@ func (a *App) itemsQuery(c *gin.Context) {
 		person := joinEntityNames(c, "Person", "Person", "PersonIds")
 		unplayed := strings.Contains(strings.ToLower(c.Query("Filters")), "isunplayed")
 		favorite := favoriteFilter(c)
-		ms, total, e := a.db.SearchScoped(0, collection, c.Query("SearchTerm"), c.Query("Years"), genre, tags, studios, person, unplayed, favorite, sortBy, desc, limit, start, c.Query("OfficialRatings"))
+		ms, total, e := a.db.SearchScopedContext(c.Request.Context(), 0, collection, c.Query("SearchTerm"), c.Query("Years"), genre, tags, studios, person, unplayed, favorite, sortBy, desc, limit, start, c.Query("OfficialRatings"))
 		if e != nil {
 			c.JSON(500, gin.H{"error": e.Error()})
 			return
@@ -1107,8 +1124,8 @@ func (a *App) itemsQuery(c *gin.Context) {
 	term, years := c.Query("SearchTerm"), c.Query("Years")
 	// 缓存键不需要带请求来源：响应里的流地址是相对路径，与宿主无关。
 	key := responseKey("items", a.cacheScope(lib), term, years, genre, tags, studios, person, c.Query("Filters"), favorite, sortBy, c.Query("SortOrder"), fields.key(), start, limit, c.Query("OfficialRatings"))
-	a.cachedResponse(c, key, 15*time.Second, func() ([]byte, error) {
-		ms, total, err := a.db.SearchScoped(lib, "", term, years, genre, tags, studios, person, unplayed, favorite, sortBy, desc, limit, start, c.Query("OfficialRatings"))
+	a.cachedResponseContext(c, key, 15*time.Second, func(ctx context.Context) ([]byte, error) {
+		ms, total, err := a.db.SearchScopedContext(ctx, lib, "", term, years, genre, tags, studios, person, unplayed, favorite, sortBy, desc, limit, start, c.Query("OfficialRatings"))
 		if err != nil {
 			return nil, err
 		}
@@ -1347,11 +1364,6 @@ func (a *App) item(c *gin.Context) {
 		a.r18CompatItem(c)
 		return
 	}
-	// Only a single playable detail enables local track discovery. Folder/list
-	// DTO builders also call embyItemDetail, so they must never enable it.
-	if movie, path, _, ok := a.resolvePlaybackTarget(rawID); ok && movie.IsVisible() {
-		a.enableDetailTracks(c, movie, path)
-	}
 	if strings.HasPrefix(rawID, "tv-") {
 		if item := a.televisionFolder(rawID, c); item != nil {
 			c.JSON(200, item)
@@ -1370,6 +1382,9 @@ func (a *App) item(c *gin.Context) {
 		// 多分段影片的 AdditionalPart（part-<movieID>-<part>）。
 		if movieID, part, ok := parseVirtualPartID(rawID); ok {
 			if m, e := a.db.Movie(movieID); e == nil && m.IsVisible() && part-2 < len(m.AdditionalParts) {
+				if a.db.CanAccessLibrary(m.LibraryID) {
+					a.enableDetailTracks(c, m, m.AdditionalParts[part-2])
+				}
 				item := a.partItem(m, part-2)
 				source := a.mediaSourceFor(m, rawID, m.AdditionalParts[part-2], c)
 				item["MediaSources"], item["MediaStreams"] = []gin.H{source}, source["MediaStreams"]
@@ -1416,15 +1431,21 @@ func (a *App) item(c *gin.Context) {
 		return
 	}
 	// 详情恒含 MediaSources，但流地址是相对路径，缓存键无需按宿主分桶。
+	resolvedMovie, sourcePath, _, resolved := a.resolvePlaybackTarget(rawID)
+	if resolved && resolvedMovie.IsVisible() {
+		a.enableDetailTracks(c, resolvedMovie, sourcePath)
+	}
+	versionMovie := resolvedMovie
+	if !resolved {
+		versionMovie, _ = a.cachedMovie(id)
+	}
 	epoch := uint64(0)
-	if movie, ok := a.cachedMovie(id); ok {
-		if v, exists := a.scopeVersions.Load(movie.LibraryID); exists {
-			epoch = v.(*atomic.Uint64).Load()
-		}
+	if v, exists := a.scopeVersions.Load(versionMovie.LibraryID); exists {
+		epoch = v.(*atomic.Uint64).Load()
 	}
 	key := "item:" + a.db.MovieVersion(id) + ":" + strconv.FormatInt(id, 10) + ":" + strconv.FormatUint(epoch, 10)
-	if movie, _, _, ok := a.resolvePlaybackTarget(rawID); ok {
-		if snapshot, exists := c.Get("detailTracks:" + movie.SourcePath); exists {
+	if resolved && resolvedMovie.IsVisible() {
+		if snapshot, exists := c.Get("detailTracks:" + resolvedMovie.SourcePath); exists {
 			key += ":tracks:" + snapshot.(trackSnapshot).tag
 		}
 	}

@@ -77,9 +77,18 @@ func (s *Store) MovieMetadataVersion(id int64) string {
 	return strconv.FormatUint(libraryVersion, 10) + ":" + s.movieEpoch + ":" + strconv.FormatUint(s.actorVersion.Load(), 10) + ":" + strconv.FormatUint(n, 10)
 }
 func (s *Store) ActorVersion() string { return strconv.FormatUint(s.actorVersion.Load(), 10) }
+
+// UserDataVersion returns the current user's revision for cached Emby item responses.
+func (s *Store) UserDataVersion() string {
+	version, _ := s.userDataVersions.LoadOrStore("user:"+s.userKey(), &atomic.Uint64{})
+	return strconv.FormatUint(version.(*atomic.Uint64).Load(), 10)
+}
+
 func (s *Store) touchUserData(id int64) {
 	v, _ := s.userDataVersions.LoadOrStore(s.userKey()+":"+strconv.FormatInt(id, 10), &atomic.Uint64{})
 	v.(*atomic.Uint64).Add(1)
+	userVersion, _ := s.userDataVersions.LoadOrStore("user:"+s.userKey(), &atomic.Uint64{})
+	userVersion.(*atomic.Uint64).Add(1)
 }
 func (s *Store) TouchMovie(id int64) {
 	s.searchCounts.revision.Add(1)
