@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -387,13 +388,13 @@ const (
 	defaultCollectionMinMovies = 2
 )
 
-// collectionMinMovies 读取合集最低影片数；设置缺失或写坏了用默认值。
+// collectionMinMovies 读取合集最低影片数：单行主键读取（此前每次全表 SELECT settings）。
 func (a *App) collectionMinMovies() int {
-	values, err := a.db.Settings()
-	if err != nil {
+	value, err := a.db.Setting(settingCollectionMinMovies)
+	if err != nil || strings.TrimSpace(value) == "" {
 		return defaultCollectionMinMovies
 	}
-	minMovies := settingInt(values, settingCollectionMinMovies, defaultCollectionMinMovies)
+	minMovies := settingInt(map[string]string{settingCollectionMinMovies: value}, settingCollectionMinMovies, defaultCollectionMinMovies)
 	if minMovies < 1 {
 		return defaultCollectionMinMovies
 	}
@@ -510,7 +511,13 @@ func (a *App) boxsetItemFrom(name string, stat store.CollectionStat) gin.H {
 	return item
 }
 
+// counts 处理 GET /Items/Counts：10s 进程内响应缓存避免客户端轮询时反复全量拉取剧集行。
 func (a *App) counts(c *gin.Context) {
+	key := "items:counts:" + a.cacheScope(0) + ":user:" + a.db.UserDataVersion()
+	if raw, ok := a.imgMeta.Get(key); ok {
+		c.Data(http.StatusOK, "application/json", raw)
+		return
+	}
 	_, total, err := a.db.SearchFiltered(0, "", "", "", false, "title", false, 1, 0)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -531,12 +538,18 @@ func (a *App) counts(c *gin.Context) {
 		episodeIDs[m.ID] = true
 	}
 	episodeCount := len(episodeIDs)
-	c.JSON(http.StatusOK, gin.H{
+	body, err := json.Marshal(gin.H{
 		"MovieCount": total - episodeCount, "SeriesCount": len(series), "EpisodeCount": episodeCount, "GameCount": 0,
 		"ArtistCount": 0, "ProgramCount": 0, "GameSystemCount": 0, "TrailerCount": 0,
 		"SongCount": 0, "AlbumCount": 0, "MusicVideoCount": 0, "BoxSetCount": len(collections),
 		"BookCount": 0, "ItemCount": 0,
 	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.imgMeta.Set(key, body, 10*time.Second)
+	c.Data(http.StatusOK, "application/json", body)
 }
 
 // genres 处理 GET /Genres（库内流派实体列表，可按媒体库/合集范围过滤）。
@@ -557,19 +570,22 @@ func (a *App) resume(c *gin.Context) {
 		limit = 30
 	}
 	libraryID, _ := parseParentScope(c.Query("ParentId"))
-	movies, total, err := a.db.ResumedScoped(libraryID, splitQueryTypes(c.Query("IncludeItemTypes")), limit, start)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	dataMap, _ := a.db.DataFor(movieIDs(movies))
-	actorMap, _ := a.db.ActorsFor(movieIDs(movies))
-	items := make([]gin.H, 0, len(movies))
-	for _, movie := range movies {
-		item := a.embyItemActors(movie, dataMap[movie.ID], actorMap[movie.ID], true)
-		items = append(items, item)
-	}
-	c.JSON(http.StatusOK, gin.H{"Items": items, "TotalRecordCount": total, "StartIndex": start})
+	types := c.Query("IncludeItemTypes")
+	key := responseKey("resume", a.cacheScope(libraryID), a.db.UserDataVersion(), libraryID, types, start, limit)
+	a.cachedResponseContext(c, key, 15*time.Second, func(context.Context) ([]byte, error) {
+		movies, total, err := a.db.ResumedScoped(libraryID, splitQueryTypes(types), limit, start)
+		if err != nil {
+			return nil, err
+		}
+		dataMap, _ := a.db.DataFor(movieIDs(movies))
+		actorMap, _ := a.db.ActorsFor(movieIDs(movies))
+		items := make([]gin.H, 0, len(movies))
+		for _, movie := range movies {
+			item := a.embyItemActors(movie, dataMap[movie.ID], actorMap[movie.ID], true)
+			items = append(items, item)
+		}
+		return json.Marshal(gin.H{"Items": items, "TotalRecordCount": total, "StartIndex": start})
+	})
 }
 
 // nextUp returns the next playable main episode from a started series.
@@ -727,8 +743,14 @@ func numberPrefix(number string) string {
 	return number[:end]
 }
 
+// views 处理 GET /Users/:uid/Views：用 5s 本地缓存避免客户端频繁进首页时逐库算封面与收藏态。
 func (a *App) views(c *gin.Context) {
 	if !a.validUser(c) {
+		return
+	}
+	key := "views:" + a.cacheScope(0) + ":user:" + strconv.FormatInt(a.db.UserID(), 10) + ":fav:" + a.db.ItemFavoriteVersion()
+	if raw, ok := a.imgMeta.Get(key); ok {
+		c.Data(http.StatusOK, "application/json", raw)
 		return
 	}
 	libs, e := a.db.UserLibraries()
@@ -744,7 +766,13 @@ func (a *App) views(c *gin.Context) {
 	if collections := a.cachedCollections(); len(collections) > 0 {
 		out = append(out, a.boxsetFolderDTO(collections))
 	}
-	c.JSON(200, gin.H{"Items": out, "TotalRecordCount": len(out)})
+	body, err := json.Marshal(gin.H{"Items": out, "TotalRecordCount": len(out)})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	a.imgMeta.Set(key, body, 5*time.Second)
+	c.Data(http.StatusOK, "application/json", body)
 }
 
 // nameObjects 把字符串名列表映射成 Emby 惯用的 {Name, Id} 实体对象。
@@ -948,9 +976,14 @@ func (a *App) latest(c *gin.Context) {
 	}
 	// ParentId 可能是媒体库外部 id（libraryIDBase+内部 id）或旧内部 id，统一换算。
 	libraryID, _ := parseParentScope(c.Query("ParentId"))
-	if l, err := a.db.Library(libraryID); err == nil && l.SourceType == store.SourceR18 {
+	var libForLatest store.Library
+	var libLatestErr error
+	if libraryID > 0 {
+		libForLatest, libLatestErr = a.db.Library(libraryID)
+	}
+	if err := libLatestErr; err == nil && libraryID > 0 && libForLatest.SourceType == store.SourceR18 {
 		c.Set("r18LibraryID", libraryID)
-		a.r18CatalogResponse(c, l, true)
+		a.r18CatalogResponse(c, libForLatest, true)
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("Limit", "20"))
@@ -972,7 +1005,7 @@ func (a *App) latest(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
-	// Latest 返回裸数组（实测真实 Emby 不是 {Items:...} 包裹），同样支持 ?Fields=。
+		// Latest 返回裸数组（实测真实 Emby 不是 {Items:...} 包裹），同样支持 ?Fields=。
 		out := make([]gin.H, 0, len(movies))
 		for _, m := range movies {
 			item := a.embyItemActors(m, dataMap[m.ID], actorMap[m.ID], true)
@@ -1158,21 +1191,22 @@ func (f itemFields) key() string {
 }
 
 // requestedFields 解析 ?Fields=a,b,c（大小写不敏感）。
+// requestedFields 解析 ?Fields= 参数（大小写不敏感），单次遍历提取全部关心的字段。
+// c 为当前请求上下文，返回客户端显式请求的附加字段集合。
 func requestedFields(c *gin.Context) itemFields {
 	raw := strings.ToLower(c.Query("Fields"))
-	has := func(name string) bool {
-		for _, part := range strings.Split(raw, ",") {
-			if strings.TrimSpace(part) == name {
-				return true
-			}
+	var f itemFields
+	for _, part := range strings.Split(raw, ",") {
+		switch strings.TrimSpace(part) {
+		case "mediasources":
+			f.mediaSources = true
+		case "datecreated":
+			f.dateCreated = true
+		case "path":
+			f.path = true
 		}
-		return false
 	}
-	return itemFields{
-		mediaSources: has("mediasources"),
-		dateCreated:  has("datecreated"),
-		path:         has("path"),
-	}
+	return f
 }
 
 // applyItemFields 按 Fields 补充真实 Emby 需要显式索取才返回的条目字段。
@@ -1260,6 +1294,11 @@ func movieIDs(ms []store.Movie) []int64 {
 
 // boxsetListResponse 分页返回「合集」媒体库的 BoxSet 列表。
 func (a *App) boxsetListResponse(c *gin.Context, start, limit int, term string) {
+	cacheKey := responseKey("boxsets", a.cacheScope(0), a.collectionMinMovies(), a.db.ItemFavoriteVersion(), c.Param("uid"), c.Query("ParentId"), start, limit, term, c.Query("SortOrder"), c.Query("IsFavorite"), c.Query("Filters"), c.Query("ListItemIds"), c.Query("Ids"))
+	if raw, ok := a.imgMeta.Get(cacheKey); ok {
+		c.Data(http.StatusOK, "application/json", raw)
+		return
+	}
 	lib, _ := parseParentScope(c.Query("ParentId"))
 	stats, err := a.db.LibraryCollectionStats(lib, a.collectionMinMovies())
 	if err != nil {
@@ -1298,6 +1337,9 @@ func (a *App) boxsetListResponse(c *gin.Context, start, limit int, term string) 
 	items := make([]gin.H, 0, end-from)
 	for _, name := range names[from:end] {
 		items = append(items, a.boxsetItemFrom(name, stats[name]))
+	}
+	if body, err := json.Marshal(gin.H{"Items": items, "TotalRecordCount": len(names), "StartIndex": start}); err == nil {
+		a.imgMeta.Set(cacheKey, body, 10*time.Second)
 	}
 	c.JSON(http.StatusOK, gin.H{"Items": items, "TotalRecordCount": len(names), "StartIndex": start})
 }
@@ -1352,6 +1394,48 @@ func entityId(kind, name string) string {
 // item serves one authorized Emby item, including all of its playable source versions.
 // c provides the item route, requested fields, and authenticated account.
 // It writes the item DTO or an HTTP error when the item cannot be viewed.
+// typedMovieCache 是进程内影片行缓存（按 MovieMetadataVersion 校验，避免 JSON 序列化/反序列化往返）。
+var typedMovieCache = struct {
+	mu      sync.Mutex
+	entries map[int64]typedMovieEntry
+}{entries: make(map[int64]typedMovieEntry)}
+
+type typedMovieEntry struct {
+	version string
+	movie   store.Movie
+}
+
+// cachedMovieValue 返回按元数据版本缓存的影片结构体。
+// id 为影片数据库主键，返回影片行及读取错误；元数据版本变化立即重读。
+func (a *App) cachedMovieValue(id int64) (store.Movie, error) {
+	version := a.db.MovieMetadataVersion(id)
+	typedMovieCache.mu.Lock()
+	if entry, ok := typedMovieCache.entries[id]; ok && entry.version == version {
+		typedMovieCache.mu.Unlock()
+		return entry.movie, nil
+	}
+	typedMovieCache.mu.Unlock()
+
+	m, err := a.db.Movie(id)
+	if err != nil {
+		return store.Movie{}, err
+	}
+	typedMovieCache.mu.Lock()
+	if len(typedMovieCache.entries) >= 4096 {
+		target := len(typedMovieCache.entries) / 2
+		for k := range typedMovieCache.entries {
+			if len(typedMovieCache.entries) <= target {
+				break
+			}
+			// 清掉一半的容量防止全量淘汰后缓存骤冷。
+			delete(typedMovieCache.entries, k)
+		}
+	}
+	typedMovieCache.entries[id] = typedMovieEntry{version: version, movie: m}
+	typedMovieCache.mu.Unlock()
+	return m, nil
+}
+
 func (a *App) item(c *gin.Context) {
 	if c.Param("uid") != "" && !a.validUser(c) {
 		return
@@ -1431,20 +1515,18 @@ func (a *App) item(c *gin.Context) {
 		return
 	}
 	// 详情恒含 MediaSources，但流地址是相对路径，缓存键无需按宿主分桶。
-	resolvedMovie, sourcePath, _, resolved := a.resolvePlaybackTarget(rawID)
-	if resolved && resolvedMovie.IsVisible() {
-		a.enableDetailTracks(c, resolvedMovie, sourcePath)
-	}
-	versionMovie := resolvedMovie
-	if !resolved {
-		versionMovie, _ = a.cachedMovie(id)
+	// 复用按元数据版本缓存的影片结构体，避免每次请求额外读整行 42 列并解析全部 JSON 字段。
+	resolvedMovie, movieErr := a.cachedMovieValue(id)
+	resolved := movieErr == nil && resolvedMovie.IsVisible()
+	if resolved && resolvedMovie.SourcePath != "" {
+		a.enableDetailTracks(c, resolvedMovie, resolvedMovie.SourcePath)
 	}
 	epoch := uint64(0)
-	if v, exists := a.scopeVersions.Load(versionMovie.LibraryID); exists {
+	if v, exists := a.scopeVersions.Load(resolvedMovie.LibraryID); exists {
 		epoch = v.(*atomic.Uint64).Load()
 	}
 	key := "item:" + a.db.MovieVersion(id) + ":" + strconv.FormatInt(id, 10) + ":" + strconv.FormatUint(epoch, 10)
-	if resolved && resolvedMovie.IsVisible() {
+	if resolved {
 		if snapshot, exists := c.Get("detailTracks:" + resolvedMovie.SourcePath); exists {
 			key += ":tracks:" + snapshot.(trackSnapshot).tag
 		}

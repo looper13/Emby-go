@@ -29,9 +29,11 @@ type DailyWriter struct {
 	console io.Writer
 	now     func() time.Time
 
-	day    string // 当前已打开文件对应的日期
-	file   *os.File
-	failed string // 最近一次失败的日期：同一天内不再重试，避免反复告警刷屏
+	day        string // 当前已打开文件对应的日期
+	dayYear    int    // 当前已打开文件对应的年份，用于免格式化判断同日
+	dayYearDay int    // 当前已打开文件对应的年内日序
+	file       *os.File
+	failed     string // 最近一次失败的日期：同一天内不再重试，避免反复告警刷屏
 
 	retentionDays int
 	purgedDay     string
@@ -69,11 +71,16 @@ func (w *DailyWriter) Write(p []byte) (int, error) {
 
 func (w *DailyWriter) writeFile(p []byte) {
 	now := w.now()
-	day := now.Format(dailyLayout)
+	// 已打开文件且未跨天时复用缓存的 day 字符串；否则格式化一次（也覆盖失败后重试判断）。
+	sameDay := w.file != nil && now.Year() == w.dayYear && now.YearDay() == w.dayYearDay
+	day := w.day
+	if !sameDay {
+		day = now.Format(dailyLayout)
+	}
 	if w.failed == day {
 		return
 	}
-	if w.file == nil || w.day != day {
+	if !sameDay {
 		if err := w.open(day); err != nil {
 			w.failed = day
 			fmt.Fprintf(w.console, "[warn] 日志文件不可写，已降级为仅控制台输出: %v\n", err)
@@ -93,6 +100,8 @@ func (w *DailyWriter) writeFile(p []byte) {
 }
 
 // open 打开（不存在则创建）当天日志文件，并关闭前一天的文件。
+// open 打开（不存在则创建）当天日志文件并记录其年月日序，同时关闭前一天的文件。
+// day 是 YYYY-MM-DD 格式的日期字符串；打开失败时保持原文件句柄并返回错误。
 func (w *DailyWriter) open(day string) error {
 	if err := os.MkdirAll(w.dir, 0o755); err != nil {
 		return err
@@ -112,6 +121,13 @@ func (w *DailyWriter) open(day string) error {
 		_ = w.file.Close()
 	}
 	w.file, w.day = f, day
+	if now := w.now(); now.Format(dailyLayout) == day {
+		w.dayYear, w.dayYearDay = now.Year(), now.YearDay()
+	} else {
+		// 兼容测试中注入非当前时钟或手动指定日期的场景。
+		parsed, _ := time.Parse(dailyLayout, day)
+		w.dayYear, w.dayYearDay = parsed.Year(), parsed.YearDay()
+	}
 	return nil
 }
 

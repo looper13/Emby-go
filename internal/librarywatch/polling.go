@@ -127,7 +127,8 @@ func readTreeSnapshot(ctx context.Context, root string) (treeSnapshot, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("媒体库路径不是目录: %s", root)
 	}
-	snapshot := make(treeSnapshot)
+	// 快照 map 只在读取完成后替换，分配时预估常见规模以减少扩容。
+	snapshot := make(treeSnapshot, 256)
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -152,21 +153,36 @@ func readTreeSnapshot(ctx context.Context, root string) (treeSnapshot, error) {
 	return snapshot, nil
 }
 
+// diffTreeSnapshots 比较前后两次目录快照并返回按路径排序的文件系统事件。
+// 无变化时直接返回 nil，不分配事件切片或 map；只有首次检测到差异时才惰性创建 changes map。
 func diffTreeSnapshots(previous, current treeSnapshot) []fsnotify.Event {
-	changes := make(map[string]fsnotify.Op)
+	var changes map[string]fsnotify.Op
+	record := func(path string, op fsnotify.Op) {
+		if changes == nil {
+			changes = make(map[string]fsnotify.Op)
+		}
+		if existing, ok := changes[path]; ok {
+			changes[path] = existing | op
+		} else {
+			changes[path] = op
+		}
+	}
 	for path, before := range previous {
 		after, exists := current[path]
 		if !exists || before.Mode.IsDir() != after.Mode.IsDir() {
-			changes[path] = fsnotify.Remove
+			record(path, fsnotify.Remove)
 		}
 	}
 	for path, after := range current {
 		before, exists := previous[path]
 		if !exists || before.Mode.IsDir() != after.Mode.IsDir() {
-			changes[path] |= fsnotify.Create
+			record(path, fsnotify.Create)
 		} else if !after.Mode.IsDir() && before != after {
-			changes[path] = fsnotify.Write
+			record(path, fsnotify.Write)
 		}
+	}
+	if len(changes) == 0 {
+		return nil
 	}
 	events := make([]fsnotify.Event, 0, len(changes))
 	for path, operation := range changes {

@@ -61,16 +61,10 @@ func (s *Store) MovieMetadataVersion(id int64) string {
 	if v, ok := s.movieVersions.Load(id); ok {
 		n = v.(*atomic.Uint64).Load()
 	}
-	libraryID, ok := s.movieLibraries.Load(id)
-	if !ok {
-		var lib int64
-		if err := s.db.QueryRow("SELECT library_id FROM movies WHERE id=?", id).Scan(&lib); err == nil {
-			libraryID, _ = s.movieLibraries.LoadOrStore(id, lib)
-		}
-	}
+	lib, found := s.MovieLibraryID(id)
 	var libraryVersion uint64
-	if libraryID != nil {
-		if version, ok := s.libraryMovieVersions.Load(libraryID.(int64)); ok {
+	if found {
+		if version, ok := s.libraryMovieVersions.Load(lib); ok {
 			libraryVersion = version.(*atomic.Uint64).Load()
 		}
 	}

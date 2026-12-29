@@ -289,7 +289,69 @@ func loadManifest(r *os.Root, name string) (Manifest, error) {
 	}
 	return m, validate(m, name)
 }
+
+// actorResolveCacheLimit 限制包级 Resolve 缓存的最大条目数。
+const actorResolveCacheLimit = 2048
+
+type resolveFileStamp struct {
+	size    int64
+	modTime int64
+	missing bool
+}
+
+type actorResolveCacheEntry struct {
+	layout    resolveFileStamp
+	manifest  resolveFileStamp
+	image     resolveFileStamp
+	imageRel  string
+	path, tag string
+}
+
+// resolveCache 是包级 Resolve 结果缓存：library.go 每次调用 actorassets.New 都会新建 Store，
+// 因此缓存必须放在包级才能跨请求复用。仅缓存校验成功的结果；命中前通过 os.Stat 比对
+// layout.json、actor.json 与图片文件的大小和修改时间，任一变化立即失效重算。
+var resolveCache = struct {
+	mu      sync.Mutex
+	entries map[string]actorResolveCacheEntry
+}{entries: make(map[string]actorResolveCacheEntry)}
+
+// statResolveFile 返回文件的缓存校验戳；文件不存在时返回 missing=true 的戳而不报错，
+// 因为 validateLayout 允许 layout.json 不存在。其它 stat 错误同样返回 missing=true，
+// 使后续完整校验路径去给出精确错误。
+func statResolveFile(path string) resolveFileStamp {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return resolveFileStamp{missing: true}
+	}
+	return resolveFileStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
+}
+
+// Resolve 返回指定演员已发布头像的磁盘绝对路径与 16 字符内容标签（SHA256 前 16 位）。
+// name 为演员身份名（会做 Key 归一化生成目录）。缓存命中时以三次 os.Stat 替代读取并
+// SHA256 校验整张图片；任何元数据、layout 或图片大小/mtime 变化都会触发完整重新校验。
+// 失败时不缓存错误，原样返回 OpenRoot、layout、manifest、hash 或图片解码错误。
 func (s *Store) Resolve(name string) (string, string, error) {
+	dirKey := s.Dir
+	if abs, err := filepath.Abs(s.Dir); err == nil {
+		dirKey = abs
+	}
+	cacheKey := filepath.Clean(dirKey) + "\x00" + name
+	manifestRel := filepath.Join(PersonDir(name), "actor.json")
+	layoutPath := filepath.Join(s.Dir, "layout.json")
+	manifestPath := filepath.Join(s.Dir, manifestRel)
+
+	layoutStamp := statResolveFile(layoutPath)
+	manifestStamp := statResolveFile(manifestPath)
+
+	resolveCache.mu.Lock()
+	if entry, ok := resolveCache.entries[cacheKey]; ok &&
+		entry.layout == layoutStamp && entry.manifest == manifestStamp &&
+		statResolveFile(filepath.Join(s.Dir, entry.imageRel)) == entry.image {
+		resolveCache.mu.Unlock()
+		return entry.path, entry.tag, nil
+	}
+	resolveCache.mu.Unlock()
+
 	r, err := os.OpenRoot(s.Dir)
 	if err != nil {
 		return "", "", err
@@ -298,7 +360,35 @@ func (s *Store) Resolve(name string) (string, string, error) {
 	if err := validateLayout(r); err != nil {
 		return "", "", err
 	}
-	return s.resolve(r, name)
+	path, tag, err := s.resolve(r, name)
+	if err != nil {
+		return "", "", err
+	}
+	// 通过 filepath.Rel 从已校验的绝对路径还原相对路径（tag 只是 hash 前缀，不能反推文件名），
+	// 确保缓存 stat 的正是刚才通过哈希校验的图片文件。
+	rel, relErr := filepath.Rel(s.Dir, path)
+	if relErr != nil {
+		return path, tag, nil
+	}
+	entry := actorResolveCacheEntry{
+		layout:   statResolveFile(layoutPath),
+		manifest: statResolveFile(manifestPath),
+		image:    statResolveFile(filepath.Join(s.Dir, rel)),
+		imageRel: rel,
+		path:     path,
+		tag:      tag,
+	}
+	resolveCache.mu.Lock()
+	if len(resolveCache.entries) >= actorResolveCacheLimit {
+		// 简单有界淘汰：达到上限时移除一个任意键，避免维护全局 LRU 链表的开销。
+		for existing := range resolveCache.entries {
+			delete(resolveCache.entries, existing)
+			break
+		}
+	}
+	resolveCache.entries[cacheKey] = entry
+	resolveCache.mu.Unlock()
+	return path, tag, nil
 }
 
 func (s *Store) resolve(r *os.Root, name string) (string, string, error) {

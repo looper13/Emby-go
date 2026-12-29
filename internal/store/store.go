@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -38,21 +39,34 @@ type storeState struct {
 	movieEpoch           string
 	actorVersion         atomic.Uint64
 	accessRevision       atomic.Uint64
-	versionMu            sync.RWMutex
-	libraryVersions      map[string]int64
-	itemFavoritesMu      sync.RWMutex
-	itemFavorites        map[string]bool
-	itemFavoriteVersion  atomic.Uint64
-	searchCounts         searchCountCache
+	// credentialRevision 在令牌/API key/用户账号变更时递增，使 authEntries 立即失效。
+	credentialRevision  atomic.Uint64
+	authMu              sync.Mutex
+	authEntries         map[string]authCacheEntry
+	adminUser           User
+	adminUserValid      bool
+	accessPolicyMu      sync.Mutex
+	accessPolicies      map[int64]accessPolicyCacheEntry
+	versionMu           sync.RWMutex
+	libraryVersions     map[string]int64
+	itemFavoritesMu     sync.RWMutex
+	itemFavorites       map[string]bool
+	itemFavoriteVersion atomic.Uint64
+	searchCounts        searchCountCache
 	// playbackStates stores the latest in-memory progress and its flush frontier.
 	playbackMu            sync.Mutex
 	playbackWriteMu       sync.Mutex
 	playbackStates        map[playbackKey]*playbackState
 	playbackFlushInterval time.Duration
 	// featuresReady 在首次倒排特征回填结束时关闭（见 Open）。
-	featuresReady chan struct{}
+	featuresReady  chan struct{}
 	featuresUrgent atomic.Bool
 	featuresCancel context.CancelFunc
+	// settingsMu 保护 settingsCache/settingsLoaded，并在 SetSetting/DeleteSetting 写库期间持有，
+	// 保证缓存更新顺序与数据库提交顺序一致。
+	settingsMu     sync.Mutex
+	settingsCache  map[string]string
+	settingsLoaded bool
 	// visibleCount/visibleVersion 可见影片数缓存（见 visibleMovieCount）。
 	visibleCount   atomic.Int64
 	visibleVersion atomic.Int64
@@ -228,10 +242,15 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	_, _ = db.Exec("ALTER TABLE userdata ADD COLUMN last_stopped_ticks INTEGER DEFAULT -1")
-	_, _ = db.Exec("ALTER TABLE userdata ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
-	_, _ = db.Exec("ALTER TABLE userdata ADD COLUMN likes INTEGER NOT NULL DEFAULT 0")
-	_, _ = db.Exec("ALTER TABLE userdata ADD COLUMN hide_from_resume INTEGER NOT NULL DEFAULT 0")
+	if err := ensureColumns(db, "userdata", []columnDef{
+		{"last_stopped_ticks", "INTEGER DEFAULT -1"},
+		{"is_favorite", "INTEGER NOT NULL DEFAULT 0"},
+		{"likes", "INTEGER NOT NULL DEFAULT 0"},
+		{"hide_from_resume", "INTEGER NOT NULL DEFAULT 0"},
+	}); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := s.migrateUsers(); err != nil {
 		db.Close()
 		return nil, err
@@ -244,25 +263,35 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN landscape_path TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN backdrop_paths TEXT NOT NULL DEFAULT '[]'")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN trailer_url TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN cover_url TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN collection TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN official_rating TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN sortname TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN taglines TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN provider_id TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN additional_parts TEXT NOT NULL DEFAULT '[]'")
+	if err := ensureColumns(db, "movies", []columnDef{
+		{"landscape_path", "TEXT"},
+		{"backdrop_paths", "TEXT NOT NULL DEFAULT '[]'"},
+		{"trailer_url", "TEXT"},
+		{"cover_url", "TEXT"},
+		{"collection", "TEXT"},
+		{"official_rating", "TEXT"},
+		{"sortname", "TEXT"},
+		{"taglines", "TEXT"},
+		{"provider_id", "TEXT"},
+		{"additional_parts", "TEXT NOT NULL DEFAULT '[]'"},
+		// 刮削结果可见性（需求 5f）：不新增 status 枚举，失败/待确认都记在这两列上。
+		{"last_scrape_at", "TEXT"},
+		{"last_scrape_error", "TEXT"},
+	}); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// 头像内容标识（Emby PrimaryImageTag）：存量库通过 ALTER 补列，新库见 init 的建表语句。
-	_, _ = db.Exec("ALTER TABLE actors ADD COLUMN avatar_tag TEXT")
-	// 刮削结果可见性（需求 5f）：不新增 status 枚举，失败/待确认都记在这两列上。
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN last_scrape_at TEXT")
-	_, _ = db.Exec("ALTER TABLE movies ADD COLUMN last_scrape_error TEXT")
+	if err := ensureColumns(db, "actors", []columnDef{{"avatar_tag", "TEXT"}}); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// 列表/详情/续播/实体聚合都按 status（+ library_id/collection）过滤，建索引避免全表扫描。
+	// idx_userdata_resume 放在 migrateUsers 之后建，避免旧库 userdata 重建（重命名换表）时丢掉索引。
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_movies_library_status ON movies(library_id,status)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_movies_status ON movies(status)")
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_movies_collection ON movies(collection)")
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_userdata_resume ON userdata(user_id,position_ticks,hide_from_resume) WHERE position_ticks > 0")
 	// 相似度倒排索引：按 (kind,value) 定位到影片，movie_id 随索引一起返回，避免回表。
 	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_movie_features_lookup ON movie_features(kind,value,movie_id)")
 	// 载入全局版本号到内存（kv 无该行时视为 0）。
@@ -442,6 +471,9 @@ func (s *Store) InitializeAdministrator(username, password string) error {
 		return err
 	}
 	_, err = s.db.Exec("INSERT INTO users(id,username,password_hash,is_administrator,created_at) VALUES(1,?,?,1,?)", username, hash, time.Now().UTC().Format(time.RFC3339))
+	if err == nil {
+		s.bumpCredentialRevision()
+	}
 	return err
 }
 
@@ -464,6 +496,9 @@ func (s *Store) AdministratorName() (string, error) {
 
 func (s *Store) SaveAccessToken(token string) error {
 	_, err := s.db.Exec("INSERT OR IGNORE INTO access_tokens(token,created_at) VALUES(?,?)", accessTokenDigest(token), time.Now().UTC().Format(time.RFC3339))
+	if err == nil {
+		s.bumpCredentialRevision()
+	}
 	return err
 }
 
@@ -506,6 +541,9 @@ func (s *Store) CreateAPIKey(name string) (APIKey, error) {
 	}
 	v := APIKey{Key: hex.EncodeToString(buf), Name: strings.TrimSpace(name), CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 	_, err := s.db.Exec("INSERT INTO api_keys(key,name,created_at) VALUES(?,?,?)", v.Key, v.Name, v.CreatedAt)
+	if err == nil {
+		s.bumpCredentialRevision()
+	}
 	return v, err
 }
 
@@ -521,6 +559,7 @@ func (s *Store) DeleteAPIKey(key string) error {
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
+	s.bumpCredentialRevision()
 	return nil
 }
 
@@ -571,6 +610,9 @@ func (s *Store) SetKV(key, value string) error {
 	return err
 }
 
+// upsertMovieSQL 按 source_path 插入或更新影片。
+// 注意：扫描全量重建（RebuildWithProgress，TestIncrementalUnchangedSurvivesRestart）要求即使
+// 业务字段未变也刷新 updated_at，因此这里不加 DO UPDATE WHERE 守卫；FTS 触发器侧已用 WHEN 守卫避免空转。
 const upsertMovieSQL = `INSERT INTO movies(library_id,source_path,file_size,file_mtime,source_protocol,source_container,number,status,nfo_path,output_dir,title,original_title,plot,year,premiered,rating,director,series,maker,label,collection,official_rating,sortname,taglines,provider_id,genres,tags,studios,poster_path,backdrop_path,landscape_path,runtime_seconds,additional_parts,created_at,updated_at,backdrop_paths,trailer_url,cover_url,television)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_path) DO UPDATE SET library_id=excluded.library_id,file_size=excluded.file_size,file_mtime=excluded.file_mtime,source_protocol=excluded.source_protocol,source_container=excluded.source_container,number=excluded.number,status=excluded.status,nfo_path=excluded.nfo_path,output_dir=excluded.output_dir,title=excluded.title,original_title=excluded.original_title,plot=excluded.plot,year=excluded.year,premiered=excluded.premiered,rating=excluded.rating,director=excluded.director,series=excluded.series,maker=excluded.maker,label=excluded.label,collection=excluded.collection,official_rating=excluded.official_rating,sortname=excluded.sortname,taglines=excluded.taglines,provider_id=excluded.provider_id,genres=excluded.genres,tags=excluded.tags,studios=excluded.studios,poster_path=excluded.poster_path,backdrop_path=excluded.backdrop_path,landscape_path=excluded.landscape_path,runtime_seconds=excluded.runtime_seconds,additional_parts=excluded.additional_parts,updated_at=excluded.updated_at,backdrop_paths=excluded.backdrop_paths,trailer_url=excluded.trailer_url,cover_url=excluded.cover_url,television=excluded.television RETURNING id`
 
@@ -578,6 +620,9 @@ func movieValues(movie Movie, size int64, mtime time.Time, now string) []any {
 	return []any{movie.LibraryID, movie.SourcePath, size, mtime.UTC().Format(time.RFC3339), movie.SourceProtocol, movie.SourceContainer, movie.Number, movie.Status, movie.NFOPath, movie.OutputDir, movie.Title, movie.OriginalTitle, movie.Plot, movie.Year, movie.Premiere, movie.Rating, movie.Director, movie.Series, movie.Maker, movie.Label, movie.Collection, movie.OfficialRating, movie.SortName, jsonText(movie.Taglines), movie.ProviderID, jsonText(movie.Genres), jsonText(movie.Tags), jsonText(movie.Studios), movie.PosterPath, movie.BackdropPath, movie.LandscapePath, movie.RuntimeSeconds, jsonText(movie.AdditionalParts), now, now, jsonText(movie.Backdrops()), movie.TrailerURL, movie.CoverURL, jsonText(movie.Television)}
 }
 
+// UpsertMovie 插入或按 source_path 更新影片，清除扫描指纹、刷新倒排特征并递增影片缓存版本。
+// m 为影片元数据，size 为源文件字节数，mtime 为源文件修改时间。
+// 返回影片 id 或数据库错误。
 func (s *Store) UpsertMovie(m Movie, size int64, mtime time.Time) (int64, error) {
 	if err := s.RequireDirectory(m.LibraryID); err != nil {
 		return 0, err
@@ -972,6 +1017,7 @@ func (s *Store) DeleteMovie(id int64) error {
 		return sql.ErrNoRows
 	}
 	s.TouchMovie(id)
+	s.movieLibraries.Delete(id)
 	return nil
 }
 
@@ -1032,7 +1078,9 @@ func (s *Store) DeleteLibrary(id int64) error {
 	}
 	for _, movieID := range ids {
 		s.TouchMovie(movieID)
+		s.movieLibraries.Delete(movieID)
 	}
+	s.bumpCredentialRevision()
 	return nil
 }
 
@@ -1217,10 +1265,28 @@ type movieOrder struct {
 }
 
 func (s *Store) searchExcluding(exclude []int64, libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, order movieOrder, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
- return s.searchExcludingContext(context.Background(), exclude, libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, order, limit, offset, officialRatings...)
+	return s.searchExcludingContext(context.Background(), exclude, libraryID, term, status, years, genre, tags, studios, person, collection, protocol, scrape, unplayed, favorite, order, limit, offset, officialRatings...)
+}
+
+// ftsOnlySearchTerm 判断 term 是否可以用 movies_search_fts 的精确短语 MATCH 单独替代 LIKE。
+// term 为搜索关键词；返回 true 的条件：至少 3 个字符（trigram 最小匹配长度）、不含 LIKE 通配符 %/_、
+// 且不含非 ASCII 的大小写字母（FTS5 trigram 对这类字符的 case folding 与 SQLite LIKE 不一致，
+// 例如 'ÄBC' 用 'äbc' 搜时 FTS 命中而 LIKE 不命中）。中文字符无大小写、ASCII 两者一致。
+func ftsOnlySearchTerm(term string) bool {
+	if utf8.RuneCountInString(term) < 3 || strings.ContainsAny(term, "%_") {
+		return false
+	}
+	for _, r := range term {
+		if r > unicode.MaxASCII && (unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // searchExcludingContext builds and executes a filtered search with context-aware count and rows queries.
+// When term is covered by the FTS trigram index (see ftsOnlySearchTerm), the redundant
+// title/original_title/number/television LIKE predicates are omitted so SQLite only probes FTS.
 func (s *Store) searchExcludingContext(ctx context.Context, exclude []int64, libraryID int64, term, status, years, genre, tags, studios, person, collection, protocol, scrape string, unplayed bool, favorite *bool, order movieOrder, limit, offset int, officialRatings ...string) ([]Movie, int, error) {
 	where := []string{}
 	args := []any{}
@@ -1290,15 +1356,24 @@ func (s *Store) searchExcludingContext(ctx context.Context, exclude []int64, lib
 		args = append(args, ScrapeConfirmPrefix+"%")
 	}
 	if term != "" {
-		if utf8.RuneCountInString(term) >= 3 && !strings.ContainsAny(term, "%_") {
+		if ftsOnlySearchTerm(term) {
 			quote := string('"')
 			escaped := strings.ReplaceAll(term, quote, quote+quote)
 			where = append(where, "movies.id IN (SELECT rowid FROM movies_search_fts WHERE movies_search_fts MATCH ?)")
 			args = append(args, quote+escaped+quote)
+		} else {
+			// 非 ASCII 大小写字母（如 Ä/É）在 FTS5 trigram 与 LIKE 中的折叠规则不同，
+			// 含 %/_ 或长度不足 3 的词也无法走 trigram，保留原 LIKE 精确过滤。
+			if utf8.RuneCountInString(term) >= 3 && !strings.ContainsAny(term, "%_") {
+				quote := string('"')
+				escaped := strings.ReplaceAll(term, quote, quote+quote)
+				where = append(where, "movies.id IN (SELECT rowid FROM movies_search_fts WHERE movies_search_fts MATCH ?)")
+				args = append(args, quote+escaped+quote)
+			}
+			where = append(where, "(title LIKE ? OR original_title LIKE ? OR number LIKE ? OR (COALESCE(television,'') <> '' AND json_extract(television,'$.title') LIKE ?))")
+			q := "%" + term + "%"
+			args = append(args, q, q, q, q)
 		}
-		where = append(where, "(title LIKE ? OR original_title LIKE ? OR number LIKE ? OR (COALESCE(television,'') <> '' AND json_extract(television,'$.title') LIKE ?))")
-		q := "%" + term + "%"
-		args = append(args, q, q, q, q)
 	}
 	if years != "" {
 		parts := strings.Split(years, ",")
@@ -1785,9 +1860,59 @@ func splitTerms(value string) []string {
 	return out
 }
 
+// featuresBackfillDone 非阻塞地判断存量影片的倒排特征回填是否已结束。
+// featuresReady 为 nil（未走 Open 初始化的实例）或未关闭时返回 false，调用方应回退到原表扫描。
+func (s *Store) featuresBackfillDone() bool {
+	if s.featuresReady == nil {
+		return false
+	}
+	select {
+	case <-s.featuresReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // distinctStrings 对可见影片某 JSON 列（genres/tags/studios）做去重。
+// 特征回填完成后改走 movie_features 倒排表（按 kind 走索引并 JOIN 用户可见影片），
+// 避免解析每部影片的 JSON 数组；回填未完成时回退原 JSON 扫描以保证结果完整。
 // collection："" 不限；"*" 限定“属于任一合集”；其它值限定具体合集。
+// 返回去重后的名称切片（按值排序）或查询错误。
 func (s *Store) distinctStrings(libraryID int64, collection, column string) ([]string, error) {
+	if kind, ok := map[string]string{"genres": FeatureGenre, "tags": FeatureTag, "studios": FeatureStudio}[column]; ok && s.featuresBackfillDone() {
+		query := `SELECT DISTINCT mf.value FROM movie_features mf
+			JOIN ` + s.userMoviesSQL() + ` movies ON movies.id=mf.movie_id
+			WHERE mf.kind=? AND movies.status IN ('success','manual')`
+		args := []any{kind}
+		if libraryID > 0 {
+			query += " AND movies.library_id=?"
+			args = append(args, libraryID)
+		}
+		if collection == "*" {
+			query += " AND COALESCE(movies.collection,'') <> ''"
+		} else if collection != "" {
+			query += " AND movies.collection=?"
+			args = append(args, collection)
+		}
+		query += " ORDER BY mf.value"
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := make([]string, 0)
+		for rows.Next() {
+			var value string
+			if err := rows.Scan(&value); err != nil {
+				return nil, err
+			}
+			if value != "" {
+				out = append(out, value)
+			}
+		}
+		return out, rows.Err()
+	}
 	query := "SELECT " + column + " FROM " + s.userMoviesSQL() + " movies WHERE status IN ('success','manual')"
 	args := []any{}
 	if libraryID > 0 {
@@ -1913,6 +2038,10 @@ var entityColumns = map[string]string{
 
 // EntityPoster returns a representative stored poster or source reference for
 // request-time artwork discovery. collection limits the scope (""/"*"/name).
+// For Genre/Tag/Studio it looks up movie_features via the case-insensitive index
+// once feature backfill is complete (preserving user-library, status and collection
+// filtering and ORDER BY id DESC fallback); otherwise or for Person it keeps the
+// original relation/JSON LIKE query. A missing poster returns ("", nil).
 func (s *Store) EntityPoster(kind, name string, libraryID int64, collection string) (string, error) {
 	from := s.userMoviesSQL() + " movies"
 	if kind == "Person" {
@@ -1922,13 +2051,13 @@ func (s *Store) EntityPoster(kind, name string, libraryID int64, collection stri
 		WHERE movies.status IN ('success','manual')`
 	args := []any{}
 	if libraryID > 0 {
-		query += " AND library_id=?"
+		query += " AND movies.library_id=?"
 		args = append(args, libraryID)
 	}
 	if collection == "*" {
-		query += " AND COALESCE(collection,'') <> ''"
+		query += " AND COALESCE(movies.collection,'') <> ''"
 	} else if collection != "" {
-		query += " AND collection=?"
+		query += " AND movies.collection=?"
 		args = append(args, collection)
 	}
 	if kind == "Person" {
@@ -1939,10 +2068,18 @@ func (s *Store) EntityPoster(kind, name string, libraryID int64, collection stri
 		if !ok {
 			return "", nil
 		}
-		query += " AND " + column + " LIKE ?"
-		args = append(args, "%\""+strings.ReplaceAll(name, `"`, "")+"\"%")
+		featureKinds := map[string]string{"Genre": FeatureGenre, "Tag": FeatureTag, "Studio": FeatureStudio}
+		if featureKind, known := featureKinds[kind]; known && s.featuresBackfillDone() {
+			// LIKE '%"name"%' 对 JSON 元素做 ASCII 大小写不敏感的精确匹配，
+			// 对应倒排表中 kind 相等且 value COLLATE NOCASE 相等。
+			query += " AND movies.id IN (SELECT movie_id FROM movie_features WHERE kind=? AND value COLLATE NOCASE=?)"
+			args = append(args, featureKind, name)
+		} else {
+			query += " AND " + column + " LIKE ?"
+			args = append(args, "%\""+strings.ReplaceAll(name, `"`, "")+"\"%")
+		}
 	}
-	query += " ORDER BY id DESC LIMIT 1"
+	query += " ORDER BY movies.id DESC LIMIT 1"
 	var path string
 	err := s.db.QueryRow(query, args...).Scan(&path)
 	if err == sql.ErrNoRows {
@@ -2241,40 +2378,6 @@ func (s *Store) RecordScheduledResult(id int64, status, message string) error {
 }
 
 // —— 设置项（刮削器等运行期配置）：只存已改过的键，缺省值由代码兜底 ——
-
-// Setting 读取一条设置；不存在时返回空串（不报错，便于「缺省走代码默认」）。
-func (s *Store) Setting(key string) (string, error) {
-	var value string
-	err := s.db.QueryRow("SELECT value FROM settings WHERE key=?", key).Scan(&value)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return value, err
-}
-
-// SetSetting 写入一条设置。
-func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	return err
-}
-
-// Settings 返回全部设置项，供管理端回显。
-func (s *Store) Settings() (map[string]string, error) {
-	rows, err := s.db.Query("SELECT key,value FROM settings")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
-		}
-		out[key] = value
-	}
-	return out, rows.Err()
-}
 
 // —— 刮削（R4）：目标选取、结果记录、头像任务候选 ——
 

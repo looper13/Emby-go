@@ -102,6 +102,22 @@ func TestAdminActorsInventory(t *testing.T) {
 	if len(get("?offset=999")["items"].([]any)) != 0 || get("?library_id=999")["total"] != float64(0) {
 		t.Fatal("empty page/library")
 	}
+	if err := app.db.SetItemFavorite(entityId("Person", "New"), true); err != nil {
+		t.Fatal(err)
+	}
+	favTrue := get("?favorite=true")
+	if favTrue["total"] != float64(1) || favTrue["items"].([]any)[0].(map[string]any)["favorite"] != true {
+		t.Fatalf("favorite=true mismatch: %v", favTrue)
+	}
+	favFalse := get("?favorite=false")
+	if favFalse["total"] != float64(2) {
+		t.Fatalf("favorite=false total mismatch: %v", favFalse)
+	}
+	for _, raw := range favFalse["items"].([]any) {
+		if raw.(map[string]any)["favorite"] != false {
+			t.Fatalf("favorite=false returned favorite=true item: %v", raw)
+		}
+	}
 	for _, query := range []string{"?library_id=-1", "?library_id=abc", "?limit=201", "?limit=0", "?offset=-1", "?status=typo"} {
 		if resp, _ := embyCall(t, ts, "GET", "/api/admin/actors"+query, token, ""); resp.StatusCode != 400 {
 			t.Fatal(query, resp.StatusCode)

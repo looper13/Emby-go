@@ -47,6 +47,9 @@ func (s *Store) ItemFavoriteVersion() string {
 	return s.movieEpoch + ":user:" + s.userKey() + ":" + strconv.FormatUint(s.itemFavoriteVersion.Load(), 10)
 }
 
+// SetItemFavorite 设置或取消非媒体条目（实体/合集等）的收藏状态。
+// 持有 itemFavoritesMu 覆盖写库与内存更新全过程，保证并发翻转时内存状态与数据库最终结果一致。
+// id 为条目复合标识，favorite 为是否收藏；数据库写入失败时返回错误且不修改内存状态。
 func (s *Store) SetItemFavorite(id string, favorite bool) error {
 	s.itemFavoritesMu.Lock()
 	defer s.itemFavoritesMu.Unlock()

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -186,4 +187,13 @@ func (s *Store) SearchMediaTypes(types []string, libraryID int64, term, years, g
 }
 func (s *Store) SearchMediaExcluding(exclude []int64, types []string, libraryID int64, term, years, genre, tags, studios, person string, unplayed bool, favorite *bool, sortBy string, desc bool, limit, offset int, ratings string) ([]Movie, int, error) {
 	return s.searchExcluding(exclude, libraryID, term, "", years, genre, tags, studios, person, "", "", "", unplayed, favorite, movieOrder{by: sortBy, desc: desc, itemTypes: types}, limit, offset, ratings)
+}
+
+// HasLocalTVEpisodes 轻量判断用户可见目录库中是否存在可见剧集（不读取影片行与 JSON 字段）。
+// ctx 为查询上下文，返回是否存在剧集及查询错误。
+func (s *Store) HasLocalTVEpisodes(ctx context.Context) (bool, error) {
+	where := `status IN ('success','manual') AND television <> 'null' AND library_id IN (SELECT id FROM ` + s.userLibrariesSQL() + ` WHERE source_type='nfo_directory')`
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM movies WHERE "+where+")").Scan(&exists)
+	return exists, err
 }

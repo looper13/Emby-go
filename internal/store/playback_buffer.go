@@ -117,7 +117,39 @@ func (s *Store) flushPlaybackKey(key playbackKey) {
 	s.playbackMu.Unlock()
 }
 
-// FlushPlayback synchronously writes all pending progress records and stops their timers.
+// persistPlaybackBatch 在 playbackWriteMu 保护下用单个事务写入一批播放进度。
+// values 为待落库的 key->progress 映射；存在性保护（EXISTS movies）与单条写入保持一致。
+// 若批量执行中途出错则回滚整批，返回错误，由调用方负责恢复未落库的 pending 记录。
+func (s *Store) persistPlaybackBatch(values map[playbackKey]playbackPending) error {
+	if len(values) == 0 {
+		return nil
+	}
+	s.playbackWriteMu.Lock()
+	defer s.playbackWriteMu.Unlock()
+	transaction, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer transaction.Rollback()
+	statement, err := transaction.Prepare("INSERT INTO userdata(user_id,movie_id,position_ticks,play_count,last_played_at,last_stopped_ticks) " +
+		"SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM movies WHERE id=?) " +
+		"ON CONFLICT(user_id,movie_id) DO UPDATE SET position_ticks=excluded.position_ticks,play_count=excluded.play_count,last_played_at=excluded.last_played_at,last_stopped_ticks=excluded.last_stopped_ticks")
+	if err != nil {
+		return err
+	}
+	defer statement.Close()
+	for key, value := range values {
+		if _, err := statement.Exec(key.userID, key.movieID, value.positionTicks, value.playCount, value.lastPlayedAt, value.stoppedTicks, key.movieID); err != nil {
+			return err
+		}
+	}
+	return transaction.Commit()
+}
+
+// FlushPlayback synchronously writes all pending progress records in one transaction
+// and stops their timers. Frontier timestamps are updated only for keys with no newer
+// pending value arriving during the batch. If the batch fails, pending values are
+// restored so no progress is lost. Returns any database write error.
 func (s *Store) FlushPlayback() error {
 	s.playbackMu.Lock()
 	s.initPlaybackBuffer()
@@ -133,21 +165,41 @@ func (s *Store) FlushPlayback() error {
 		}
 	}
 	s.playbackMu.Unlock()
-	var firstErr error
-	for key, value := range values {
-		if err := s.persistPlayback(key, &value); err != nil {
-			if firstErr == nil {
-				firstErr = err
+	if len(values) == 0 {
+		return nil
+	}
+	if err := s.persistPlaybackBatch(values); err != nil {
+		// 批量落库失败时把记录放回 pending（保留并发期间更新的更新值），不推进持久化 frontier。
+		s.playbackMu.Lock()
+		for key, value := range values {
+			state := s.playbackStates[key]
+			if state == nil {
+				continue
 			}
+			if state.pending == nil {
+				copyValue := value
+				state.pending = &copyValue
+			}
+		}
+		s.playbackMu.Unlock()
+		return err
+	}
+	now := time.Now()
+	s.playbackMu.Lock()
+	for key, value := range values {
+		state := s.playbackStates[key]
+		if state == nil {
 			continue
 		}
-		s.playbackMu.Lock()
-		state := s.playbackStates[key]
-		state.lastPersistedAt = time.Now()
+		// 批量写期间若该 key 又产生了新的 pending 心跳，不推进 lastPersistedAt，
+		// 使下一次心跳仍按原计划尽快落盘；lastPersistedPositive 对应本次实际写库值。
+		if state.pending == nil {
+			state.lastPersistedAt = now
+		}
 		state.lastPersistedPositive = value.positionTicks > 0
-		s.playbackMu.Unlock()
 	}
-	return firstErr
+	s.playbackMu.Unlock()
+	return nil
 }
 
 // overlayPlayback applies a pending progress record over SQLite data for a movie.
@@ -166,12 +218,27 @@ func (s *Store) overlayPlayback(id int64, data UserData) (UserData, bool) {
 	return data, true
 }
 
-// overlayPlaybackMap adds pending progress to every requested map entry.
+// overlayPlaybackMap 将当前用户待落库的播放进度叠加到给定影片集合上。
+// values 为影片 id -> UserData 的映射，ids 为要检查的影片 id 列表；只获取一次 playbackMu。
 func (s *Store) overlayPlaybackMap(values map[int64]UserData, ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	uid := s.UserID()
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
 	for _, id := range ids {
-		if value, ok := s.overlayPlayback(id, values[id]); ok {
-			values[id] = value
+		state := s.playbackStates[playbackKey{userID: uid, movieID: id}]
+		if state == nil || state.pending == nil {
+			continue
 		}
+		value := state.pending
+		data := values[id]
+		data.PositionTicks = value.positionTicks
+		data.PlayCount = value.playCount
+		data.LastPlayedAt = value.lastPlayedAt
+		data.StoppedTicks = value.stoppedTicks
+		values[id] = data
 	}
 }
 

@@ -70,27 +70,22 @@ func requestToken(c *gin.Context) string {
 	return token
 }
 
+// authOK 解析请求中的令牌或 API key 并校验是否为有效启用用户。
+// 有效用户写入 Gin 上下文的 accountUser 键并返回 true；无效或解析出错返回 false。
+// c 为当前 Gin 请求上下文。
 func (a *App) authOK(c *gin.Context) bool {
 	token := requestToken(c)
 	if token == "" {
 		return false
 	}
-	// Always consult the persistent credential store so logout and password
-	// changes cannot be bypassed by a warm or concurrently refilled cache.
-	user, err := a.db.TokenUser(token)
-	if err == nil {
-		c.Set("accountUser", user)
-		return true
+	// 凭据结果走进程内缓存：正常退出/改密/API key 删除会递增 credentialRevision 立即失效，
+	// 未命中负缓存 3s 避免无效 token 每次打库。
+	user, ok, err := a.db.AuthenticateCredential(token)
+	if err != nil || !ok {
+		return false
 	}
-	if key, err := a.db.HasAPIKey(token); err == nil && key {
-		user, err := a.db.User(1)
-		if err != nil || user.Disabled {
-			return false
-		}
-		c.Set("accountUser", user)
-		return true
-	}
-	return false
+	c.Set("accountUser", user)
+	return true
 }
 
 func (a *App) requireAuth(c *gin.Context) {

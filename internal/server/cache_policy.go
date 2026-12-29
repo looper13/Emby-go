@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"emby-go/internal/librarywatch"
 	"emby-go/internal/store"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -37,9 +37,24 @@ func (a *App) cacheScope(libraryID int64) string {
 	}
 	return strconv.FormatInt(libraryID, 10) + ":" + version + ":" + a.db.ActorVersion() + ":" + strconv.FormatUint(epoch, 10) + ":" + a.db.AccessVersion()
 }
+
+// responseKey 用长度前缀把多个参数编码为无歧义的缓存键。
+// 相比 json.Marshal 避免逐参数反射和额外字节切片分配；所有键值不含二进制空字节依赖。
+// kind 为键类别前缀，values 为任意可 fmt 格式化的参数，返回拼接后的唯一键字符串。
 func responseKey(kind string, values ...any) string {
-	data, _ := json.Marshal(values)
-	return kind + ":" + string(data)
+	var b strings.Builder
+	// 首段保留 kind + ":"，与 Managed.metric 按冒号切分统计分类的约定保持一致。
+	b.Grow(len(kind) + len(values)*24 + 1)
+	b.WriteString(kind)
+	b.WriteByte(':')
+	for _, value := range values {
+		s := fmt.Sprint(value)
+		b.WriteByte('|')
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+	}
+	return b.String()
 }
 func (a *App) cachedResponse(c *gin.Context, key string, ttl time.Duration, load func() ([]byte, error)) {
 	a.cachedResponseContext(c, key, ttl, func(context.Context) ([]byte, error) {

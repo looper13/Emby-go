@@ -75,13 +75,12 @@ func (a *App) adminActors(c *gin.Context) {
 		return
 	}
 	search := strings.ToLower(strings.TrimSpace(c.Query("search")))
+	favoriteParam := c.Query("favorite")
 	items := make([]adminActor, 0, limit)
 	total, ready := 0, 0
+	// 只在真正传入 favorite 过滤参数时才读取收藏映射；未过滤时仅对当前页的条目查询收藏标记，避免遍历全表逐项查询。
+	checkFavorite := favoriteParam != ""
 	for _, actor := range actors {
-		if ctx.Err() != nil {
-			c.JSON(http.StatusRequestTimeout, gin.H{"error": "演员列表读取超时，请重试"})
-			return
-		}
 		hasImage := actor.HasImage
 		if hasImage {
 			ready++
@@ -89,12 +88,17 @@ func (a *App) adminActors(c *gin.Context) {
 		if !strings.Contains(strings.ToLower(actor.Name), search) || (status == "missing" && hasImage) || (status == "ready" && !hasImage) {
 			continue
 		}
-		favorite := a.db.ItemFavorite(entityId("Person", actor.Name))
-		if value := c.Query("favorite"); value != "" && favorite != (value == "true") {
-			continue
-		}
-		if total >= offset && len(items) < limit {
-			actor.Favorite = favorite
+		if checkFavorite {
+			favorite := a.db.ItemFavorite(entityId("Person", actor.Name))
+			if favorite != (favoriteParam == "true") {
+				continue
+			}
+			if total >= offset && len(items) < limit {
+				actor.Favorite = favorite
+				items = append(items, actor)
+			}
+		} else if total >= offset && len(items) < limit {
+			actor.Favorite = a.db.ItemFavorite(entityId("Person", actor.Name))
 			items = append(items, actor)
 		}
 		total++

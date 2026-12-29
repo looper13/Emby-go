@@ -287,7 +287,27 @@ func (a *App) serveR18Cover(c *gin.Context, ctx context.Context, l store.Library
 		c.Status(http.StatusBadGateway)
 		return
 	}
-	serveR18Image(c, mime, body)
+	// 仅在成功取得图片后写入私有缓存头与派生 ETag（避免 502 响应携带 private 缓存策略或 ETag）。
+	// ETag 由稳定的源缓存 key + 变体派生，不再对整张图片字节做全量哈希。
+	variant := spec.key()
+	if variant == "" {
+		variant = "original"
+	}
+	etagSum := sha256.Sum256([]byte(key + "|" + variant))
+	tag := hex.EncodeToString(etagSum[:])
+	setPrivateImageCache(c)
+	c.Header("ETag", `"`+tag+`"`)
+	if ifNoneMatchHit(c.GetHeader("If-None-Match"), tag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Header("Content-Length", strconv.Itoa(len(body)))
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Type", mime)
+		c.Status(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, mime, body)
 }
 
 func (a *App) fetchR18Image(ctx context.Context, l store.Library, id, kind, raw, sharedKey string) (string, []byte, error) {

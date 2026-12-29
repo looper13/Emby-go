@@ -40,7 +40,40 @@ func sensitiveRequestField(key string) bool {
 		key == "cookie" || key == "setcookie" || key == "secret" || key == "clientsecret"
 }
 
+// mightContainSensitiveQuery 快速判断原始查询串是否可能包含敏感参数名。
+// 含百分号编码时保守返回 true，交给 url.Parse 解码后由 sensitiveRequestField 精确校验；
+// 否则按与 sensitiveRequestField 一致的分隔符归一化规则（去除 -/_/./空格/+）检查关键字。
+func mightContainSensitiveQuery(rawQuery string) bool {
+	if strings.ContainsRune(rawQuery, '%') {
+		return true
+	}
+	var b strings.Builder
+	b.Grow(len(rawQuery))
+	for i := 0; i < len(rawQuery); i++ {
+		c := rawQuery[i]
+		if c == '-' || c == '_' || c == '.' || c == ' ' || c == '+' {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	normalized := b.String()
+	for _, kw := range []string{"pw=", "password", "token", "apikey", "authorization", "cookie", "secret"} {
+		if strings.Contains(normalized, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func redactRequestTarget(target string) string {
+	// 快速路径：无查询串，或查询串不含任何敏感参数名时无需 Parse+Encode 重建 URL（绝大多数请求走这里）。
+	idx := strings.IndexByte(target, '?')
+	if idx < 0 || !mightContainSensitiveQuery(target[idx+1:]) {
+		return target
+	}
 	parsed, err := url.Parse(target)
 	if err != nil {
 		return strings.SplitN(target, "?", 2)[0]

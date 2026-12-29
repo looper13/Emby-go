@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -110,14 +111,56 @@ func relevant(path string) bool {
 	return imageutil.IsLocalArtwork(path)
 }
 
+// merge 将 change 合并进 pending 去重集合，保持原有语义：
+//   - 若 change 已落在某个 pending 目录事件的子树内，则忽略它；
+//   - 若 change 本身是目录事件，则删除所有落在它子树内的 pending 事件（含前缀相同但非子目录的兄弟，不误删）；
+//   - 最后写入 change 本身。
+//
+// pending 较小时直接遍历避免分配；pending 较大时先沿父目录链 O(depth) 查找覆盖它的
+// 目录事件，再按路径前缀 + 路径分隔符边界筛选需要删除的子项，避免逐个做 filepath.Rel。
 func merge(pending map[string]Change, change Change) {
 	change.Path = filepath.Clean(change.Path)
-	for path, existing := range pending {
-		if existing.Directory && within(path, change.Path) {
+	if len(pending) <= 16 || runtime.GOOS == "windows" {
+		// Windows 路径大小写不敏感，直接沿用 within（filepath.Rel 内部处理大小写）。
+		for path, existing := range pending {
+			if existing.Directory && within(path, change.Path) {
+				return
+			}
+		}
+	} else {
+		// 先检查自身是否已是 pending 目录，再沿祖先路径检查目录覆盖关系。
+		if existing, ok := pending[change.Path]; ok && existing.Directory {
 			return
 		}
-		if change.Directory && within(change.Path, path) {
-			delete(pending, path)
+		for ancestor := filepath.Dir(change.Path); ; ancestor = filepath.Dir(ancestor) {
+			if existing, ok := pending[ancestor]; ok && existing.Directory {
+				return
+			}
+			parent := filepath.Dir(ancestor)
+			if parent == ancestor {
+				break
+			}
+		}
+	}
+	if change.Directory {
+		if len(pending) <= 16 || runtime.GOOS == "windows" {
+			for path := range pending {
+				if within(change.Path, path) {
+					delete(pending, path)
+				}
+			}
+		} else {
+			// 子路径必然带有 change.Path + 分隔符前缀，粗筛后再用 within 精确确认。
+			prefix := change.Path
+			if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+				prefix += string(filepath.Separator)
+			}
+			for path := range pending {
+				if strings.HasPrefix(path, prefix) && within(change.Path, path) {
+					delete(pending, path)
+				}
+			}
+			// change.Path 本身若已在 pending 中，下面会重新赋值覆盖。
 		}
 	}
 	pending[change.Path] = change

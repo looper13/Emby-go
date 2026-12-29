@@ -119,7 +119,11 @@ DROP TABLE item_favorites_legacy;`)
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.accessRevision.Add(1)
+	return nil
 }
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
@@ -163,6 +167,9 @@ func (s *Store) TokenUser(token string) (User, error) {
 }
 func (s *Store) SaveUserToken(token string, id int64) error {
 	_, err := s.db.Exec("INSERT INTO access_tokens(token,created_at,user_id) VALUES(?,?,?)", accessTokenDigest(token), time.Now().UTC().Format(time.RFC3339), id)
+	if err == nil {
+		s.bumpCredentialRevision()
+	}
 	return err
 }
 func (s *Store) CreateUser(name, password string) (User, error) {
@@ -215,7 +222,11 @@ func (s *Store) EditUser(id int64, name, password string, disabled bool) error {
 	if _, err = tx.Exec("DELETE FROM access_tokens WHERE user_id=?", id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpCredentialRevision()
+	return nil
 }
 func (s *Store) DeleteUser(id int64) error {
 	if id == 1 {
@@ -242,7 +253,7 @@ func (s *Store) DeleteUser(id int64) error {
 		return err
 	}
 	s.clearPlaybackUser(id)
-	s.accessRevision.Add(1)
+	s.bumpCredentialRevision()
 	return nil
 }
 
@@ -270,5 +281,9 @@ func (s *Store) changeCredentials(name, current, password string) error {
 	if _, err = tx.Exec("DELETE FROM access_tokens WHERE user_id=?", s.UserID()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpCredentialRevision()
+	return nil
 }

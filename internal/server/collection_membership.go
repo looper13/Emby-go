@@ -1,9 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -60,7 +62,14 @@ func (a *App) itemCollections(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	stats, err := a.db.CollectionStats(a.collectionMinMovies())
+	// 全库合集聚合按库/访问版本缓存 15s，避免详情页的 /Collections 请求反复执行全表 GROUP BY。
+	minMovies := a.collectionMinMovies()
+	cacheKey := responseKey("itemcollections", a.cacheScope(0), a.db.ItemFavoriteVersion(), minMovies, movie.Collection)
+	if raw, ok := a.imgMeta.Get(cacheKey); ok {
+		c.Data(http.StatusOK, "application/json", raw)
+		return
+	}
+	stats, err := a.db.CollectionStats(minMovies)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "item data unavailable"})
 		return
@@ -68,6 +77,9 @@ func (a *App) itemCollections(c *gin.Context) {
 	items := make([]gin.H, 0, 1)
 	if stat, ok := stats[movie.Collection]; movie.Collection != "" && ok {
 		items = append(items, a.boxsetItemFrom(movie.Collection, stat))
+	}
+	if body, err := json.Marshal(gin.H{"Items": items, "TotalRecordCount": len(items), "StartIndex": 0}); err == nil {
+		a.imgMeta.Set(cacheKey, body, 15*time.Second)
 	}
 	c.JSON(http.StatusOK, gin.H{"Items": items, "TotalRecordCount": len(items), "StartIndex": 0})
 }

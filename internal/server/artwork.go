@@ -73,6 +73,9 @@ func cloneArtworkTags(tags map[string]string) map[string]string {
 	return cloned
 }
 
+// resolved 返回缓存的解析结果视图；tags 克隆一份供后续校验，images 切片入库后不可变故只读共享。
+// 调用方随后通过 artworkResolutionValid 对 tag 做一次进程内 posterTag 校验（posterTag 自身有缓存），
+// 兼顾外部文件 mtime 变更时的即时可见性与低分配开销。
 func (cache *artworkCache) resolved(key artworkResolutionKey, now time.Time) (artworkResolution, bool) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
@@ -85,7 +88,6 @@ func (cache *artworkCache) resolved(key artworkResolutionKey, now time.Time) (ar
 	}
 	entry.used = now
 	cache.resolutions[key] = entry
-	entry.images = cloneArtworkPaths(entry.images)
 	entry.tags = cloneArtworkTags(entry.tags)
 	return entry, true
 }
@@ -278,7 +280,9 @@ func (a *App) resolveMovieArtwork(movie store.Movie, backdrops bool) store.Movie
 		itemType: movie.ItemType(), status: movie.Status, manualPoster: manualPoster, manualLandscape: manualLandscape, manualStills: manualStills,
 	}
 	artwork := a.artworkCache()
-	if resolution, ok := artwork.resolved(resolutionKey, time.Now()); ok && a.diskVersion(directory) == version && a.artworkResolutionValid(resolution) {
+	// directory version 已在 key 中（显式失效会递增或清 resolutions），无需重复调用 diskVersion；
+	// 保留 artworkResolutionValid 的 posterTag 校验以捕获外部直接替换文件 mtime 的变化。
+	if resolution, ok := artwork.resolved(resolutionKey, time.Now()); ok && a.artworkResolutionValid(resolution) {
 		movie.PosterPath, movie.LandscapePath = resolution.images.Poster, resolution.images.Landscape
 		movie.BackdropPath, movie.BackdropPaths = resolution.images.Backdrop, resolution.images.Backdrops
 		return movie

@@ -204,15 +204,16 @@ func (a *App) notifyUserDataChanged(userID int64, userData gin.H) {
 // wsCredentialValid checks that a client's token still resolves to its original enabled account.
 //
 // client is an authenticated connection. The method returns false for revoked, expired, disabled, or mismatched credentials.
+// Token and API-key lookups use Store.AuthenticateCredential's process-local cache: revocation and
+// disablement bump the store credential revision and invalidate cached entries immediately, so broadcasts
+// avoid per-socket SQL queries without delaying credential revocation.
 func (a *App) wsCredentialValid(client *wsClient) bool {
-	user, err := a.db.TokenUser(client.token)
-	if err == nil {
-		return user.ID == client.userID && !user.Disabled
-	}
-	valid, err := a.db.HasAPIKey(client.token)
-	if err != nil || !valid {
+	if client.token == "" {
 		return false
 	}
-	user, err = a.db.User(1)
-	return err == nil && user.ID == client.userID && !user.Disabled
+	user, ok, err := a.db.AuthenticateCredential(client.token)
+	if err != nil || !ok || user.Disabled {
+		return false
+	}
+	return user.ID == client.userID
 }

@@ -129,4 +129,43 @@ func TestCollectionMinMoviesThreshold(t *testing.T) {
 			}
 		}
 	}
+
+	// 验证收藏过滤缓存键（IsFavorite/Filters）与 /Items/:id/Collections 的收藏版本号。
+	if resp, _ := call("POST", "/Users/1/FavoriteItems/"+boxsetID("系列A"), auth.AccessToken, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("收藏合集失败: %d", resp.StatusCode)
+	}
+	_, favTrue := get("/Users/1/Items?ParentId=boxsets&IncludeItemTypes=BoxSet&IsFavorite=true")
+	if got := favTrue["TotalRecordCount"].(float64); got != 1 {
+		t.Errorf("IsFavorite=true 合集数 = %v，期望 1", got)
+	}
+	_, favFalse := get("/Users/1/Items?ParentId=boxsets&IncludeItemTypes=BoxSet&IsFavorite=false")
+	if got := favFalse["TotalRecordCount"].(float64); got != 1 {
+		t.Errorf("IsFavorite=false 合集数 = %v，期望 1", got)
+	} else if favFalse["Items"].([]any)[0].(map[string]any)["Name"] != "孤本" {
+		t.Errorf("IsFavorite=false 返回错误合集: %v", favFalse["Items"])
+	}
+	_, favFilter := get("/Users/1/Items?ParentId=boxsets&IncludeItemTypes=BoxSet&Filters=IsFavorite")
+	if got := favFilter["TotalRecordCount"].(float64); got != 1 {
+		t.Errorf("Filters=IsFavorite 合集数 = %v，期望 1", got)
+	}
+	// /Items/:id/Collections 需立即反映收藏切换。
+	_, movies := get("/Users/1/Items?IncludeItemTypes=Movie")
+	movieID := movies["Items"].([]any)[0].(map[string]any)["Id"].(string)
+	_, collsBefore := get("/Items/" + movieID + "/Collections")
+	for _, raw := range collsBefore["Items"].([]any) {
+		item := raw.(map[string]any)
+		if item["Name"] == "系列A" && item["UserData"].(map[string]any)["IsFavorite"] != true {
+			t.Errorf("Collections 未返回收藏状态 true: %v", item)
+		}
+	}
+	if resp, _ := call("DELETE", "/Users/1/FavoriteItems/"+boxsetID("系列A"), auth.AccessToken, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("取消收藏合集失败: %d", resp.StatusCode)
+	}
+	_, collsAfter := get("/Items/" + movieID + "/Collections")
+	for _, raw := range collsAfter["Items"].([]any) {
+		item := raw.(map[string]any)
+		if item["Name"] == "系列A" && item["UserData"].(map[string]any)["IsFavorite"] != false {
+			t.Errorf("取消收藏后 Collections 仍返回旧状态: %v", item)
+		}
+	}
 }

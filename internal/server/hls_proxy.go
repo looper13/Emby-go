@@ -8,9 +8,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"emby-go/internal/store"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,9 +22,24 @@ const (
 	maxHLSResourceCount = 8192
 	maxHLSResourceBytes = 1 << 20
 	hlsProxySessionTTL  = 30 * time.Minute
+	// hlsProxyAuthCacheTTL 单个 HLS 会话内分片授权结果的短时缓存时长。
+	hlsProxyAuthCacheTTL = 5 * time.Second
 )
 
 var hlsURIAttribute = regexp.MustCompile(`URI="([^"]*)"`)
+
+// hlsProxyAuthCache 缓存一次分片授权校验得到的用户和代理设置。
+// 仅在 accessVersion、libraryVersion、movieVersion 均未变化且未超过 TTL 时复用，
+// 因此权限撤销、用户禁用、影片删除与媒体库设置修改都会立即令缓存失效。
+type hlsProxyAuthCache struct {
+	user          store.User
+	settings      proxyPlaybackSettings
+	accessVersion string
+	libraryVer    string
+	movieVer      string
+	expires       time.Time
+	valid         bool
+}
 
 // hlsProxySession scopes rewritten playlist resources to one user, item, and source.
 type hlsProxySession struct {
@@ -37,6 +54,9 @@ type hlsProxySession struct {
 	nextID        uint64
 	byteCount     int
 	resources     map[string]string
+	// authMu 保护 authCache，避免同一播放会话的并发分片请求发生数据竞争。
+	authMu    sync.Mutex
+	authCache hlsProxyAuthCache
 }
 
 // newHLSProxySession creates a bounded proxy capability and preserves its selected media source.
@@ -277,6 +297,7 @@ func isHLSResponse(resp *http.Response) bool {
 // hlsProxyResource revalidates the original user and source before proxying one playlist resource.
 // c provides item, session capability, and resource identifiers. The resource target comes only from the session.
 // It writes a proxied response or returns 404 when the capability or original source is no longer authorized.
+// 会话归属、会话过期与资源白名单每次请求都会校验；昂贵的用户/权限/媒体库查询在同一授权版本下缓存 5 秒。
 func (a *App) hlsProxyResource(c *gin.Context) {
 	item, sessionID, resourceID := c.Param("id"), c.Param("session"), c.Param("resource")
 	target, userID, ok := a.hlsProxyTarget(item, sessionID, resourceID)
@@ -284,49 +305,84 @@ func (a *App) hlsProxyResource(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	user, err := a.db.User(userID)
-	if err != nil || user.Disabled {
-		c.Status(404)
-		return
-	}
 	owner := &App{appState: a.appState, db: a.db.ForUser(userID)}
-	if !owner.canAccessItem(item) {
-		c.Status(404)
-		return
-	}
-	owner.hlsProxyMu.Lock()
-	session := owner.hlsProxySessions[sessionID]
-	var settings proxyPlaybackSettings
-	if session != nil {
-		settings.libraryID, settings.sourceURL = session.libraryID, session.sourceURL
-		settings.movieID = session.movieID
-		settings.mediaSourceID = session.mediaSourceID
-	}
-	owner.hlsProxyMu.Unlock()
-	if session == nil {
+	a.hlsProxyMu.Lock()
+	session := a.hlsProxySessions[sessionID]
+	a.hlsProxyMu.Unlock()
+	if session == nil || session.userID != userID {
 		c.Status(http.StatusNotFound)
 		return
+	}
+
+	// 版本键只读取原子计数器与进程内快照（不查 SQLite）：访问策略/用户启停变化会推进
+	// AccessVersion，媒体库配置修改推进 gversion，影片更新/删除推进 MovieMetadataVersion。
+	accessVersion := a.db.AccessVersion()
+	libraryVer := a.db.Version("g:version")
+	movieVer := a.db.MovieMetadataVersion(session.movieID)
+
+	session.authMu.Lock()
+	cached := session.authCache
+	if cached.valid && time.Now().Before(cached.expires) &&
+		cached.accessVersion == accessVersion && cached.libraryVer == libraryVer && cached.movieVer == movieVer {
+		settings := cached.settings
+		session.authMu.Unlock()
+		owner.proxyRemoteWithHLSSession(c, target, sessionID, settings)
+		return
+	}
+	session.authMu.Unlock()
+
+	settings, ok := a.authorizeHLSProxySession(owner, session, item)
+	session.authMu.Lock()
+	session.authCache = hlsProxyAuthCache{
+		settings:      settings,
+		accessVersion: accessVersion,
+		libraryVer:    libraryVer,
+		movieVer:      movieVer,
+		expires:       time.Now().Add(hlsProxyAuthCacheTTL),
+		// 失败结果不缓存，让紧随其后的重试能立即重新检查。
+		valid: ok,
+	}
+	session.authMu.Unlock()
+	if !ok {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	owner.proxyRemoteWithHLSSession(c, target, sessionID, settings)
+}
+
+// authorizeHLSProxySession 执行一次完整的 HLS 分片权限与媒体库代理设置检查。
+// owner 绑定会话所属用户的数据库视图，session 提供会话保存的来源边界，item 为请求路径中的条目 id。
+// 返回带请求头的代理设置及校验是否通过；校验失败时调用方应返回 404。
+func (a *App) authorizeHLSProxySession(owner *App, session *hlsProxySession, item string) (proxyPlaybackSettings, bool) {
+	var settings proxyPlaybackSettings
+	settings.libraryID, settings.sourceURL = session.libraryID, session.sourceURL
+	settings.movieID = session.movieID
+	settings.mediaSourceID = session.mediaSourceID
+
+	user, err := owner.db.User(session.userID)
+	if err != nil || user.Disabled {
+		return settings, false
+	}
+	if !owner.canAccessItem(item) {
+		return settings, false
 	}
 	movie, _, _, valid := owner.resolveSelectedPlaybackTarget(item, settings.mediaSourceID)
 	if !valid || !movie.IsVisible() {
-		c.Status(http.StatusNotFound)
-		return
+		return settings, false
 	}
 	if settings.movieID != 0 && settings.movieID != movie.ID {
 		selected, err := owner.db.Movie(settings.movieID)
 		if err != nil || !selected.IsVisible() || !owner.db.CanAccessLibrary(selected.LibraryID) {
-			c.Status(http.StatusNotFound)
-			return
+			return settings, false
 		}
 		movie = selected
 	}
 	if settings.libraryID != 0 {
 		library, err := owner.db.Library(settings.libraryID)
 		if err != nil || movie.LibraryID != settings.libraryID || !library.Enabled || !library.IsDirectory() || !library.ProxyEnabled {
-			c.Status(http.StatusNotFound)
-			return
+			return settings, false
 		}
 		settings.headers = library.ProxyHeaders
 	}
-	owner.proxyRemoteWithHLSSession(c, target, sessionID, settings)
+	return settings, true
 }

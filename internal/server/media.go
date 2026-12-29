@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -187,14 +188,15 @@ func (a *App) cachedMovie(id int64) (store.Movie, bool) {
 // serveImage 统一的图片响应：带 ETag/Cache-Control，按需缩放，未请求缩放则原图直出。
 // 命中 If-None-Match 时直接 304——连文件都不打开。
 func (a *App) serveImage(c *gin.Context, path string) {
-	tag := a.posterTag(path)
+	version := a.diskVersion(path)
+	tag := a.posterTagForVersion(path, version)
 	c.Header("ETag", `"`+tag+`"`)
 	setPrivateImageCache(c)
 	if ifNoneMatchHit(c.GetHeader("If-None-Match"), tag) {
 		c.Status(http.StatusNotModified)
 		return
 	}
-	if data, ok := a.thumbnail(c, path, tag); ok {
+	if data, ok := a.thumbnailVersion(c, path, tag, version); ok {
 		if c.Request.Method == http.MethodHead {
 			c.Header("Content-Type", "image/webp")
 			c.Header("Content-Length", strconv.Itoa(len(data)))
@@ -207,14 +209,61 @@ func (a *App) serveImage(c *gin.Context, path string) {
 	c.File(path)
 }
 
+// posterTagForVersion 在已知磁盘失效版本 version 的前提下返回文件的 ETag 标签。
+// 复用 posterTag 的缓存逻辑与 5 分钟（不存在时 30 秒）TTL，避免重复查询 diskVersion。
+func (a *App) posterTagForVersion(path string, version uint64) string {
+	now := time.Now()
+	a.tagMu.Lock()
+	if a.tags == nil {
+		a.tags = make(map[string]tagEntry)
+	}
+	if e, ok := a.tags[path]; ok {
+		ttl := 5 * time.Minute
+		if e.neg {
+			ttl = 30 * time.Second
+		}
+		if e.version == version && now.Sub(e.ts) < ttl {
+			a.tagMu.Unlock()
+			return e.tag
+		}
+	}
+	a.tagMu.Unlock()
+	info, err := os.Stat(path)
+	if err != nil {
+		a.tagMu.Lock()
+		if a.diskVersionLocked(cachePathKey(path)) == version {
+			a.tags[path] = tagEntry{tag: "0", ts: now, neg: true, version: version}
+			a.pruneTagsLocked(now)
+		}
+		a.tagMu.Unlock()
+		return "0"
+	}
+	stamp := strconv.FormatInt(info.ModTime().UnixNano(), 36) + ":" + strconv.FormatUint(version, 36)
+	digest := sha256.Sum256([]byte(stamp))
+	tag := hex.EncodeToString(digest[:16])
+	a.tagMu.Lock()
+	if a.diskVersionLocked(cachePathKey(path)) == version {
+		a.tags[path] = tagEntry{tag: tag, ts: now, version: version}
+		a.pruneTagsLocked(now)
+	}
+	a.tagMu.Unlock()
+	return tag
+}
+
 // thumbnail 返回按请求参数生成的缩略图；未请求缩放或生成失败时返回 false（调用方发原图）。
 // 命中顺序是内存缓存、磁盘缓存、合并后的缩放生成。
 func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
+	return a.thumbnailVersion(c, path, tag, a.diskVersion(path))
+}
+
+// thumbnailVersion 在已知 tag 与磁盘失效版本 version 时生成或读取缩略图。
+// 磁盘缓存写入放在 thumbSem 释放之后执行，避免磁盘 I/O 长时间占用 CPU 编码并发名额。
+func (a *App) thumbnailVersion(c *gin.Context, path, tag string, version uint64) ([]byte, bool) {
 	width, height, quality := imageResizeParams(c)
 	if width <= 0 && height <= 0 {
 		return nil, false
 	}
-	key := "t:" + path + ":v" + strconv.FormatUint(a.diskVersion(path), 10) + ":" + tag + ":" + strconv.Itoa(width) + "x" + strconv.Itoa(height) + ":q" + strconv.Itoa(quality)
+	key := "t:" + path + ":v" + strconv.FormatUint(version, 10) + ":" + tag + ":" + strconv.Itoa(width) + "x" + strconv.Itoa(height) + ":q" + strconv.Itoa(quality)
 	if data, ok := a.loadCachedThumbnail(key); ok {
 		return data, true
 	}
@@ -222,17 +271,19 @@ func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
 		// 限流和二次缓存检查都放在 leader 内，避免同一键的并发请求重复占用 CPU。
 		select {
 		case a.thumbSem <- struct{}{}:
-			defer func() { <-a.thumbSem }()
 		case <-ctx.Done():
 			return imageFlightResult{}, ctx.Err()
 		}
 		if data, ok := a.loadCachedThumbnail(key); ok {
+			<-a.thumbSem
 			return imageFlightResult{data: data}, nil
 		}
-		data, err := imageutil.Thumbnail(path, width, height, quality)
-		if err != nil || len(data) == 0 {
-			return imageFlightResult{}, err
+		data, encodeErr := imageutil.Thumbnail(path, width, height, quality)
+		<-a.thumbSem
+		if encodeErr != nil || len(data) == 0 {
+			return imageFlightResult{}, encodeErr
 		}
+		// 磁盘与内存缓存写入移到信号量之外，减少慢盘写入对其它缩略图编码的阻塞。
 		a.storeCachedThumbnail(key, data)
 		return imageFlightResult{data: data}, nil
 	})
@@ -248,6 +299,7 @@ func (a *App) thumbnail(c *gin.Context, path, tag string) ([]byte, bool) {
 
 // imageResizeParams 解析 Emby 客户端的缩放参数。
 // 只认尺寸类参数：只给 quality 时无法判断目标尺寸，按原图处理。
+// quality 非法（<=0 或 >100）时规范化为默认画质 82，与未传 quality 共用同一缓存键。
 func imageResizeParams(c *gin.Context) (width, height, quality int) {
 	width = queryInt(c, "maxWidth", "width")
 	height = queryInt(c, "maxHeight", "height")
@@ -265,7 +317,7 @@ func imageResizeParams(c *gin.Context) (width, height, quality int) {
 		height = 0
 	}
 	if quality < 1 || quality > 100 {
-		quality = 0 // 0 表示用内置默认画质
+		quality = 82 // 与 imageutil 的 defaultQuality 保持一致，避免 q0 与 q82 产生两份缓存
 	}
 	return width, height, quality
 }
@@ -1349,7 +1401,8 @@ func (a *App) stream(c *gin.Context) {
 		return
 	}
 	if library, err := a.db.Library(movie.LibraryID); err == nil && library.ProxyEnabled {
-		a.proxyStream(c)
+		// 直接复用已解析的 movie、raw、library 进入代理分支，不再重新查库和读 STRM。
+		a.proxyResolvedStream(c, movie, raw, library)
 		return
 	} else if err == nil {
 		raw, err = libraryPlaybackURL(c, raw, library)
@@ -1430,6 +1483,13 @@ func (a *App) proxyStream(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "library not found"})
 		return
 	}
+	a.proxyResolvedStream(c, movie, raw, library)
+}
+
+// proxyResolvedStream 使用已经鉴权并读取完成的影片、STRM 内容（raw）与媒体库配置执行上游代理。
+// c 提供请求方法、Range、User-Agent 与 MediaSourceId 查询参数；movie 提供影片 ID；
+// raw 为已验证的 HTTP(S) 媒体地址；library 为已开启代理的媒体库配置。副作用为向上游发起流式请求并写入 c 的响应。
+func (a *App) proxyResolvedStream(c *gin.Context, movie store.Movie, raw string, library store.Library) {
 	settings := playbackProxySettings(library, raw)
 	settings.movieID = movie.ID
 	settings.mediaSourceID = c.Query("MediaSourceId")

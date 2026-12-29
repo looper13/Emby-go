@@ -14,24 +14,47 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// embyCanonicalParams 是客户端常用查询参数的标准大小写；客户端可能发小写或混合大小写。
+var embyCanonicalParams = []string{
+	"UserId", "ParentId", "IncludeItemTypes", "ExcludeItemTypes", "IsFavorite", "IsHidden", "IsFolder",
+	"IsPlaceHolder", "Filters", "SortBy", "SortOrder", "SearchTerm", "StartIndex", "Limit", "EnableImages",
+	"Recursive", "Ids", "NameStartsWith", "NameStartsWithOrGreater", "NameLessThan", "Genres", "GenreIds",
+	"Tags", "TagIds", "Studios", "StudioIds", "Person", "PersonIds", "Years", "OfficialRatings", "MediaTypes",
+}
+
+var embyCanonicalLookup = func() map[string]string {
+	m := make(map[string]string, len(embyCanonicalParams)*2)
+	for _, canonical := range embyCanonicalParams {
+		m[canonical] = canonical
+		m[strings.ToLower(canonical)] = canonical
+	}
+	return m
+}()
+
+// normalizeEmbyQuery 将查询参数名统一为标准大小写；已是标准形式时不重写 RawQuery。
 func normalizeEmbyQuery(c *gin.Context) {
+	if c.Request.URL.RawQuery == "" {
+		return
+	}
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
 	if err != nil {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "查询参数编码无效"})
 		return
 	}
-	for _, canonical := range []string{"UserId", "ParentId", "IncludeItemTypes", "ExcludeItemTypes", "IsFavorite", "IsHidden", "IsFolder", "IsPlaceHolder", "Filters", "SortBy", "SortOrder", "SearchTerm", "StartIndex", "Limit", "EnableImages", "Recursive", "Ids", "NameStartsWith", "NameStartsWithOrGreater", "NameLessThan", "Genres", "GenreIds", "Tags", "TagIds", "Studios", "StudioIds", "Person", "PersonIds", "Years", "OfficialRatings", "MediaTypes"} {
-		if _, exists := query[canonical]; exists {
-			continue
-		}
-		for key, values := range query {
-			if strings.EqualFold(key, canonical) {
-				query[canonical] = values
-				break
+	changed := false
+	for key := range query {
+		lower := strings.ToLower(key)
+		if canonical, ok := embyCanonicalLookup[lower]; ok && canonical != key {
+			changed = true
+			if _, exists := query[canonical]; !exists {
+				query[canonical] = query[key]
 			}
+			delete(query, key)
 		}
 	}
-	c.Request.URL.RawQuery = query.Encode()
+	if changed {
+		c.Request.URL.RawQuery = query.Encode()
+	}
 }
 
 func favoriteFilter(c *gin.Context) *bool {

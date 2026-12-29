@@ -1,6 +1,7 @@
 package server
 
 import (
+	"container/list"
 	"errors"
 	"io/fs"
 	"os"
@@ -43,18 +44,29 @@ type seasonNFOFlight struct {
 	entry seasonNFOEntry
 }
 
+// seasonNFOCache 是按路径缓存季 NFO 元数据的并发安全 LRU 缓存。
+// 命中（read）和写入（putLocked）都会把元素移到 order 链表头部，淘汰只需弹出尾部，复杂度 O(1)。
 type seasonNFOCache struct {
 	mu      sync.Mutex
 	max     int
 	entries map[string]seasonNFOEntry
+	lru     map[string]*list.Element // path -> order 中的 *list.Element，值为 string 路径
+	order   *list.List
 	flights map[seasonNFOKey]*seasonNFOFlight
 }
 
+// newSeasonNFOCache 创建容量上限为 max 的季 NFO 缓存；max 小于 1 时按 1 处理。
 func newSeasonNFOCache(max int) *seasonNFOCache {
 	if max < 1 {
 		max = 1
 	}
-	return &seasonNFOCache{max: max, entries: make(map[string]seasonNFOEntry), flights: make(map[seasonNFOKey]*seasonNFOFlight)}
+	return &seasonNFOCache{
+		max:     max,
+		entries: make(map[string]seasonNFOEntry),
+		lru:     make(map[string]*list.Element),
+		order:   list.New(),
+		flights: make(map[seasonNFOKey]*seasonNFOFlight),
+	}
 }
 
 func cloneSeasonMeta(meta nfo.MovieMeta) nfo.MovieMeta {
@@ -63,6 +75,9 @@ func cloneSeasonMeta(meta nfo.MovieMeta) nfo.MovieMeta {
 	return meta
 }
 
+// read 读取 path 对应的季 NFO；命中且指纹/版本一致且未过期时直接返回并提升 LRU 热度，
+// 否则合并并发请求（singleflight）执行 load 并写入缓存。stamp、version 用于失效校验，
+// now 为当前时间，load 为实际读取函数。返回元数据副本及可能的加载错误。
 func (cache *seasonNFOCache) read(path string, stamp seasonNFOStamp, version uint64, now time.Time, load func() (nfo.MovieMeta, error)) (nfo.MovieMeta, error) {
 	key := seasonNFOKey{path: path, stamp: stamp, version: version}
 	for {
@@ -71,10 +86,13 @@ func (cache *seasonNFOCache) read(path string, stamp seasonNFOStamp, version uin
 			if !entry.errOrExpired(now) {
 				entry.used = now
 				cache.entries[path] = entry
+				if element := cache.lru[path]; element != nil {
+					cache.order.MoveToFront(element)
+				}
 				cache.mu.Unlock()
 				return cloneSeasonMeta(entry.meta), entry.err
 			}
-			delete(cache.entries, path)
+			cache.removeEntryLocked(path)
 		}
 		if flight := cache.flights[key]; flight != nil {
 			done := flight.done
@@ -105,31 +123,44 @@ func (entry seasonNFOEntry) errOrExpired(now time.Time) bool {
 	return now.Sub(entry.loaded) >= seasonNFOErrorTTL
 }
 
+// removeEntryLocked 同时从 map 与 LRU 链表中移除 path；调用方须持有 cache.mu。
+func (cache *seasonNFOCache) removeEntryLocked(path string) {
+	delete(cache.entries, path)
+	if element := cache.lru[path]; element != nil {
+		cache.order.Remove(element)
+		delete(cache.lru, path)
+	}
+}
+
+// putLocked 写入 path 的缓存条目并维护 O(1) LRU 顺序与容量上限；调用方须持有 cache.mu。
 func (cache *seasonNFOCache) putLocked(path string, entry seasonNFOEntry) {
-	if _, exists := cache.entries[path]; !exists && len(cache.entries) >= cache.max {
-		oldest := ""
-		for candidate, current := range cache.entries {
-			if oldest == "" || current.used.Before(cache.entries[oldest].used) {
-				oldest = candidate
+	if element, exists := cache.lru[path]; exists {
+		cache.order.MoveToFront(element)
+	} else {
+		cache.lru[path] = cache.order.PushFront(path)
+		for len(cache.entries) >= cache.max {
+			back := cache.order.Back()
+			if back == nil {
+				break
 			}
-		}
-		if oldest != "" {
-			delete(cache.entries, oldest)
+			cache.removeEntryLocked(back.Value.(string))
 		}
 	}
 	cache.entries[path] = entry
 }
 
+// deleteMatching 删除所有满足 matches 的路径缓存（清库等低频操作可遍历链表）。
 func (cache *seasonNFOCache) deleteMatching(matches func(string) bool) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	for path := range cache.entries {
 		if matches(path) {
-			delete(cache.entries, path)
+			cache.removeEntryLocked(path)
 		}
 	}
 }
 
+// len 返回当前缓存条目数量。
 func (cache *seasonNFOCache) len() int {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()

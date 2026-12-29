@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"emby-go/internal/nfo"
 	"emby-go/internal/store"
@@ -235,6 +238,24 @@ func queryParam(c *gin.Context, keys ...string) string {
 	return ""
 }
 
+// cachedHasLocalTVEpisodes 判断用户可见目录库中是否存在剧集条目（10s 进程内缓存）。
+// 结果只反映全局/库版本变化，避免根级 /Items 请求为确认「无剧集」而全量扫描剧集行。
+func (a *App) cachedHasLocalTVEpisodes() bool {
+	key := "hasLocalTV:" + a.cacheScope(0)
+	if raw, ok := a.imgMeta.Get(key); ok {
+		return string(raw) == "1"
+	}
+	// 用参数化子查询走 userLibrariesSQL，与 TVEpisodes 的可见范围（status 可见 + 目录来源库 + 用户授权）保持一致。
+	exists, err := a.db.HasLocalTVEpisodes(context.Background())
+	has := err == nil && exists
+	val := "0"
+	if has {
+		val = "1"
+	}
+	a.imgMeta.Set(key, []byte(val), 10*time.Second)
+	return has
+}
+
 // Intercept local hierarchy scopes before the movie-only compatibility path.
 // 电影和本地电视条目在分页前统一排序。
 func (a *App) televisionItems(c *gin.Context) bool {
@@ -324,6 +345,11 @@ func (a *App) televisionItems(c *gin.Context) bool {
 			return false
 		}
 	}
+	// 无 ParentId/SeriesId/SeasonId 时，先做一次轻量 EXISTS 判断（带 10s 进程内缓存），
+	// 避免普通纯电影库每次 /Items 都全表加载 TVEpisodes（42 列 + JSON 解析）才发现为空。
+	if parent == "" && !a.cachedHasLocalTVEpisodes() {
+		return false
+	}
 	eps, err := a.db.TVEpisodes(lib, path)
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -411,9 +437,10 @@ func (a *App) televisionItems(c *gin.Context) bool {
 			return true
 		}
 		total += count
+		// 批量取回当前页影片的 UserData（替代逐条 db.Data 的 N+1 查询）。
+		movieDataMap, _ := a.db.DataFor(movieIDs(ms))
 		for _, m := range ms {
-			d, _ := a.db.Data(m.ID)
-			out = append(out, a.embyItemDetail(m, d, c))
+			out = append(out, a.embyItemDetail(m, movieDataMap[m.ID], c))
 		}
 	}
 	sortMediaItems(c, out)
@@ -568,6 +595,12 @@ func (a *App) televisionNextUpCandidates(c *gin.Context, libraryID int64, path s
 	if err != nil {
 		return nil
 	}
+	return a.nextUpFromEpisodes(c, eps)
+}
+
+// nextUpFromEpisodes 从已加载的剧集列表计算每部剧集系列的下一集候选（供 preload 与常规查询共用）。
+// eps 为同库或同剧集的剧集列表；返回过滤后的下一集 DTO 列表。
+func (a *App) nextUpFromEpisodes(c *gin.Context, eps []store.Movie) []gin.H {
 	data, err := a.db.DataFor(movieIDs(eps))
 	if err != nil {
 		return nil
@@ -603,8 +636,21 @@ func (a *App) televisionNextUpCandidates(c *gin.Context, libraryID int64, path s
 	}
 	return out
 }
+
+// nextUpFilterQuery 提取影响 NextUp 过滤与排序的查询参数（去掉 StartIndex/Limit），供缓存键复用。
+func nextUpFilterQuery(c *gin.Context) string {
+	q := c.Request.URL.Query()
+	q.Del("StartIndex")
+	q.Del("startindex")
+	q.Del("Limit")
+	q.Del("limit")
+	return q.Encode()
+}
+
 func (a *App) televisionNextUp(c *gin.Context) bool {
 	lib, path := int64(0), ""
+	// preload 仅在 SeriesId 分支一次性取回剧集列表，随后直接复用，避免 TVFolderEpisodes 后再全量查一遍。
+	var preload []store.Movie
 	if raw := c.Query("SeriesId"); raw != "" {
 		if !strings.HasPrefix(raw, "tv-") {
 			return false
@@ -614,11 +660,12 @@ func (a *App) televisionNextUp(c *gin.Context) bool {
 			c.JSON(404, gin.H{"error": "series not found"})
 			return true
 		}
-		if _, err := a.db.TVFolderEpisodes(raw); err != nil {
+		eps, err := a.db.TVEpisodes(l, p)
+		if err != nil || len(eps) == 0 {
 			c.JSON(404, gin.H{"error": "series not found"})
 			return true
 		}
-		lib, path = l, p
+		preload, lib, path = eps, l, p
 	} else if raw := c.Query("ParentId"); raw != "" {
 		lib, _ = parseParentScope(raw)
 		l, err := a.db.Library(lib)
@@ -626,8 +673,25 @@ func (a *App) televisionNextUp(c *gin.Context) bool {
 			return false
 		}
 	}
-	out := a.televisionNextUpCandidates(c, lib, path)
+	// 缓存分页前的完整候选集（按用户数据版本与查询条件键控），分页参数变化可直接复用。
+	cacheKey := responseKey("nextup", a.cacheScope(lib), a.db.UserDataVersion(), lib, path, nextUpFilterQuery(c))
+	if raw, ok := a.imgMeta.Get(cacheKey); ok {
+		var all []gin.H
+		if err := json.Unmarshal(raw, &all); err == nil {
+			writeMediaItems(c, all, len(all))
+			return true
+		}
+	}
+	var out []gin.H
+	if preload != nil {
+		out = a.nextUpFromEpisodes(c, preload)
+	} else {
+		out = a.televisionNextUpCandidates(c, lib, path)
+	}
 	sortMediaItems(c, out)
+	if raw, err := json.Marshal(out); err == nil {
+		a.imgMeta.Set(cacheKey, raw, 10*time.Second)
+	}
 	writeMediaItems(c, out, len(out))
 	return true
 }

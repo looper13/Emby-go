@@ -634,8 +634,8 @@ func (a *App) adminItems(c *gin.Context) {
 		}
 		query.RandomSeed = uint32(seed)
 	}
-	key := responseKey("adminitems", a.cacheScope(libraryID), a.db.ScrapeVersion(libraryID), query, wallFields)
-	a.cachedResponseContext(c, key, 5*time.Second, func(ctx context.Context) ([]byte, error) {
+	key := responseKey("adminitems", a.cacheScope(libraryID), a.db.ScrapeVersion(libraryID), a.db.UserDataVersion(), query, wallFields)
+	a.cachedResponseContext(c, key, 15*time.Second, func(ctx context.Context) ([]byte, error) {
 		ms, total, err := a.db.SearchAdminContext(ctx, query)
 		if err != nil {
 			return nil, err
@@ -1068,6 +1068,11 @@ func (a *App) adminTasks(c *gin.Context) {
 }
 
 func (a *App) adminStatus(c *gin.Context) {
+	const cacheKey = "admin:status"
+	if raw, ok := a.imgMeta.Get(cacheKey); ok {
+		c.Data(200, "application/json", raw)
+		return
+	}
 	result := gin.H{}
 	for _, status := range []string{"success", "manual", "pending", "incompatible"} {
 		count, err := a.db.CountByStatus(status)
@@ -1077,7 +1082,13 @@ func (a *App) adminStatus(c *gin.Context) {
 		}
 		result[status] = count
 	}
-	c.JSON(200, result)
+	body, err := json.Marshal(result)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	a.imgMeta.Set(cacheKey, body, 3*time.Second)
+	c.Data(200, "application/json", body)
 }
 
 func (a *App) adminProbe(c *gin.Context) {

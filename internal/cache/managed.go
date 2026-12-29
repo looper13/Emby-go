@@ -34,14 +34,17 @@ type flight struct {
 // Managed separates response generations from authentication, measures lookups,
 // and collapses concurrent loads without holding a lock during I/O.
 type Managed struct {
-	backend    Cache
-	namespace  string
+	backend   Cache
+	namespace string
+	// l1 是进程内短 TTL 缓存，避免热接口每次请求都付一次 Redis 往返。
+	// key 含 generation，Clear 递增 generation 即令全部旧 L1 条目失效。
+	l1         *Memory
 	generation atomic.Uint64
 	// writeSeq lets a leader detect a backend write that completed after its first miss read.
-	writeSeq   atomic.Uint64
-	mu         sync.Mutex
-	flights    map[string]*flight
-	metrics    sync.Map
+	writeSeq atomic.Uint64
+	mu       sync.Mutex
+	flights  map[string]*flight
+	metrics  sync.Map
 }
 
 func NewManaged(backend Cache) *Managed {
@@ -49,8 +52,22 @@ func NewManaged(backend Cache) *Managed {
 	if _, err := rand.Read(id[:]); err != nil {
 		panic(err)
 	}
-	return &Managed{backend: backend, namespace: hex.EncodeToString(id[:]), flights: make(map[string]*flight)}
+	return &Managed{
+		backend: backend, namespace: hex.EncodeToString(id[:]), flights: make(map[string]*flight),
+		l1: NewMemoryBounded(512, 8<<20, 64<<20),
+	}
 }
+
+// l1TTL 计算本地 L1 条目的存活时间：不超过原 TTL，且最长 10s 以便外部直接写后端时最终收敛。
+// ttl <= 0 表示后端不主动过期，这里仍取 10s 上限。
+func l1TTL(ttl time.Duration) time.Duration {
+	const maxL1TTL = 10 * time.Second
+	if ttl <= 0 || ttl > maxL1TTL {
+		return maxL1TTL
+	}
+	return ttl
+}
+
 func (m *Managed) key(key string) string {
 	if strings.HasPrefix(key, "token:") || strings.HasPrefix(key, "apikey:") {
 		return key
@@ -85,13 +102,31 @@ func (m *Managed) Set(key string, data []byte, ttl time.Duration) {
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
-	m.backend.Set(m.key(key), data, ttl)
+	physical := m.key(key)
+	m.backend.Set(physical, data, ttl)
+	if m.l1 != nil {
+		m.l1.Set(physical, data, l1TTL(ttl))
+	}
 	m.writeSeq.Add(1)
 }
-func (m *Managed) Delete(key string) { m.backend.Delete(m.key(key)) }
+
+// Delete 同时删除指定逻辑键在共享后端与本地 L1 中的条目。
+// key 为未加命名空间的逻辑缓存键；无返回值，后端删除错误按 cache 后端约定忽略。
+func (m *Managed) Delete(key string) {
+	physical := m.key(key)
+	m.backend.Delete(physical)
+	if m.l1 != nil {
+		m.l1.Delete(physical)
+	}
+}
 
 // Clear invalidates responses only. Existing entries expire normally; no SCAN/DEL.
-func (m *Managed) Clear() { m.generation.Add(1) }
+func (m *Managed) Clear() {
+	m.generation.Add(1)
+	if m.l1 != nil {
+		m.l1.Clear()
+	}
+}
 
 // Backend 暴露底层实现，供诊断端点读取 Redis 之类的运行时状态。
 func (m *Managed) Backend() Cache { return m.backend }
@@ -104,6 +139,7 @@ func (m *Managed) Stats() map[string]Counters {
 	})
 	return out
 }
+
 // Load returns a cached value or shares one in-flight load for key.
 // ctx cancels a caller waiting on another load. key identifies the logical value,
 // ttl controls its cache lifetime, and load produces the value on a cache miss.
@@ -121,8 +157,17 @@ func (m *Managed) LoadContext(ctx context.Context, key string, ttl time.Duration
 	// Capture the physical generation before loading so invalidation racing with
 	// an old request can never publish its result into the new generation.
 	physical := m.key(key)
+	if m.l1 != nil {
+		if data, ok := m.l1.Get(physical); ok {
+			m.metric(key).hits.Add(1)
+			return data, nil
+		}
+	}
 	writeSeq := m.writeSeq.Load()
 	if data, ok := m.backend.Get(physical); ok {
+		if m.l1 != nil {
+			m.l1.Set(physical, data, l1TTL(ttl))
+		}
 		m.metric(key).hits.Add(1)
 		return data, nil
 	}
@@ -211,6 +256,9 @@ func (m *Managed) runFlight(physical, key string, ttl time.Duration, load func(c
 			// Keep the potentially slow backend write outside m.mu. The publishing
 			// flag prevents a last waiter cancellation from cancelling this write.
 			m.backend.Set(physical, data, ttl)
+			if m.l1 != nil {
+				m.l1.Set(physical, data, l1TTL(ttl))
+			}
 			m.writeSeq.Add(1)
 			m.mu.Lock()
 			pending.publishing = false

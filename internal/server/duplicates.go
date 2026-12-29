@@ -1,9 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -45,10 +47,19 @@ func (a *App) adminDuplicates(c *gin.Context) {
 		c.JSON(http.StatusOK, result)
 		return
 	}
+	// 5s 本地缓存避免频繁轮询重复跑全表 GROUP BY CTE。
+	cacheKey := responseKey("duplicates", libraryID, limit, offset, a.db.ScrapeVersion(libraryID), a.db.Version("g:version"))
+	if raw, ok := a.imgMeta.Get(cacheKey); ok {
+		c.Data(http.StatusOK, "application/json", raw)
+		return
+	}
 	result, err := a.db.DuplicateMovieGroups(c.Request.Context(), libraryID, int(limit), int(offset))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "影片查重失败"})
 		return
+	}
+	if raw, err := json.Marshal(result); err == nil {
+		a.imgMeta.Set(cacheKey, raw, 5*time.Second)
 	}
 	c.JSON(http.StatusOK, result)
 }

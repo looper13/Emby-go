@@ -85,7 +85,7 @@ func (s *Store) SaveLibraryAccessPolicy(p LibraryAccessPolicy) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.accessRevision.Add(1)
+	s.bumpCredentialRevision()
 	return nil
 }
 
@@ -93,20 +93,21 @@ func (s *Store) UserLibraries() ([]Library, error) {
 	return s.listLibraries("WHERE id IN (SELECT id FROM " + s.userLibrariesSQL() + ")")
 }
 
+// CanAccessLibrary 判断指定库对当前用户是否可见（走按版本失效的内存授权快照）。
 func (s *Store) CanAccessLibrary(id int64) bool {
-	var exists bool
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM "+s.userLibrariesSQL()+" WHERE id=?)", id).Scan(&exists)
-	return err == nil && exists
+	return s.CanAccessLibraryCached(id)
 }
 
+// CanAccessMovie 判断指定影片所属库对当前用户是否可见（走内存授权快照与影片库 id 缓存）。
 func (s *Store) CanAccessMovie(id int64) bool {
-	var exists bool
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM "+s.userMoviesSQL()+" WHERE id=?)", id).Scan(&exists)
-	return err == nil && exists
+	return s.CanAccessMovieCached(id)
 }
 
 func (s *Store) DeleteAccessToken(token string) error {
 	_, err := s.db.Exec("DELETE FROM access_tokens WHERE token=?", accessTokenDigest(token))
+	if err == nil {
+		s.bumpCredentialRevision()
+	}
 	return err
 }
 

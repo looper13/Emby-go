@@ -36,6 +36,18 @@ type audioSession struct {
 	cancel        context.CancelFunc
 	done          chan struct{}
 	touched       atomic.Int64
+	// authMu 保护 authCache；分片请求并发到达时避免竞争。
+	authMu    sync.Mutex
+	authCache audioHLSAuthCache
+}
+
+// audioHLSAuthCache 缓存一次音频 HLS 分片授权通过的状态。
+// 通过 accessVersion（含用户启停与授权策略修订）和 movieVersion（含影片元数据/库版本）失效。
+type audioHLSAuthCache struct {
+	accessVersion string
+	movieVersion  string
+	expires       time.Time
+	valid         bool
 }
 
 func playbackWorkers(cfg config.Config) int {
@@ -111,7 +123,8 @@ func (a *App) extractSubtitle(c *gin.Context, source string, index int, format s
 	key := fmt.Sprintf("%x:%d:%s", sha256.Sum256([]byte(source)), index, format)
 	a.mediaMu.Lock()
 	if a.subtitleBytes == nil {
-		a.subtitleBytes = cache.NewMemory(8)
+		// 字幕轨数量与多用户并发提取容易超过 8 条；放宽到 64 条并以 64MB 总量封顶。
+		a.subtitleBytes = cache.NewMemoryBounded(64, subtitle.MaxFileSize, 64<<20)
 	}
 	data, hit := a.subtitleBytes.Get(key)
 	a.mediaMu.Unlock()
@@ -322,6 +335,7 @@ func (a *App) startAudioPlayback(c *gin.Context) {
 			delete(a.mediaSessions, sessionID)
 			a.mediaMu.Unlock()
 			os.RemoveAll(dir)
+			forgetSessionBytes(dir)
 			release()
 			close(session.done)
 		}()
@@ -413,15 +427,82 @@ func (a *App) audioMaster(c *gin.Context) {
 	a.startAudioPlayback(c)
 }
 
+// sessionDirUsage 增量记录一个会话输出目录中已统计过的文件大小。
+// HLS 分片（.m4s / .ts）写完后不再被 FFmpeg 修改，已统计的分片无需每次 ticker 触发都重新 Info()。
+type sessionDirUsage struct {
+	sizes    map[string]int64
+	seenAt   time.Time
+	lastRead time.Time
+}
+
+// sessionUsageCache 按目录缓存增量字节统计；超过条目数上限时淘汰最久未更新的目录。
+var sessionUsageCache = struct {
+	mu    sync.Mutex
+	items map[string]*sessionDirUsage
+}{items: make(map[string]*sessionDirUsage)}
+
+// sessionBytes 返回目录内所有文件的当前字节总量。
+// 已统计过的分片直接累加缓存的大小，只对新增或大小可能变化的非分片文件调用 Info()；
+// 已被删除的文件会从累计中移除。目录不可读时返回当前已知总量（与原有 os.ReadDir 忽略错误行为一致）。
 func sessionBytes(dir string) int64 {
-	entries, _ := os.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	key := filepath.Clean(dir)
+	now := time.Now()
+	sessionUsageCache.mu.Lock()
+	defer sessionUsageCache.mu.Unlock()
+	usage := sessionUsageCache.items[key]
+	if usage == nil {
+		usage = &sessionDirUsage{sizes: make(map[string]int64), seenAt: now}
+		sessionUsageCache.items[key] = usage
+	}
+	present := make(map[string]bool, len(entries))
 	var total int64
 	for _, entry := range entries {
-		if info, err := entry.Info(); err == nil {
+		name := entry.Name()
+		present[name] = true
+		if size, ok := usage.sizes[name]; ok && isImmutableHLSSegment(name) {
+			total += size
+			continue
+		}
+		if info, statErr := entry.Info(); statErr == nil {
+			usage.sizes[name] = info.Size()
 			total += info.Size()
+		} else {
+			delete(usage.sizes, name)
+		}
+	}
+	// 清理目录里已不存在的文件记录，避免映射无限增长并反映外部清理后的真实体积。
+	for name := range usage.sizes {
+		if !present[name] {
+			delete(usage.sizes, name)
+		}
+	}
+	usage.lastRead = now
+	// 定期清理孤儿目录条目（例如进程启动早期目录被外部删除的情况）。
+	if len(sessionUsageCache.items) > 64 {
+		for k, item := range sessionUsageCache.items {
+			if now.Sub(item.lastRead) > time.Minute {
+				delete(sessionUsageCache.items, k)
+			}
 		}
 	}
 	return total
+}
+
+// isImmutableHLSSegment 判断文件名是否为 FFmpeg 生成后不再改写的 HLS 分片。
+func isImmutableHLSSegment(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".ts" || ext == ".m4s"
+}
+
+// forgetSessionBytes 在会话清理完成后移除目录的增量统计缓存。
+func forgetSessionBytes(dir string) {
+	sessionUsageCache.mu.Lock()
+	delete(sessionUsageCache.items, filepath.Clean(dir))
+	sessionUsageCache.mu.Unlock()
 }
 
 func (a *App) stopMediaSession(item, id string) {
@@ -463,6 +544,8 @@ var hlsFile = regexp.MustCompile(`^(index\.m3u8|init\.mp4|seg\d{6,}\.m4s)$`)
 // hlsResource serves one output file after revalidating its user, item, and selected source.
 // c provides the item, random session capability, and output filename.
 // It writes the file or an HTTP error when the owner or source is no longer available.
+// 会话归属与存活状态每次校验；用户禁用、权限撤销、媒体库/影片变更通过版本键立即失效，
+// 同一版本下最多 5 秒复用一次授权结果，避免每个 4 秒分片都重复查 SQLite。
 func (a *App) hlsResource(c *gin.Context) {
 	if !hlsFile.MatchString(c.Param("file")) {
 		c.Status(404)
@@ -475,19 +558,50 @@ func (a *App) hlsResource(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	user, err := a.db.User(session.userID)
+	userID := session.userID
+	scopedDB := a.db.ForUser(userID)
+	accessVersion := scopedDB.AccessVersion()
+	movieVersion := scopedDB.Version("g:version") + ":" + scopedDB.MovieMetadataVersion(session.movieID)
+
+	session.authMu.Lock()
+	cached := session.authCache
+	if cached.valid && time.Now().Before(cached.expires) && cached.accessVersion == accessVersion && cached.movieVersion == movieVersion {
+		session.authMu.Unlock()
+		session.touched.Store(time.Now().UnixNano())
+		serveAudioHLSSessionFile(c, session)
+		return
+	}
+	session.authMu.Unlock()
+
+	user, err := scopedDB.User(userID)
 	if err != nil || user.Disabled {
 		c.Status(404)
 		return
 	}
-	a = &App{appState: a.appState, db: a.db.ForUser(user.ID)}
+	scoped := &App{appState: a.appState, db: a.db.ForUser(user.ID)}
 	// 必须验证具体影片，删除的影片 ID 不能被通用身份逻辑解释成媒体库 ID。
-	movie, _, _, valid := a.resolveSelectedPlaybackTarget(session.item, session.mediaSourceID)
-	if !valid || !movie.IsVisible() || movie.ID != session.movieID || movie.LibraryID != session.libraryID {
+	movie, _, _, valid := scoped.resolveSelectedPlaybackTarget(session.item, session.mediaSourceID)
+	authorized := valid && movie.IsVisible() && movie.ID == session.movieID && movie.LibraryID == session.libraryID
+
+	session.authMu.Lock()
+	session.authCache = audioHLSAuthCache{
+		accessVersion: accessVersion,
+		movieVersion:  movieVersion,
+		expires:       time.Now().Add(hlsProxyAuthCacheTTL),
+		valid:         authorized,
+	}
+	session.authMu.Unlock()
+	if !authorized {
 		c.Status(404)
 		return
 	}
 	session.touched.Store(time.Now().UnixNano())
+	serveAudioHLSSessionFile(c, session)
+}
+
+// serveAudioHLSSessionFile 向客户端输出已通过权限校验的音频 HLS 会话文件。
+// c 提供响应写入上下文，session 提供输出目录路径。
+func serveAudioHLSSessionFile(c *gin.Context, session *audioSession) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	if strings.HasSuffix(c.Param("file"), ".m3u8") {
 		c.Header("Content-Type", "application/vnd.apple.mpegurl")

@@ -84,16 +84,25 @@ func NewRingWriter() *RingWriter {
 	return &RingWriter{ring: defaultRing, now: time.Now}
 }
 
+// Write 按行解析日志并写入环形缓冲；整批共享一次时间格式化结果，避免逐行分配。
 func (w *RingWriter) Write(p []byte) (int, error) {
 	now := w.now
 	if now == nil {
 		now = time.Now
 	}
-	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+	stamp := now().Format(time.RFC3339)
+	rest := strings.TrimRight(string(p), "\n")
+	for len(rest) > 0 {
+		var line string
+		if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
+			line, rest = rest[:idx], rest[idx+1:]
+		} else {
+			line, rest = rest, ""
+		}
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		entry := Entry{Time: now().Format(time.RFC3339), Level: "INFO", Message: redactSecrets(line)}
+		entry := Entry{Time: stamp, Level: "INFO", Message: redactLine(line)}
 		for _, field := range strings.Fields(line) {
 			switch {
 			case strings.HasPrefix(field, "time="):
@@ -120,6 +129,20 @@ func SetupTo(console io.Writer, debug bool) {
 var secretAssignment = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:password|token|secret|authorization|api_key|apikey|cookie)[a-z0-9_]*)([=:]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s&"']+)`)
 var authCredential = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[^\s,"']+`)
 var urlCredential = regexp.MustCompile(`(://)[^\s/@]+:[^\s/@]+@`)
+
+// redactionHint 覆盖 redactSecrets 三个正则可能命中的所有关键字/标记：
+// secretAssignment 必含 password/token/secret/authorization/api_key/apikey/cookie 之一，
+// authCredential 必含 bearer 或 basic，urlCredential 必含 ://。
+// 先用单次 MatchString（零字符串分配）预检，普通日志行直接跳过一次正则替换。
+var redactionHint = regexp.MustCompile(`(?i)password|token|secret|authorization|api_key|apikey|cookie|bearer|basic|://`)
+
+// redactLine 在不含敏感提示词时直接返回原行，否则执行完整脱敏。
+func redactLine(line string) string {
+	if !redactionHint.MatchString(line) {
+		return line
+	}
+	return redactSecrets(line)
+}
 
 // redactSecrets 兜底清理整行文本里可能出现的凭据（key=value 形式）。
 func redactSecrets(line string) string {

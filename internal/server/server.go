@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -213,7 +214,9 @@ func New(cfg config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	app.startLibraryMonitoring()
+	// 后台注册目录监听：registerTree 会 WalkDir 整棵树并逐个 Add watch，大库/慢盘同步执行会推迟 HTTP 端口监听。
+	// startLibraryMonitoring 内部仅更新加锁保护的 monitors map 并向 rootCtx 下的监听 goroutine 派任务，后台执行安全。
+	go app.startLibraryMonitoring()
 	return app, nil
 }
 
@@ -274,7 +277,7 @@ func newApp(cfg config.Config, cacheStore cache.Cache) (*App, error) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
-	middlewares := []gin.HandlerFunc{securityHeaders(), requestBodyLimit(), requestLogger()}
+	middlewares := []gin.HandlerFunc{securityHeaders(), gzipJSONMiddleware(), requestBodyLimit(), requestLogger()}
 	if cfg.Debug {
 		middlewares = append(middlewares, requestContentLogger())
 	}
@@ -375,6 +378,15 @@ func (a *App) routes() {
 	r.GET("/api/admin/scrape/image", a.requireAuth, a.requireAdministrator, a.bind((*App).adminScrapeImage))
 
 	admin := r.Group("/api/admin", a.requireAuth, a.adminBoundary, noStore)
+	// 管理员专用性能诊断入口：GET /api/admin/debug/pprof/{goroutine,heap,profile,...}
+	pprofGroup := admin.Group("/debug/pprof")
+	pprofGroup.GET("/", gin.WrapF(pprof.Index))
+	pprofGroup.GET("/cmdline", gin.WrapF(pprof.Cmdline))
+	pprofGroup.GET("/profile", gin.WrapF(pprof.Profile))
+	pprofGroup.POST("/symbol", gin.WrapF(pprof.Symbol))
+	pprofGroup.GET("/symbol", gin.WrapF(pprof.Symbol))
+	pprofGroup.GET("/trace", gin.WrapF(pprof.Trace))
+	pprofGroup.GET("/:name", gin.WrapF(pprof.Index))
 	admin.GET("/account", a.bind((*App).account))
 	admin.PUT("/account", a.bind((*App).updateAccount))
 	admin.GET("/users", a.bind((*App).adminUsers))
@@ -457,126 +469,125 @@ func (a *App) routes() {
 }
 
 // embyRoute 一条 Emby 兼容端点；auth 为真时挂 requireAuth。
+// embyRoute 声明一条 Emby 兼容路由。handle 接收 forRequest 解析后的请求级 App（携带用户身份），
+// 避免 handler 绑定在启动时的基础 App（userID=1）上造成跨用户串数据。
 type embyRoute struct {
-	method  string
-	path    string
-	auth    bool
-	handler gin.HandlerFunc
+	method string
+	path   string
+	auth   bool
+	handle func(*App, *gin.Context)
 }
 
-// embyRoutes 声明全部 Emby 兼容端点。路径按 PascalCase 写，注册时会额外生成
-// 全小写变体：真实 Emby 路由大小写不敏感，实测同一端点会被不同客户端以
-// /Users/... 与 /users/... 两种写法请求，而 Gin 路由是大小写敏感的。
-func (a *App) embyRoutes() []embyRoute {
-	return []embyRoute{
-		{"POST", "/Users/AuthenticateByName", false, a.authenticate},
-		{"POST", "/Users/:uid/Authenticate", false, a.authenticateByID},
-		{"GET", "/Users", true, a.users},
-		{"GET", "/Users/Public", false, a.publicUsers},
-		{"GET", "/Users/Me", true, a.me},
-		{"GET", "/Users/:uid", true, a.userByID},
-		{"GET", "/Users/:uid/Items/Latest", true, a.latest},
-		{"GET", "/Users/:uid/Suggestions", true, a.suggestions},
-		{"GET", "/System/Info/Public", false, a.publicInfo},
-		{"GET", "/System/Info", true, a.info},
-		{"GET", "/System/Configuration", true, a.configuration},
-		{"GET", "/System/Endpoint", true, a.endpoint},
-		{"GET", "/System/Ping", false, a.ping},
-		{"POST", "/System/Ping", false, a.ping},
-		{"GET", "/embywebsocket", true, a.embyWebSocket},
-		{"POST", "/Sessions/Playing/Ping", true, a.noContent},
-		{"POST", "/Sessions/Capabilities", true, a.noContent},
-		{"POST", "/Sessions/Capabilities/Full", true, a.noContent},
-		{"POST", "/Sessions/Logout", true, a.logout},
-		{"POST", "/Users/:uid/Policy", true, a.updateUserPolicy},
-		{"GET", "/DisplayPreferences/:pref", true, a.displayPreferences},
-		{"POST", "/DisplayPreferences/:pref", true, a.displayPreferences},
-		{"GET", "/System/Ext/ServerDomains", true, a.serverDomains},
-		{"GET", "/Items/Counts", true, a.counts},
-		{"GET", "/Search/Hints", true, a.searchHints},
-		{"GET", "/Genres", true, a.genres},
-		{"GET", "/Tags", true, a.tagsList},
-		{"GET", "/Studios", true, a.studios},
-		{"GET", "/Persons", true, a.persons},
-		{"GET", "/Genres/:name", true, func(c *gin.Context) { a.namedItemDetail(c, "Genre") }},
-		{"GET", "/Persons/:name", true, func(c *gin.Context) { a.namedItemDetail(c, "Person") }},
-		{"GET", "/Studios/:name", true, func(c *gin.Context) { a.namedItemDetail(c, "Studio") }},
-		{"GET", "/Years", true, a.years},
-		{"GET", "/OfficialRatings", true, a.officialRatings},
-		{"GET", "/Library/VirtualFolders", true, a.virtualFolders},
-		{"GET", "/Library/VirtualFolders/Query", true, a.virtualFoldersQuery},
-		{"GET", "/Library/MediaFolders", true, a.mediaFolders},
-		{"GET", "/Users/:uid/Items/Resume", true, a.resume},
-		{"GET", "/Shows/NextUp", true, a.nextUp},
-		{"GET", "/Users/:uid/Shows/NextUp", true, a.nextUp},
-		{"GET", "/Shows/:id/Seasons", true, a.televisionSeasons},
-		{"GET", "/Users/:uid/Shows/:id/Seasons", true, a.televisionSeasons},
-		{"GET", "/Shows/:id/Episodes", true, a.televisionEpisodes},
-		{"GET", "/Users/:uid/Shows/:id/Episodes", true, a.televisionEpisodes},
-		{"GET", "/Shows/:id", true, a.item},
-		{"GET", "/Users/:uid/Shows/:id", true, a.item},
-		{"GET", "/Seasons/:id", true, a.item},
-		{"GET", "/Users/:uid/Seasons/:id", true, a.item},
-		{"GET", "/Episodes/:id", true, a.item},
-		{"GET", "/Users/:uid/Episodes/:id", true, a.item},
-		{"GET", "/Shows/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Shows/:id/PlaybackInfo", true, a.playback},
-		{"GET", "/Users/:uid/Shows/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Users/:uid/Shows/:id/PlaybackInfo", true, a.playback},
-		{"GET", "/Episodes/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Episodes/:id/PlaybackInfo", true, a.playback},
-		{"GET", "/Users/:uid/Episodes/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Users/:uid/Episodes/:id/PlaybackInfo", true, a.playback},
-		{"GET", "/Users/:uid/Views", true, a.views},
-		{"GET", "/Users/:uid/Items", true, a.items},
-		{"GET", "/Items", true, a.rootItems},
-		{"GET", "/Users/:uid/Items/:id", true, a.item},
-		{"GET", "/Users/:uid/Items/:id/SpecialFeatures", true, a.specialFeatures},
-		{"GET", "/Items/:id", true, a.item},
-		{"GET", "/Items/:id/Collections", true, a.itemCollections},
-		{"GET", "/Users/:uid/Items/:id/Collections", true, a.itemCollections},
-		{"GET", "/Items/:id/Images/:kind", false, a.image},
-		{"HEAD", "/Items/:id/Images/:kind", false, a.image},
-		{"GET", "/Items/:id/Images/:kind/:index", false, a.image},
-		{"HEAD", "/Items/:id/Images/:kind/:index", false, a.image},
-		{"GET", "/Items/:id/Images", true, a.imageInfo},
-		{"GET", "/Items/:id/ThumbnailSet", true, a.thumbnailSet},
-		{"GET", "/Items/:id/Similar", true, a.similar},
-		{"GET", "/Items/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Items/:id/PlaybackInfo", true, a.playback},
-		// 带用户前缀的同一端点：参考客户端（iPlay / openemby_tv / tsukimi）用的是上面那种，
-		// 但真实 Emby 两种都提供，部分客户端（如 Yamby）走这种，补上不增加维护成本。
-		{"GET", "/Users/:uid/Items/:id/PlaybackInfo", true, a.playback},
-		{"POST", "/Users/:uid/Items/:id/PlaybackInfo", true, a.playback},
-		{"GET", "/Videos/:id/AdditionalParts", true, a.additionalParts},
-		{"GET", "/Videos/:id/index.bif", true, a.bifSidecar},
-		{"HEAD", "/Videos/:id/index.bif", true, a.bifSidecar},
-		{"DELETE", "/Items/:id", true, a.embyDeleteItem},
-		{"DELETE", "/Users/:uid/Items/:id", true, a.embyDeleteItem},
-		// The handler accepts account authentication or a scoped delivery signature.
-		{"GET", "/Videos/:id/:source/Subtitles/:index/Stream.:format", false, a.subtitleStream},
-		{"HEAD", "/Videos/:id/:source/Subtitles/:index/Stream.:format", false, a.subtitleStream},
-		{"GET", "/Videos/:id/:source/Subtitles/:index/:ticks/Stream.:format", false, a.subtitleStream},
-		{"HEAD", "/Videos/:id/:source/Subtitles/:index/:ticks/Stream.:format", false, a.subtitleStream},
-		{"POST", "/Videos/:id/Playback", true, a.startAudioPlayback},
-		{"GET", "/Videos/:id/master.m3u8", true, a.audioMaster},
-		{"DELETE", "/Videos/:id/Playback/:session", true, a.stopAudioPlayback},
-		{"PATCH", "/Videos/:id/Playback/:session", true, a.touchAudioPlayback},
-		{"GET", "/Episode/:id/IntroSkipperSegments", true, a.emptyList},
-		{"GET", "/MediaSegments/:id", true, a.emptyList},
-		{"POST", "/Sessions/Playing", true, a.playing},
-		{"POST", "/Sessions/Playing/Progress", true, a.playing},
-		{"POST", "/Sessions/Playing/Stopped", true, a.playing},
-		{"POST", "/Users/:uid/PlayedItems/:id", true, a.played},
-		{"DELETE", "/Users/:uid/PlayedItems/:id", true, a.unplayed},
-		{"POST", "/Users/:uid/FavoriteItems/:id", true, a.favorite},
-		{"DELETE", "/Users/:uid/FavoriteItems/:id", true, a.unfavorite},
-		{"POST", "/Users/:uid/FavoriteItems/:id/Delete", true, a.unfavorite},
-		{"POST", "/Users/:uid/Items/:id/Rating", true, a.rating},
-		{"DELETE", "/Users/:uid/Items/:id/Rating", true, a.unrate},
-		{"POST", "/Users/:uid/Items/:id/Rating/Delete", true, a.unrate},
-		{"POST", "/Users/:uid/Items/:id/HideFromResume", true, a.hideFromResume},
-	}
+// embyRouteTable 是启动时构造一次的全部 Emby 兼容端点表。路径按 PascalCase 写，
+// 注册时会额外生成全小写变体：真实 Emby 路由大小写不敏感，不同客户端写法不一。
+var embyRouteTable = []embyRoute{
+	{"POST", "/Users/AuthenticateByName", false, func(app *App, c *gin.Context) { app.authenticate(c) }},
+	{"POST", "/Users/:uid/Authenticate", false, func(app *App, c *gin.Context) { app.authenticateByID(c) }},
+	{"GET", "/Users", true, func(app *App, c *gin.Context) { app.users(c) }},
+	{"GET", "/Users/Public", false, func(app *App, c *gin.Context) { app.publicUsers(c) }},
+	{"GET", "/Users/Me", true, func(app *App, c *gin.Context) { app.me(c) }},
+	{"GET", "/Users/:uid", true, func(app *App, c *gin.Context) { app.userByID(c) }},
+	{"GET", "/Users/:uid/Items/Latest", true, func(app *App, c *gin.Context) { app.latest(c) }},
+	{"GET", "/Users/:uid/Suggestions", true, func(app *App, c *gin.Context) { app.suggestions(c) }},
+	{"GET", "/System/Info/Public", false, func(app *App, c *gin.Context) { app.publicInfo(c) }},
+	{"GET", "/System/Info", true, func(app *App, c *gin.Context) { app.info(c) }},
+	{"GET", "/System/Configuration", true, func(app *App, c *gin.Context) { app.configuration(c) }},
+	{"GET", "/System/Endpoint", true, func(app *App, c *gin.Context) { app.endpoint(c) }},
+	{"GET", "/System/Ping", false, func(app *App, c *gin.Context) { app.ping(c) }},
+	{"POST", "/System/Ping", false, func(app *App, c *gin.Context) { app.ping(c) }},
+	{"GET", "/embywebsocket", true, func(app *App, c *gin.Context) { app.embyWebSocket(c) }},
+	{"POST", "/Sessions/Playing/Ping", true, func(app *App, c *gin.Context) { app.noContent(c) }},
+	{"POST", "/Sessions/Capabilities", true, func(app *App, c *gin.Context) { app.noContent(c) }},
+	{"POST", "/Sessions/Capabilities/Full", true, func(app *App, c *gin.Context) { app.noContent(c) }},
+	{"POST", "/Sessions/Logout", true, func(app *App, c *gin.Context) { app.logout(c) }},
+	{"POST", "/Users/:uid/Policy", true, func(app *App, c *gin.Context) { app.updateUserPolicy(c) }},
+	{"GET", "/DisplayPreferences/:pref", true, func(app *App, c *gin.Context) { app.displayPreferences(c) }},
+	{"POST", "/DisplayPreferences/:pref", true, func(app *App, c *gin.Context) { app.displayPreferences(c) }},
+	{"GET", "/System/Ext/ServerDomains", true, func(app *App, c *gin.Context) { app.serverDomains(c) }},
+	{"GET", "/Items/Counts", true, func(app *App, c *gin.Context) { app.counts(c) }},
+	{"GET", "/Search/Hints", true, func(app *App, c *gin.Context) { app.searchHints(c) }},
+	{"GET", "/Genres", true, func(app *App, c *gin.Context) { app.genres(c) }},
+	{"GET", "/Tags", true, func(app *App, c *gin.Context) { app.tagsList(c) }},
+	{"GET", "/Studios", true, func(app *App, c *gin.Context) { app.studios(c) }},
+	{"GET", "/Persons", true, func(app *App, c *gin.Context) { app.persons(c) }},
+	{"GET", "/Genres/:name", true, func(app *App, c *gin.Context) { app.namedItemDetail(c, "Genre") }},
+	{"GET", "/Persons/:name", true, func(app *App, c *gin.Context) { app.namedItemDetail(c, "Person") }},
+	{"GET", "/Studios/:name", true, func(app *App, c *gin.Context) { app.namedItemDetail(c, "Studio") }},
+	{"GET", "/Years", true, func(app *App, c *gin.Context) { app.years(c) }},
+	{"GET", "/OfficialRatings", true, func(app *App, c *gin.Context) { app.officialRatings(c) }},
+	{"GET", "/Library/VirtualFolders", true, func(app *App, c *gin.Context) { app.virtualFolders(c) }},
+	{"GET", "/Library/VirtualFolders/Query", true, func(app *App, c *gin.Context) { app.virtualFoldersQuery(c) }},
+	{"GET", "/Library/MediaFolders", true, func(app *App, c *gin.Context) { app.mediaFolders(c) }},
+	{"GET", "/Users/:uid/Items/Resume", true, func(app *App, c *gin.Context) { app.resume(c) }},
+	{"GET", "/Shows/NextUp", true, func(app *App, c *gin.Context) { app.nextUp(c) }},
+	{"GET", "/Users/:uid/Shows/NextUp", true, func(app *App, c *gin.Context) { app.nextUp(c) }},
+	{"GET", "/Shows/:id/Seasons", true, func(app *App, c *gin.Context) { app.televisionSeasons(c) }},
+	{"GET", "/Users/:uid/Shows/:id/Seasons", true, func(app *App, c *gin.Context) { app.televisionSeasons(c) }},
+	{"GET", "/Shows/:id/Episodes", true, func(app *App, c *gin.Context) { app.televisionEpisodes(c) }},
+	{"GET", "/Users/:uid/Shows/:id/Episodes", true, func(app *App, c *gin.Context) { app.televisionEpisodes(c) }},
+	{"GET", "/Shows/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Users/:uid/Shows/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Seasons/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Users/:uid/Seasons/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Episodes/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Users/:uid/Episodes/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Shows/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Shows/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"GET", "/Users/:uid/Shows/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Users/:uid/Shows/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"GET", "/Episodes/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Episodes/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"GET", "/Users/:uid/Episodes/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Users/:uid/Episodes/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"GET", "/Users/:uid/Views", true, func(app *App, c *gin.Context) { app.views(c) }},
+	{"GET", "/Users/:uid/Items", true, func(app *App, c *gin.Context) { app.items(c) }},
+	{"GET", "/Items", true, func(app *App, c *gin.Context) { app.rootItems(c) }},
+	{"GET", "/Users/:uid/Items/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Users/:uid/Items/:id/SpecialFeatures", true, func(app *App, c *gin.Context) { app.specialFeatures(c) }},
+	{"GET", "/Items/:id", true, func(app *App, c *gin.Context) { app.item(c) }},
+	{"GET", "/Items/:id/Collections", true, func(app *App, c *gin.Context) { app.itemCollections(c) }},
+	{"GET", "/Users/:uid/Items/:id/Collections", true, func(app *App, c *gin.Context) { app.itemCollections(c) }},
+	{"GET", "/Items/:id/Images/:kind", false, func(app *App, c *gin.Context) { app.image(c) }},
+	{"HEAD", "/Items/:id/Images/:kind", false, func(app *App, c *gin.Context) { app.image(c) }},
+	{"GET", "/Items/:id/Images/:kind/:index", false, func(app *App, c *gin.Context) { app.image(c) }},
+	{"HEAD", "/Items/:id/Images/:kind/:index", false, func(app *App, c *gin.Context) { app.image(c) }},
+	{"GET", "/Items/:id/Images", true, func(app *App, c *gin.Context) { app.imageInfo(c) }},
+	{"GET", "/Items/:id/ThumbnailSet", true, func(app *App, c *gin.Context) { app.thumbnailSet(c) }},
+	{"GET", "/Items/:id/Similar", true, func(app *App, c *gin.Context) { app.similar(c) }},
+	{"GET", "/Items/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Items/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	// 带用户前缀的同一端点：参考客户端（iPlay / openemby_tv / tsukimi）用的是上面那种，
+	// 但真实 Emby 两种都提供，部分客户端（如 Yamby）走这种，补上不增加维护成本。
+	{"GET", "/Users/:uid/Items/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"POST", "/Users/:uid/Items/:id/PlaybackInfo", true, func(app *App, c *gin.Context) { app.playback(c) }},
+	{"GET", "/Videos/:id/AdditionalParts", true, func(app *App, c *gin.Context) { app.additionalParts(c) }},
+	{"GET", "/Videos/:id/index.bif", true, func(app *App, c *gin.Context) { app.bifSidecar(c) }},
+	{"HEAD", "/Videos/:id/index.bif", true, func(app *App, c *gin.Context) { app.bifSidecar(c) }},
+	{"DELETE", "/Items/:id", true, func(app *App, c *gin.Context) { app.embyDeleteItem(c) }},
+	{"DELETE", "/Users/:uid/Items/:id", true, func(app *App, c *gin.Context) { app.embyDeleteItem(c) }},
+	// The handler accepts account authentication or a scoped delivery signature.
+	{"GET", "/Videos/:id/:source/Subtitles/:index/Stream.:format", false, func(app *App, c *gin.Context) { app.subtitleStream(c) }},
+	{"HEAD", "/Videos/:id/:source/Subtitles/:index/Stream.:format", false, func(app *App, c *gin.Context) { app.subtitleStream(c) }},
+	{"GET", "/Videos/:id/:source/Subtitles/:index/:ticks/Stream.:format", false, func(app *App, c *gin.Context) { app.subtitleStream(c) }},
+	{"HEAD", "/Videos/:id/:source/Subtitles/:index/:ticks/Stream.:format", false, func(app *App, c *gin.Context) { app.subtitleStream(c) }},
+	{"POST", "/Videos/:id/Playback", true, func(app *App, c *gin.Context) { app.startAudioPlayback(c) }},
+	{"GET", "/Videos/:id/master.m3u8", true, func(app *App, c *gin.Context) { app.audioMaster(c) }},
+	{"DELETE", "/Videos/:id/Playback/:session", true, func(app *App, c *gin.Context) { app.stopAudioPlayback(c) }},
+	{"PATCH", "/Videos/:id/Playback/:session", true, func(app *App, c *gin.Context) { app.touchAudioPlayback(c) }},
+	{"GET", "/Episode/:id/IntroSkipperSegments", true, func(app *App, c *gin.Context) { app.emptyList(c) }},
+	{"GET", "/MediaSegments/:id", true, func(app *App, c *gin.Context) { app.emptyList(c) }},
+	{"POST", "/Sessions/Playing", true, func(app *App, c *gin.Context) { app.playing(c) }},
+	{"POST", "/Sessions/Playing/Progress", true, func(app *App, c *gin.Context) { app.playing(c) }},
+	{"POST", "/Sessions/Playing/Stopped", true, func(app *App, c *gin.Context) { app.playing(c) }},
+	{"POST", "/Users/:uid/PlayedItems/:id", true, func(app *App, c *gin.Context) { app.played(c) }},
+	{"DELETE", "/Users/:uid/PlayedItems/:id", true, func(app *App, c *gin.Context) { app.unplayed(c) }},
+	{"POST", "/Users/:uid/FavoriteItems/:id", true, func(app *App, c *gin.Context) { app.favorite(c) }},
+	{"DELETE", "/Users/:uid/FavoriteItems/:id", true, func(app *App, c *gin.Context) { app.unfavorite(c) }},
+	{"POST", "/Users/:uid/FavoriteItems/:id/Delete", true, func(app *App, c *gin.Context) { app.unfavorite(c) }},
+	{"POST", "/Users/:uid/Items/:id/Rating", true, func(app *App, c *gin.Context) { app.rating(c) }},
+	{"DELETE", "/Users/:uid/Items/:id/Rating", true, func(app *App, c *gin.Context) { app.unrate(c) }},
+	{"POST", "/Users/:uid/Items/:id/Rating/Delete", true, func(app *App, c *gin.Context) { app.unrate(c) }},
+	{"POST", "/Users/:uid/Items/:id/HideFromResume", true, func(app *App, c *gin.Context) { app.hideFromResume(c) }},
 }
 
 // noStore 给动态响应加禁止缓存头。Emby 客户端会缓存「无 Cache-Control」的 JSON，
@@ -588,7 +599,9 @@ func noStore(c *gin.Context) {
 
 // registerEmby 注册全部 Emby 兼容路由，每条同时挂 PascalCase 与全小写变体。
 func (a *App) registerEmby(g *gin.RouterGroup) {
-	for index, route := range a.embyRoutes() {
+	routes := embyRouteTable
+	for _, route := range routes {
+		routeHandle := route.handle
 		handlers := []gin.HandlerFunc{normalizeEmbyQuery}
 		// 图片端点除外：serveImage 自己带 public/max-age 与 ETag，挂 noStore 会把
 		// 海报墙的缓存打掉（每张图全量重下）；其余 API 一律禁止缓存。
@@ -604,7 +617,7 @@ func (a *App) registerEmby(g *gin.RouterGroup) {
 		if route.path != "/embywebsocket" && !strings.Contains(route.path, "/Authenticate") && !strings.Contains(route.path, "/Subtitles/") && route.path != "/Users/:uid/Policy" && route.path != "/Users/:uid" {
 			handlers = append(handlers, a.requireLibraryAccess)
 		}
-		handlers = append(handlers, func(c *gin.Context) { a.forRequest(c).embyRoutes()[index].handler(c) })
+		handlers = append(handlers, func(c *gin.Context) { routeHandle(a.forRequest(c), c) })
 		g.Handle(route.method, route.path, handlers...)
 		if lower := strings.ToLower(route.path); lower != route.path {
 			g.Handle(route.method, lower, handlers...)

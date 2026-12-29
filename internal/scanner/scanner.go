@@ -498,17 +498,21 @@ func (batch *scanBatch) scanDirectory(ctx context.Context, lib store.Library, di
 		var alternateVersions []store.AlternateVersion
 		incompatible := 0
 		if task.syncVersions {
-			alternateVersions, incompatible, err = readAlternateVersionSources(task.versions, task.protectedVersions)
-			if err != nil {
-				res.outcome = failedCandidate(lib, task.item.path, "", "读取多版本来源", err)
-				return res
-			}
 			if len(task.versions) > 0 {
-				before, err = readAlternateGroupStateInitial(metadataScope, lib, task.item, task.versions, task.protectedVersions, before)
+				// 先算分组指纹并复用其中的 STRM 原文：未变更时直接跳过制备，且省去二次读取全部 STRM。
+				var raws map[string]string
+				before, raws, err = readAlternateGroupStateInitialWithRaw(metadataScope, lib, task.item, task.versions, task.protectedVersions, before)
 				if err != nil {
 					res.outcome = failedCandidate(lib, task.item.path, "", "校验多版本分组", err)
 					return res
 				}
+				alternateVersions, incompatible, err = alternateVersionsFromRaw(task.versions, task.protectedVersions, raws)
+			} else {
+				alternateVersions, incompatible, err = readAlternateVersionSources(task.versions, task.protectedVersions)
+			}
+			if err != nil {
+				res.outcome = failedCandidate(lib, task.item.path, "", "读取多版本来源", err)
+				return res
 			}
 		}
 		if !full && previous.Fingerprint == before.Fingerprint && slices.Equal(previous.AdditionalParts, task.parts) && slices.Equal(previous.AlternateVersions, alternateVersions) {
@@ -935,16 +939,31 @@ func assignAlternateVersionGroups(scope *scanMetadataScope, lib store.Library, i
 // candidates contains the complete alternate inventory and protected identifies legacy rows that stay independent.
 // It returns playable source descriptors, the number of non-HTTP eligible siblings, and any content-read error.
 func readAlternateVersionSources(candidates []candidate, protected map[string]bool) ([]store.AlternateVersion, int, error) {
-	versions := make([]store.AlternateVersion, 0, len(candidates))
-	incompatible := 0
+	raws := make(map[string]string, len(candidates))
 	for _, candidate := range candidates {
 		if protected[candidate.path] {
 			continue
 		}
 		raw, err := alternateVersionReadSource(candidate.path)
 		if err != nil {
-			return nil, incompatible, fmt.Errorf("读取备选 STRM %s: %w", candidate.path, err)
+			return nil, 0, fmt.Errorf("读取备选 STRM %s: %w", candidate.path, err)
 		}
+		raws[candidate.path] = raw
+	}
+	return alternateVersionsFromRaw(candidates, protected, raws)
+}
+
+// alternateVersionsFromRaw 用已读出的 STRM 内容构建备选版本列表与不可直读计数。
+// candidates 为备选成员列表，protected 标记保持独立的成员，raws 提供非 protected 成员已读取的内容。
+// 返回按名称和路径排序后的版本列表、非 HTTP 成员数量，以及 URL 解析错误。
+func alternateVersionsFromRaw(candidates []candidate, protected map[string]bool, raws map[string]string) ([]store.AlternateVersion, int, error) {
+	versions := make([]store.AlternateVersion, 0, len(candidates))
+	incompatible := 0
+	for _, candidate := range candidates {
+		if protected[candidate.path] {
+			continue
+		}
+		raw := raws[candidate.path]
 		if !ValidHTTP(raw) {
 			incompatible++
 			continue

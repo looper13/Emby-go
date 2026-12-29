@@ -34,28 +34,43 @@ func alternateVersionHasEpisodeNFO(lib store.Library, source string) bool {
 // versions contains its discovered siblings, protected identifies independent rows, and state is the primary metadata fingerprint.
 // It returns a content-aware fingerprint or an error when the anchor is unplayable or the inventory changes.
 func readAlternateGroupState(scope *scanMetadataScope, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
-	return readAlternateGroupStateInternal(scope, false, lib, primary, versions, protected, state)
+	result, _, err := readAlternateGroupStateInternal(scope, false, lib, primary, versions, protected, state)
+	return result, err
 }
 
+// readAlternateGroupStateInitial 与 readAlternateGroupState 相同，但 NFO 状态优先复用 WalkDir 初始缓存。
+// 参数含义同 readAlternateGroupState；返回分组指纹或一致性校验错误。
 func readAlternateGroupStateInitial(scope *scanMetadataScope, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
+	result, _, err := readAlternateGroupStateInternal(scope, true, lib, primary, versions, protected, state)
+	return result, err
+}
+
+// readAlternateGroupStateInitialWithRaw 计算初始分组指纹，并一并返回本次读取到的各成员 STRM 原文。
+// 参数同 readAlternateGroupState；返回分组指纹、按路径索引的 STRM 原文 map（protected 成员不读取也不入 map），
+// 供调用方直接推导 AlternateVersions 而无需二次读取 STRM。并发安全（raws 每次调用独立分配）。
+func readAlternateGroupStateInitialWithRaw(scope *scanMetadataScope, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, map[string]string, error) {
 	return readAlternateGroupStateInternal(scope, true, lib, primary, versions, protected, state)
 }
 
-func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache bool, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, error) {
+// readAlternateGroupStateInternal 读取多版本分组的初始元数据状态。
+// useInitialCache 为 true 时复用 scope 内的缓存避免重复读取目录清单；其余参数定义主文件、候选版本与受保护文件集合。
+// 返回元数据状态、已读取的 STRM 原文映射（供调用方复用避免二次读盘）及错误。
+func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache bool, lib store.Library, primary candidate, versions []candidate, protected map[string]bool, state metadataState) (metadataState, map[string]string, error) {
 	paths := make([]string, 0, len(versions))
 	for _, version := range versions {
 		paths = append(paths, version.path)
 	}
 	current, err := alternateVersionInventory(scope, lib, primary.path, protected)
 	if err != nil {
-		return metadataState{}, err
+		return metadataState{}, nil, err
 	}
 	sort.Strings(paths)
 	if !slices.Equal(paths, current) {
-		return metadataState{}, errors.New("多版本来源清单在扫描期间发生变化，保留原索引等待重试")
+		return metadataState{}, nil, errors.New("多版本来源清单在扫描期间发生变化，保留原索引等待重试")
 	}
 	hash := sha256.New()
 	fmt.Fprintln(hash, state.Fingerprint)
+	raws := make(map[string]string, len(versions)+1)
 	for _, source := range append([]candidate{primary}, versions...) {
 		if protected[source.path] {
 			// Retain protected membership in the fingerprint without making its
@@ -65,10 +80,11 @@ func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache b
 		}
 		raw, err := alternateVersionReadSource(source.path)
 		if err != nil {
-			return metadataState{}, fmt.Errorf("读取多版本来源 %s: %w", source.path, err)
+			return metadataState{}, nil, fmt.Errorf("读取多版本来源 %s: %w", source.path, err)
 		}
+		raws[source.path] = raw
 		if source.path == primary.path && !ValidHTTP(raw) {
-			return metadataState{}, fmt.Errorf("主版本来源不是有效的 HTTP 地址，保留原索引: %s", primary.path)
+			return metadataState{}, nil, fmt.Errorf("主版本来源不是有效的 HTTP 地址，保留原索引: %s", primary.path)
 		}
 		var metadata metadataState
 		if useInitialCache {
@@ -77,7 +93,7 @@ func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache b
 			metadata, err = readLibraryMetadataStateWithScope(scope, lib, source.path, "")
 		}
 		if err != nil {
-			return metadataState{}, err
+			return metadataState{}, nil, err
 		}
 		// Include the complete STRM target so equal-container URL edits publish
 		// fresh index and response versions without changing MediaSource identity.
@@ -85,12 +101,12 @@ func readAlternateGroupStateInternal(scope *scanMetadataScope, useInitialCache b
 	}
 	current, err = alternateVersionInventory(scope, lib, primary.path, protected)
 	if err != nil {
-		return metadataState{}, err
+		return metadataState{}, nil, err
 	}
 	if !slices.Equal(paths, current) {
-		return metadataState{}, errors.New("多版本来源清单在读取期间发生变化，保留原索引等待重试")
+		return metadataState{}, nil, errors.New("多版本来源清单在读取期间发生变化，保留原索引等待重试")
 	}
-	return metadataState{Fingerprint: "versions-v1:" + hex.EncodeToString(hash.Sum(nil))}, nil
+	return metadataState{Fingerprint: "versions-v1:" + hex.EncodeToString(hash.Sum(nil))}, raws, nil
 }
 
 // alternateVersionInventory lists eligible non-CD siblings of an existing movie anchor.

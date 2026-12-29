@@ -26,6 +26,7 @@ type Service struct {
 }
 
 const pollInterval = time.Second
+const idlePollMaxInterval = 5 * time.Second
 const visibilityGrace = 30 * time.Second
 
 func New(ctx context.Context, db *store.Store, provider func() (clouddrive.Provider, string, error)) *Service {
@@ -44,20 +45,33 @@ func NewForProvider(ctx context.Context, db *store.Store, provider func() (cloud
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			timer := time.NewTicker(pollInterval)
+			timer := time.NewTimer(pollInterval)
 			defer timer.Stop()
 			wake := s.wake
 			if cleanup {
 				wake = s.cleanupWake
 			}
+			interval := pollInterval
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-timer.C:
 				case <-wake:
+					// 外部 Wake 信号到来时立即唤醒并重置为 1s 节奏。
+					interval = pollInterval
 				}
-				s.tickQueue(cleanup)
+				busy := s.tickQueue(cleanup)
+				if busy {
+					interval = pollInterval
+				} else {
+					// 连续空转时按 1s -> 2s -> 4s -> 5s 退避，减少无任务时的数据库查询。
+					interval *= 2
+					if interval > idlePollMaxInterval {
+						interval = idlePollMaxInterval
+					}
+				}
+				timer.Reset(interval)
 			}
 		}()
 	}
@@ -227,22 +241,29 @@ func (s *Service) findRemoteTask(ctx context.Context, p clouddrive.Provider, t s
 
 func (s *Service) tick()        { s.tickQueue(false) }
 func (s *Service) tickCleanup() { s.tickQueue(true) }
-func (s *Service) tickQueue(cleanup bool) {
+
+// tickQueue 领取并执行至多一个到期的下载或清理任务。
+// 参数 cleanup 为 true 时处理缓存清理队列，否则处理下载队列。
+// 返回 true 表示本次确实领取并处理了任务（或有凭证错误导致的失败落库，提示队列仍活跃），
+// 返回 false 表示无到期任务、未配置账号或读取失败；供调度循环据此调整空闲退避间隔。
+func (s *Service) tickQueue(cleanup bool) bool {
 	p, account, err := s.provider()
 	if err != nil {
+		handled := false
 		if !cleanup {
 			if configured, e := s.configuredAccountID(); e == nil && configured != "" {
 				if tasks, e := s.db.DueOfflineTasks(configured, time.Now().Unix()); e == nil {
 					for _, t := range tasks {
 						s.fail(t, t.Version, "configuration", &clouddrive.Error{Message: s.brand() + " 凭证无法装载，请检查密钥并重新授权", Auth: true})
+						handled = true
 					}
 				}
 			}
 		}
-		return
+		return handled
 	}
 	if account == "" {
-		return
+		return false
 	}
 	var tasks []store.OfflineTask
 	if cleanup {
@@ -254,11 +275,11 @@ func (s *Service) tickQueue(cleanup bool) {
 		if s.ctx.Err() == nil {
 			slog.Error("读取 "+s.brand()+" 后台队列失败", "cleanup", cleanup, "error", err)
 		}
-		return
+		return false
 	}
 	for _, t := range tasks {
 		if s.ctx.Err() != nil {
-			return
+			return false
 		}
 		if _, busy := s.running.LoadOrStore(t.ID, true); busy {
 			continue
@@ -276,8 +297,9 @@ func (s *Service) tickQueue(cleanup bool) {
 				s.process(p, fresh)
 			}
 		}()
-		return
+		return true
 	}
+	return false
 }
 func (s *Service) process(p clouddrive.Provider, t store.OfflineTask) {
 	if !s.ownsTask(t) {

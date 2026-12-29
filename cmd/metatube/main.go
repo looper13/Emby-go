@@ -84,7 +84,11 @@ func runMain() int {
 		Addr:              cfg.Addr(),
 		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		// ReadTimeout 只覆盖请求头与请求体读取，不限制视频流等长时间响应体输出；
+		// 防止客户端慢速发送请求体长期占用连接。MaxHeaderBytes 收紧到 64 KiB。
+		ReadTimeout:    30 * time.Second,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
 	}
 	listener, err := net.Listen("tcp", httpServer.Addr)
 	if err != nil {

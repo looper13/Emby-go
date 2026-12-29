@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"emby-go/internal/bif"
 	"emby-go/internal/librarywatch"
 
 	"github.com/gin-gonic/gin"
@@ -157,7 +156,7 @@ func (a *App) thumbnailSet(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
-	metadata, err := bif.ReadMetadata(movieBIFPath(movie))
+	metadata, err := cachedBIFMetadata(movieBIFPath(movie))
 	if err != nil || len(metadata.Timestamps) == 0 {
 		c.JSON(http.StatusOK, gin.H{"AspectRatio": 0.0, "Thumbnails": []gin.H{}})
 		return

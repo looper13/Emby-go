@@ -3,12 +3,19 @@ package scanner
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"emby-go/internal/store"
 )
 
 const scanBatchSize = 100
+
+// searchIndexOptimizeInterval 限制跨扫描批次执行 PRAGMA optimize 的最小间隔，
+// 避免目录监听触发的频繁小批量扫描反复触发 SQLite 索引统计更新。
+const searchIndexOptimizeInterval = 30 * time.Second
+
+var lastSearchIndexOptimize atomic.Int64
 
 type scanBatch struct {
 	store        *store.Store
@@ -63,7 +70,12 @@ func (batch *scanBatch) publish(libraryID int64, err error) error {
 		started := time.Now()
 		err = errors.Join(err, batch.store.BumpVersion(libraryID))
 		if changed {
-			batch.store.OptimizeSearchIndexes()
+			// PRAGMA optimize 只是查询规划提示，延迟最多 30 秒不影响查询正确性。
+			now := time.Now()
+			last := lastSearchIndexOptimize.Load()
+			if now.Sub(time.Unix(0, last)) >= searchIndexOptimizeInterval && lastSearchIndexOptimize.CompareAndSwap(last, now.UnixNano()) {
+				batch.store.OptimizeSearchIndexes()
+			}
 		}
 		batch.perf.version = time.Since(started)
 	}

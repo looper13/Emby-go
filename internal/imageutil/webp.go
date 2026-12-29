@@ -83,13 +83,14 @@ func EncodeWebPTo(src io.ReadSeeker, dst io.Writer) error {
 }
 
 // EncodeWebPBuffer 把图片编码为 webp 字节，供缩略图这类「不落盘中转」的场景使用。
-// quality <=0 时用默认画质。
+// quality <=0 或 >100 时用默认画质。编码强度使用 Method 2：海报墙并发缩略图是 CPU 敏感路径，
+// 相比 Method 4 在缩略图尺寸下可明显减少编码耗时，而画质差异在缩小后的尺寸上几乎不可见。
 func EncodeWebPBuffer(img image.Image, quality int) ([]byte, error) {
 	if quality <= 0 || quality > 100 {
 		quality = defaultQuality
 	}
 	var buf bytes.Buffer
-	if err := webp.Encode(&buf, img, &webp.EncoderOptions{Quality: float32(quality), Method: 4}); err != nil {
+	if err := webp.Encode(&buf, img, &webp.EncoderOptions{Quality: float32(quality), Method: 2}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

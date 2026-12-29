@@ -41,8 +41,10 @@ type webUIBuildFile struct {
 // webUICachedAsset 缓存编译期不可变静态资源的响应元数据与字节内容，避免每次请求重复计算 SHA-256 与解析 build-info.json。
 type webUICachedAsset struct {
 	data         []byte
+	gzipData     []byte // 非空时表示已预压缩的 gzip 字节，供声明 Accept-Encoding: gzip 的客户端直接使用
 	contentType  string
 	digest       string
+	gzipDigest   string
 	cacheControl string
 }
 
@@ -152,6 +154,15 @@ func webUIHandler(files fs.FS) gin.HandlerFunc {
 			if immutable {
 				asset.cacheControl = "public, max-age=31536000, immutable"
 			}
+			// 文本类静态资源预压缩一次并缓存；非静态 FS 每次请求重算不可变判断，但压缩开销仅发生在未命中 assetCache 时。
+			if strings.HasPrefix(contentType, "application/javascript") || strings.HasPrefix(contentType, "text/css") || strings.HasPrefix(contentType, "application/json") {
+				compressed := gzipCompress(data)
+				if len(compressed) < len(data) {
+					asset.gzipData = compressed
+					gzSum := sha256.Sum256(compressed)
+					asset.gzipDigest = hex.EncodeToString(gzSum[:])
+				}
+			}
 		}
 		if staticAssets {
 			assetCache.Store(name, asset)
@@ -160,17 +171,26 @@ func webUIHandler(files fs.FS) gin.HandlerFunc {
 	}
 }
 
-// serveCachedWebUIAsset 输出已准备好的前端静态资源响应，并处理非 HTML 资源的 ETag 304 协商缓存。
+// serveCachedWebUIAsset 输出已准备好的前端静态资源响应：客户端支持 gzip 且存在预压缩副本时直接发送
+// gzip 字节（带独立 ETag 与 Vary: Accept-Encoding），并处理非 HTML 资源的 304 协商缓存。
 func serveCachedWebUIAsset(c *gin.Context, asset webUICachedAsset) {
+	data, etag := asset.data, asset.digest
+	if len(asset.gzipData) > 0 {
+		c.Header("Vary", "Accept-Encoding")
+		if acceptsGzip(c.GetHeader("Accept-Encoding")) {
+			data, etag = asset.gzipData, asset.gzipDigest
+			c.Header("Content-Encoding", "gzip")
+		}
+	}
 	if !strings.HasPrefix(asset.contentType, "text/html") {
 		c.Header("Cache-Control", asset.cacheControl)
-		c.Header("ETag", `"`+asset.digest+`"`)
-		if ifNoneMatchHit(c.GetHeader("If-None-Match"), asset.digest) {
+		c.Header("ETag", `"`+etag+`"`)
+		if ifNoneMatchHit(c.GetHeader("If-None-Match"), etag) {
 			c.Status(http.StatusNotModified)
 			return
 		}
 	}
-	writeWebUIData(c, http.StatusOK, asset.contentType, asset.data)
+	writeWebUIData(c, http.StatusOK, asset.contentType, data)
 }
 
 func validWebUIPath(name string) bool {
